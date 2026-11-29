@@ -20,21 +20,40 @@ export default function LaybysPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('all');
   const [tenantId, setTenantId] = useState('');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ limit: '500' });
+      const params = new URLSearchParams({ limit: '100' });
       if (tenantId.trim()) params.set('tenantId', tenantId.trim());
-      const response = await fetchJson<{ laybys: LaybyAdmin[] }>(`/api/admin/laybys?${params}`);
+      const response = await fetchJson<{ laybys: LaybyAdmin[]; nextCursor: string | null }>(`/api/admin/laybys?${params}`);
       setData(response.laybys);
+      setNextCursor(response.nextCursor);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load lay-bys');
     } finally {
       setLoading(false);
     }
   }, [tenantId]);
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      if (tenantId.trim()) params.set('tenantId', tenantId.trim());
+      const response = await fetchJson<{ laybys: LaybyAdmin[]; nextCursor: string | null }>(`/api/admin/laybys?${params}`);
+      setData((current) => [...current, ...response.laybys]);
+      setNextCursor(response.nextCursor);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more lay-bys');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor, tenantId]);
   useAdminLiveRefresh(load, ['laybys']);
 
   useEffect(() => { load(); }, [load]);
@@ -63,8 +82,8 @@ export default function LaybysPage() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="card p-4"><p className="text-xs font-medium text-base-500">Visible lay-bys</p><p className="text-lg font-semibold text-base-900">{loading ? '…' : filtered.length}</p></div>
-          <div className="card p-4"><p className="text-xs font-medium text-base-500">Open reservations</p><p className="text-lg font-semibold text-base-900">{loading ? '…' : openCount}</p></div>
-          <div className="card p-4"><p className="text-xs font-medium text-base-500">Open balance</p><p className="text-lg font-semibold text-base-900">{fmt(data.filter((layby) => layby.status === 'open').reduce((sum, layby) => sum + layby.totalMinor - layby.paidMinor, 0))}</p></div>
+          <div className="card p-4"><p className="text-xs font-medium text-base-500">Open reservations (loaded)</p><p className="text-lg font-semibold text-base-900">{loading ? '…' : openCount}</p></div>
+          <div className="card p-4"><p className="text-xs font-medium text-base-500">Open balance (loaded)</p><p className="text-lg font-semibold text-base-900">{fmt(data.filter((layby) => layby.status === 'open').reduce((sum, layby) => sum + layby.totalMinor - layby.paidMinor, 0))}</p></div>
         </div>
 
         <div className="card p-5">
@@ -89,6 +108,10 @@ export default function LaybysPage() {
             data={filtered}
             rowKey={(layby) => layby.remoteId}
             emptyMessage="No lay-bys match the selected filters"
+            hasMore={Boolean(nextCursor)}
+            loadingMore={loadingMore}
+            onLoadMore={() => void loadMore()}
+            loadMoreLabel="Load older lay-bys"
             renderCell={(row, key) => {
               if (key === 'createdAt' || key === 'dueAt') return <span className="text-sm text-base-600">{new Date(row[key]).toLocaleString()}</span>;
               if (key === 'tenant') return <span className="text-base-900">{row.tenant?.shopName ?? 'Unknown shop'}</span>;

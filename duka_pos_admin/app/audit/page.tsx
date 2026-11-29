@@ -13,12 +13,15 @@ export default function AuditPage() {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchJson<{ logs: AuditLog[] }>('/api/admin/audit?limit=100');
+      const res = await fetchJson<{ logs: AuditLog[]; nextCursor: string | null }>('/api/admin/audit?limit=100');
       setData(res.logs);
+      setNextCursor(res.nextCursor);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load audit log');
@@ -26,6 +29,21 @@ export default function AuditPage() {
       setLoading(false);
     }
   }, []);
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      const res = await fetchJson<{ logs: AuditLog[]; nextCursor: string | null }>(`/api/admin/audit?${params}`);
+      setData((current) => [...current, ...res.logs]);
+      setNextCursor(res.nextCursor);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more audit entries');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor]);
   useAdminLiveRefresh(load, ['audit']);
   useEffect(() => { void load(); }, [load]);
 
@@ -81,6 +99,10 @@ export default function AuditPage() {
             return <span className="text-base-900">{v == null ? '—' : String(v)}</span>;
           }}
           emptyMessage="No audit entries"
+          hasMore={Boolean(nextCursor)}
+          loadingMore={loadingMore}
+          onLoadMore={() => void loadMore()}
+          loadMoreLabel="Load older audit entries"
         />
       </div>
     </ShellLayout>

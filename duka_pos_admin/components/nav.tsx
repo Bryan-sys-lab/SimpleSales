@@ -5,11 +5,12 @@ import Link from 'next/link';
 export type NavItem = {
   href: string;
   label: string;
-  icon: 'dashboard' | 'churn' | 'sales' | 'laybys' | 'exchanges' | 'sessions' | 'tenants' | 'tax-rules' | 'tax-compliance' | 'commercial-policy' | 'commercial-ledger' | 'commercial-quality' | 'support' | 'audit' | 'diagnostics' | 'billing';
+  icon: 'dashboard' | 'churn' | 'sales' | 'laybys' | 'exchanges' | 'operational' | 'sessions' | 'tenants' | 'tax-rules' | 'tax-compliance' | 'commercial-policy' | 'commercial-ledger' | 'commercial-quality' | 'support' | 'audit' | 'diagnostics' | 'billing' | 'profile';
 };
 
 export const ICONS: Record<string, React.ReactNode> = {
   billing: (<svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/></svg>),
+  profile: (<svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/></svg>),
   dashboard: (
     <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="7" height="7" rx="1" ry="1"/>
@@ -37,6 +38,11 @@ export const ICONS: Record<string, React.ReactNode> = {
   ),
   exchanges: (
     <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg>
+  ),
+  operational: (
+    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 5h16M4 12h16M4 19h16" /><circle cx="7" cy="5" r="1" /><circle cx="7" cy="12" r="1" /><circle cx="7" cy="19" r="1" />
+    </svg>
   ),
   sessions: (
     <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

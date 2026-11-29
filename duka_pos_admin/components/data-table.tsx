@@ -32,6 +32,10 @@ export interface DataTableProps<T> {
   pageSize?: number;
   onRowClick?: (row: T) => void;
   initialSort?: { key: string; direction: SortDirection };
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  loadMoreLabel?: string;
 }
 
 export function DataTable<T>({
@@ -45,6 +49,10 @@ export function DataTable<T>({
   pageSize = 25,
   onRowClick,
   initialSort,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  loadMoreLabel = 'Load more',
 }: DataTableProps<T>) {
   const captionId = useId();
   const [sortKey, setSortKey] = useState<string | null>(initialSort?.key ?? null);
@@ -238,6 +246,21 @@ export function DataTable<T>({
           );
         })}
       </ul>
+      {hasMore && onLoadMore && (
+        <div className="mt-4 flex flex-col items-center gap-2" role="group" aria-label={`${caption} additional results`}>
+          <p className="text-sm text-base-600" role="status" aria-live="polite">
+            {loadingMore ? 'Loading additional records…' : `${data.length} records loaded; more are available.`}
+          </p>
+          <button
+            type="button"
+            className="button-secondary min-h-11 w-full sm:w-auto"
+            onClick={onLoadMore}
+            disabled={loadingMore}
+          >
+            {loadingMore ? 'Loading…' : loadMoreLabel}
+          </button>
+        </div>
+      )}
       {sorted.length > pageSize && (
         <div className="mt-4 flex items-center justify-between gap-2 text-sm text-base-700" role="group" aria-label={`${caption} pagination`}>
           <span>

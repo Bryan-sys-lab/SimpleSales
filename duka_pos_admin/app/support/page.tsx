@@ -12,16 +12,19 @@ export default function SupportPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ limit: '100' });
       if (statusFilter) params.set('status', statusFilter);
-      const res = await fetchJson<{ tickets: SupportTicket[] }>(
+      const res = await fetchJson<{ tickets: SupportTicket[]; nextCursor: string | null }>(
         `/api/admin/support-tickets?${params.toString()}`,
       );
       setData(res.tickets);
+      setNextCursor(res.nextCursor);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load support tickets');
@@ -29,6 +32,24 @@ export default function SupportPage() {
       setLoading(false);
     }
   }, [statusFilter]);
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      if (statusFilter) params.set('status', statusFilter);
+      const res = await fetchJson<{ tickets: SupportTicket[]; nextCursor: string | null }>(
+        `/api/admin/support-tickets?${params}`,
+      );
+      setData((current) => [...current, ...res.tickets]);
+      setNextCursor(res.nextCursor);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more support tickets');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor, statusFilter]);
   useAdminLiveRefresh(load, ['support']);
 
   useEffect(() => {
@@ -70,7 +91,6 @@ export default function SupportPage() {
               <option value="open">Open</option>
               <option value="in_progress">In progress</option>
               <option value="resolved">Resolved</option>
-              <option value="closed">Closed</option>
             </select>
           </div>
         </div>
@@ -89,7 +109,6 @@ export default function SupportPage() {
             { key: 'description', label: 'Description' },
             { key: 'status', label: 'Status', sortable: true },
             { key: 'createdAt', label: 'Created at', sortable: true },
-            { key: 'deviceId', label: 'Device ID' },
           ]}
           data={filtered}
           rowKey={(t) => t.id}
@@ -118,6 +137,10 @@ export default function SupportPage() {
             return <span className="text-base-900">{v == null ? '—' : String(v)}</span>;
           }}
           emptyMessage="No support tickets"
+          hasMore={Boolean(nextCursor)}
+          loadingMore={loadingMore}
+          onLoadMore={() => void loadMore()}
+          loadMoreLabel="Load older support tickets"
         />
       </div>
     </ShellLayout>

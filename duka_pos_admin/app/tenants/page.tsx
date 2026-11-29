@@ -12,8 +12,11 @@ import { useAdminLiveRefresh } from '@/components/websocket-provider';
 export default function TenantsPage() {
   const { access, can } = useAdminAccess();
   const canManageTenants = can('tenants:manage');
+  const [status, setStatus] = useState<'active' | 'archived' | 'all'>('active');
   const [data, setData] = useState<Tenant[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tenantToDelete, setTenantToDelete] = useState<Tenant | null>(null);
   const [deletingTenantId, setDeletingTenantId] = useState<string | null>(null);
@@ -25,25 +28,35 @@ export default function TenantsPage() {
     }
   }, [tenantToDelete]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (cursor?: string, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError(null);
     try {
-      const res = await fetchJson<{ tenants: Tenant[] }>('/api/admin/tenants');
-      setData(res.tenants.map((tenant) => ({
+      const params = new URLSearchParams({ limit: '50', status, activity: '30d' });
+      if (cursor) params.set('cursor', cursor);
+      const res = await fetchJson<{ tenants: Tenant[]; nextCursor: string | null }>(`/api/admin/tenants?${params}`);
+      const page = res.tenants.map((tenant) => ({
         ...tenant,
         activeProfiles: tenant._count?.profiles ?? 0,
         salesCount: tenant._count?.sales ?? 0,
-      })));
+      }));
+      setData((current) => append ? [...current, ...page] : page);
+      setNextCursor(res.nextCursor);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load tenants');
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
-  }, []);
+  }, [status]);
   useAdminLiveRefresh(load, ['tenants', 'business-context']);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+
+  const loadMore = useCallback(() => {
+    if (nextCursor) void load(nextCursor, true);
+  }, [load, nextCursor]);
 
   const act = async (id: string, setting: 'mpesaEnabled' | 'etimsEnabled', value: boolean) => {
     try {
@@ -82,7 +95,24 @@ export default function TenantsPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-base-900">Tenants</h1>
-          <p className="text-sm text-base-500">Tenant directory with profile and sale counts. Changes are audit-logged; tenant deletion disables access and retains financial history.</p>
+          <p className="text-sm text-base-500">Browse active and archived tenants, profile counts, all-time sales, and recent activity. Changes are audit-logged; archiving disables access and retains financial history.</p>
+        </div>
+        <div className="max-w-xs">
+          <label className="label" htmlFor="tenant-status">Tenant status</label>
+          <select
+            id="tenant-status"
+            className="input min-h-11"
+            value={status}
+            onChange={(event) => {
+              setData([]);
+              setNextCursor(null);
+              setStatus(event.target.value as 'active' | 'archived' | 'all');
+            }}
+          >
+            <option value="active">Active tenants</option>
+            <option value="archived">Archived tenants</option>
+            <option value="all">All tenants</option>
+          </select>
         </div>
 
         {error && (
@@ -100,9 +130,12 @@ export default function TenantsPage() {
           caption="Tenant directory"
           columns={[
             { key: 'shopName', label: 'Shop name' },
-            { key: 'admin', label: 'Admin' },
+            { key: 'status', label: 'Status' },
+            { key: 'createdAt', label: 'Created', sortable: true },
             { key: 'activeProfiles', label: 'Active profiles', sortable: true, align: 'right' },
             { key: 'salesCount', label: 'Sales count', sortable: true, align: 'right' },
+            { key: 'sales30d', label: 'Sales (30d)', sortable: true, align: 'right' },
+            { key: 'lastSaleAt', label: 'Last sale (30d)' },
             { key: 'mpesaEnabled', label: 'M-Pesa' },
             { key: 'etimsEnabled', label: 'eTIMS' },
             { key: 'businessContext', label: 'Business details' },
@@ -110,15 +143,25 @@ export default function TenantsPage() {
           ]}
           data={data}
           rowKey={(t) => t.id}
+          hasMore={Boolean(nextCursor)}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
+          loadMoreLabel="Load more tenants"
           renderCell={(row, key) => {
             if (key === 'shopName') return <span className="text-base-900">{row.shopName}</span>;
-            if (key === 'admin') return <span className="text-base-900">{row.admin ?? '—'}</span>;
+            if (key === 'status') return row.deletedAt
+              ? <span className="badge badge-high">Archived {new Date(row.deletedAt).toLocaleDateString()}</span>
+              : <span className="badge badge-none">Active</span>;
+            if (key === 'createdAt') return <span>{new Date(row.createdAt).toLocaleDateString()}</span>;
             if (key === 'activeProfiles') return <span className="font-mono tabular-nums text-base-900">{row.activeProfiles ?? 0}</span>;
             if (key === 'salesCount') return <span className="font-mono tabular-nums text-base-900">{row.salesCount ?? 0}</span>;
+            if (key === 'sales30d') return <span className="font-mono tabular-nums text-base-900">{row.activity30d?.salesCount ?? 0}</span>;
+            if (key === 'lastSaleAt') return <span>{row.activity30d?.lastSaleAt ? new Date(row.activity30d.lastSaleAt).toLocaleDateString() : 'No sale in 30d'}</span>;
             if (key === 'mpesaEnabled') return <span className={`badge ${row.mpesaEnabled ? 'badge-none' : 'badge-high'}`}>{row.mpesaEnabled ? 'On' : 'Off'}</span>;
             if (key === 'etimsEnabled') return <span className={`badge ${row.etimsEnabled ? 'badge-none' : 'badge-high'}`}>{row.etimsEnabled ? 'On' : 'Off'}</span>;
             if (key === 'businessContext') return <Link className="button-secondary inline-flex min-h-11 items-center" href={`/tenants/${encodeURIComponent(row.id)}/business-context`} onClick={(e) => e.stopPropagation()}>View details</Link>;
             if (key === 'actions') {
+              if (row.deletedAt) return <span className="text-sm text-base-500">Archived; access is disabled</span>;
               if (!access) return <span role="status" className="text-sm text-base-500">Checking access…</span>;
               if (!canManageTenants) {
                 return <span className="badge badge-medium">Read only</span>;
@@ -141,7 +184,7 @@ export default function TenantsPage() {
             const value = row[key as keyof Tenant];
             return <span className="text-base-900">{typeof value === 'object' ? '—' : value ?? '—'}</span>;
           }}
-          emptyMessage={loading ? 'Loading tenants…' : 'No tenants'}
+          emptyMessage={loading ? 'Loading tenants…' : `No ${status === 'all' ? '' : `${status} `}tenants`}
         />
       </div>
       <dialog

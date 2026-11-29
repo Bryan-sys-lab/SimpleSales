@@ -19,6 +19,8 @@ export default function TaxRulesPage() {
   const [rules, setRules] = useState<TaxRuleAdmin[]>([]);
   const [entities, setEntities] = useState<TaxEntityAdmin[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -39,10 +41,11 @@ export default function TaxRulesPage() {
     setError(null);
     try {
       const [ruleResponse, entityResponse] = await Promise.all([
-        fetchJson<{ rules: TaxRuleAdmin[] }>('/api/admin/tax-rules?limit=200'),
+        fetchJson<{ rules: TaxRuleAdmin[]; nextCursor: string | null }>('/api/admin/tax-rules?limit=100'),
         fetchJson<{ entities: TaxEntityAdmin[] }>('/api/admin/tax-entities'),
       ]);
       setRules(ruleResponse.rules);
+      setNextCursor(ruleResponse.nextCursor);
       setEntities(entityResponse.entities);
       setEntityId((current) => current || entityResponse.entities[0]?.id || '');
     } catch (err) {
@@ -51,6 +54,21 @@ export default function TaxRulesPage() {
       setLoading(false);
     }
   }, []);
+  const loadMoreRules = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      const response = await fetchJson<{ rules: TaxRuleAdmin[]; nextCursor: string | null }>(`/api/admin/tax-rules?${params}`);
+      setRules((current) => [...current, ...response.rules]);
+      setNextCursor(response.nextCursor);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more tax rules');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor]);
   useAdminLiveRefresh(load, ['tax-rules']);
 
   useEffect(() => { void load(); }, [load]);
@@ -196,6 +214,10 @@ export default function TaxRulesPage() {
                 return null;
               }}
               emptyMessage={loading ? 'Loading tax rules…' : 'No rules configured.'}
+              hasMore={Boolean(nextCursor)}
+              loadingMore={loadingMore}
+              onLoadMore={() => void loadMoreRules()}
+              loadMoreLabel="Load older tax rules"
             />
           </div>
         </section>

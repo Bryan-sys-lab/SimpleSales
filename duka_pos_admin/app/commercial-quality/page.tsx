@@ -53,7 +53,7 @@ export default function CommercialQualityPage() {
           <p className="text-sm text-base-500">Restricted pipeline health for definitions, coverage, freshness, suppression and reproducibility.</p>
         </div>
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <strong>Internal quality view.</strong> This report contains counts and fingerprints only; it does not reveal contribution rows or contributor identity. Commercial collection remains disabled by policy.
+          <strong>Internal quality view.</strong> This report contains counts and fingerprints only; it does not reveal contribution rows or contributor identity. Production collection is opt-in and limited to the enabled business-activity scope.
         </div>
         {loading && <div className="card p-5 text-sm text-base-500" role="status">Loading data quality…</div>}
         {error && <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">{error}</div>}

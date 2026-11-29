@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout, useAdminAccess } from '@/components/layout';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
@@ -34,8 +34,7 @@ type MembershipRequest = {
   createdAt: string;
   tenant: { id: string; shopName: string };
   offers: MembershipOffer[];
-  messages: MembershipMessage[];
-  agreement: { reference: string; acceptedAt: string; snapshot: Record<string, unknown> } | null;
+  agreement: { reference: string; acceptedAt: string } | null;
 };
 
 function formatPrice(amountMinor: number, currency = 'KES') {
@@ -65,10 +64,16 @@ export default function MembershipPage() {
   const { can } = useAdminAccess();
   const canManage = can('membership:manage');
   const [requests, setRequests] = useState<MembershipRequest[]>([]);
+  const [nextRequestCursor, setNextRequestCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMoreRequests, setLoadingMoreRequests] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [messages, setMessages] = useState<MembershipMessage[]>([]);
+  const [nextMessageCursor, setNextMessageCursor] = useState<string | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [amount, setAmount] = useState('');
   const [termMonths, setTermMonths] = useState('');
   const [paymentArrangement, setPaymentArrangement] = useState('');
@@ -77,15 +82,18 @@ export default function MembershipPage() {
   const [additionalConditions, setAdditionalConditions] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [message, setMessage] = useState('');
+  const messageLoadSequence = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetchJson<{ requests: MembershipRequest[] }>(
-        '/api/admin/membership/requests?limit=100',
-      );
+      const response = await fetchJson<{
+        requests: MembershipRequest[];
+        nextCursor: string | null;
+      }>('/api/admin/membership/requests?limit=100');
       setRequests(response.requests);
+      setNextRequestCursor(response.nextCursor);
       setSelectedId((current) =>
         response.requests.some((request) => request.id === current)
           ? current
@@ -97,9 +105,85 @@ export default function MembershipPage() {
       setLoading(false);
     }
   }, []);
-  useAdminLiveRefresh(load, ['membership']);
+
+  const loadMessages = useCallback(async (requestId: string, cursor?: string) => {
+    const sequence = ++messageLoadSequence.current;
+    const loadingOlder = Boolean(cursor);
+    if (loadingOlder) {
+      setLoadingOlderMessages(true);
+    } else {
+      setLoadingMessages(true);
+      setLoadingOlderMessages(false);
+      setMessages([]);
+    }
+    try {
+      const params = new URLSearchParams({ limit: '50' });
+      if (cursor) params.set('cursor', cursor);
+      const response = await fetchJson<{
+        messages: MembershipMessage[];
+        nextCursor: string | null;
+      }>(`/api/admin/membership/requests/${encodeURIComponent(requestId)}/messages?${params}`);
+      if (sequence !== messageLoadSequence.current) return;
+      setMessages((current) => loadingOlder
+        ? [...response.messages, ...current]
+        : response.messages);
+      setNextMessageCursor(response.nextCursor);
+    } catch (cause) {
+      if (sequence === messageLoadSequence.current) {
+        setError(cause instanceof Error ? cause.message : 'Could not load the conversation.');
+      }
+    } finally {
+      if (sequence === messageLoadSequence.current) {
+        setLoadingMessages(false);
+        setLoadingOlderMessages(false);
+      }
+    }
+  }, []);
+
+  const loadMoreRequests = async () => {
+    if (!nextRequestCursor || loadingMoreRequests) return;
+    setLoadingMoreRequests(true);
+    setError('');
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextRequestCursor });
+      const response = await fetchJson<{
+        requests: MembershipRequest[];
+        nextCursor: string | null;
+      }>(`/api/admin/membership/requests?${params}`);
+      setRequests((current) => {
+        const existingIds = new Set(current.map((request) => request.id));
+        return [
+          ...current,
+          ...response.requests.filter((request) => !existingIds.has(request.id)),
+        ];
+      });
+      setNextRequestCursor(response.nextCursor);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load more membership requests.');
+    } finally {
+      setLoadingMoreRequests(false);
+    }
+  };
+
+  const refresh = useCallback(async () => {
+    await load();
+    if (selectedId) await loadMessages(selectedId);
+  }, [load, loadMessages, selectedId]);
+
+  useAdminLiveRefresh(refresh, ['membership']);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (selectedId) {
+      void loadMessages(selectedId);
+    } else {
+      messageLoadSequence.current += 1;
+      setMessages([]);
+      setNextMessageCursor(null);
+      setLoadingMessages(false);
+      setLoadingOlderMessages(false);
+    }
+  }, [selectedId, loadMessages]);
 
   const selected = requests.find((request) => request.id === selectedId) ?? null;
 
@@ -150,7 +234,7 @@ export default function MembershipPage() {
         body: JSON.stringify({ body: message.trim() }),
       });
       setMessage('');
-      await load();
+      await Promise.all([load(), loadMessages(selected.id)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not send this message.');
     } finally {
@@ -178,25 +262,40 @@ export default function MembershipPage() {
             </div>
             {loading ? <p className="text-sm text-base-500">Loading requests…</p> : requests.length === 0 ? (
               <div className="rounded-xl border border-base-200 bg-white p-5 text-sm text-base-600">No membership requests yet.</div>
-            ) : requests.map((request) => (
+            ) : (
+              <ul role="list" className="space-y-3">
+                {requests.map((request) => (
+                  <li key={request.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(request.id)}
+                      className={`w-full rounded-xl border p-4 text-left ${selectedId === request.id ? 'border-electric-500 bg-electric-50' : 'border-base-200 bg-white'}`}
+                    >
+                      <span className="flex items-center justify-between gap-3">
+                        <strong className="truncate">{request.tenant.shopName}</strong>
+                        <span className={`badge ${statusBadgeClass(request.status)}`}>{request.status.replaceAll('_', ' ')}</span>
+                      </span>
+                      <span className="mt-2 block text-sm text-base-600 line-clamp-2">
+                        {request.features.join(', ') || request.requirements || 'No details provided'}
+                      </span>
+                      <span className="mt-2 block text-xs text-base-500">
+                        {new Date(request.createdAt).toLocaleString()}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {nextRequestCursor && (
               <button
                 type="button"
-                key={request.id}
-                onClick={() => setSelectedId(request.id)}
-                className={`w-full rounded-xl border p-4 text-left ${selectedId === request.id ? 'border-electric-500 bg-electric-50' : 'border-base-200 bg-white'}`}
+                className="button-secondary min-h-11 w-full"
+                onClick={() => void loadMoreRequests()}
+                disabled={loadingMoreRequests}
               >
-                <span className="flex items-center justify-between gap-3">
-                  <strong className="truncate">{request.tenant.shopName}</strong>
-                  <span className={`badge ${statusBadgeClass(request.status)}`}>{request.status.replaceAll('_', ' ')}</span>
-                </span>
-                <span className="mt-2 block text-sm text-base-600 line-clamp-2">
-                  {request.features.join(', ') || request.requirements || 'No details provided'}
-                </span>
-                <span className="mt-2 block text-xs text-base-500">
-                  {new Date(request.createdAt).toLocaleString()}
-                </span>
+                {loadingMoreRequests ? 'Loading older requests…' : 'Load older requests'}
               </button>
-            ))}
+            )}
           </section>
 
           <section className="space-y-4">
@@ -232,13 +331,33 @@ export default function MembershipPage() {
                 <article className="card p-4 sm:p-6">
                   <h2 className="text-lg font-semibold">Conversation</h2>
                   <div className="mt-3 space-y-2">
-                    {selected.messages.length === 0 ? <p className="text-sm text-base-500">No messages yet.</p> : selected.messages.map((item) => (
-                      <div key={item.id} className="rounded-lg bg-base-50 p-3 text-sm">
-                        <p className="font-medium">{item.senderType === 'sales' ? 'Sales team' : 'Customer'}</p>
-                        <p className="mt-1 whitespace-pre-wrap">{item.body}</p>
-                        <p className="mt-1 text-xs text-base-500">{new Date(item.createdAt).toLocaleString()}</p>
-                      </div>
-                    ))}
+                    {loadingMessages ? (
+                      <p className="text-sm text-base-500">Loading conversation…</p>
+                    ) : messages.length === 0 ? (
+                      <p className="text-sm text-base-500">No messages yet.</p>
+                    ) : (
+                      <>
+                        {nextMessageCursor && (
+                          <button
+                            type="button"
+                            className="button-secondary min-h-11"
+                            onClick={() => void loadMessages(selected.id, nextMessageCursor)}
+                            disabled={loadingOlderMessages}
+                          >
+                            {loadingOlderMessages ? 'Loading earlier messages…' : 'Load earlier messages'}
+                          </button>
+                        )}
+                        <ol role="list" aria-label="Membership conversation" className="space-y-2">
+                          {messages.map((item) => (
+                            <li key={item.id} className="rounded-lg bg-base-50 p-3 text-sm">
+                              <p className="font-medium">{item.senderType === 'sales' ? 'Sales team' : 'Customer'}</p>
+                              <p className="mt-1 whitespace-pre-wrap">{item.body}</p>
+                              <p className="mt-1 text-xs text-base-500">{new Date(item.createdAt).toLocaleString()}</p>
+                            </li>
+                          ))}
+                        </ol>
+                      </>
+                    )}
                   </div>
                   {canManage && selected.status !== 'accepted' && selected.status !== 'closed' && (
                     <form className="mt-4 space-y-3" onSubmit={sendMessage}>

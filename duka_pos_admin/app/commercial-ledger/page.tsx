@@ -56,9 +56,11 @@ export default function CommercialLedgerPage() {
   const [profile, setProfile] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [collectionEnabled, setCollectionEnabled] = useState(false);
   const [aggregatePreview, setAggregatePreview] = useState<AggregatePreview[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
 
   const load = useCallback(async (cancelledRef?: { current: boolean }) => {
     setLoading(true);
@@ -68,11 +70,12 @@ export default function CommercialLedgerPage() {
       if (profile) params.set('profile', profile);
       if (status) params.set('status', status);
       const [response, aggregateResponse] = await Promise.all([
-        fetchJson<{ policy: { collectionEnabled: boolean }; contributions: Contribution[] }>(`/api/admin/commercial/ledger?${params.toString()}`),
+        fetchJson<{ policy: { collectionEnabled: boolean }; contributions: Contribution[]; nextCursor: string | null }>(`/api/admin/commercial/ledger?${params.toString()}`),
         fetchJson<{ aggregates: AggregatePreview[] }>(`/api/admin/commercial/aggregate-preview?${params.toString()}`),
       ]);
       if (!cancelledRef?.current) {
         setRows(response.contributions);
+        setNextCursor(response.nextCursor);
         setCollectionEnabled(response.policy.collectionEnabled);
         setAggregatePreview(aggregateResponse.aggregates);
       }
@@ -82,6 +85,23 @@ export default function CommercialLedgerPage() {
       if (!cancelledRef?.current) setLoading(false);
     }
   }, [profile, status]);
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      if (profile) params.set('profile', profile);
+      if (status) params.set('status', status);
+      const response = await fetchJson<{ contributions: Contribution[]; nextCursor: string | null }>(`/api/admin/commercial/ledger?${params}`);
+      setRows((current) => [...current, ...response.contributions]);
+      setNextCursor(response.nextCursor);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Failed to load more contribution records');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
   useAdminLiveRefresh(() => load(), ['commercial-ledger']);
 
   useEffect(() => {
@@ -148,6 +168,10 @@ export default function CommercialLedgerPage() {
             ]}
             data={rows}
             rowKey={(row) => row.recordId}
+            hasMore={Boolean(nextCursor)}
+            loadingMore={loadingMore}
+            onLoadMore={() => void loadMore()}
+            loadMoreLabel="Load older contributions"
             emptyMessage="No accepted minimized contributions"
             renderCell={(row, key) => {
               if (key === 'period') return <span className="whitespace-nowrap">{row.periodStart.slice(0, 10)} → {row.periodEnd.slice(0, 10)}</span>;

@@ -15,6 +15,7 @@ export type AdminLiveResource =
   | 'financials'
   | 'laybys'
   | 'membership'
+  | 'operational-ledger'
   | 'products'
   | 'sales'
   | 'sessions'
@@ -45,6 +46,7 @@ const RESOURCE_VALUES: Record<string, true> = {
   financials: true,
   laybys: true,
   membership: true,
+  'operational-ledger': true,
   products: true,
   sales: true,
   sessions: true,

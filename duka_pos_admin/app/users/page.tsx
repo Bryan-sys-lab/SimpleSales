@@ -9,12 +9,24 @@ import { showToast } from '@/lib/toast';
 
 type ShopUser = {
   id: string;
-  name: string;
   role: string;
   active: boolean;
   createdAt: string;
-  user: { email: string } | null;
+  tenant: { id: string; shopName: string; createdAt: string };
+};
+
+type AccountProfile = {
+  id: string;
+  role: string;
+  active: boolean;
   tenant: { id: string; shopName: string };
+};
+
+type Account = {
+  id: string;
+  emailVerifiedAt: string | null;
+  createdAt: string;
+  profiles: AccountProfile[];
 };
 
 type ShopDirectory = {
@@ -24,13 +36,14 @@ type ShopDirectory = {
   profiles: ShopUser[];
   staffCount: number;
   activeCount: number;
-  joinedAt: string;
+  createdAt: string;
 };
 
 export default function UsersPage() {
   const { can } = useAdminAccess();
   const canManageUsers = can('users:manage');
   const [users, setUsers] = useState<ShopUser[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
@@ -38,8 +51,12 @@ export default function UsersPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchJson<{ users: ShopUser[] }>('/api/system/users');
-      setUsers(res.users);
+      const [profiles, accountDirectory] = await Promise.all([
+        fetchJson<{ users: ShopUser[] }>('/api/system/users'),
+        fetchJson<{ users: Account[] }>('/api/admin/users'),
+      ]);
+      setUsers(profiles.users);
+      setAccounts(accountDirectory.users);
       setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Failed to load users');
@@ -62,7 +79,7 @@ export default function UsersPage() {
     }
 
     return [...profilesByTenant.entries()].map(([tenantId, profiles]): ShopDirectory => {
-      const owner = profiles.find((profile) => profile.role === 'admin' && profile.user?.email) ?? null;
+      const owner = profiles.find((profile) => profile.role === 'admin') ?? null;
       return {
         tenantId,
         shopName: profiles[0].tenant.shopName,
@@ -70,7 +87,7 @@ export default function UsersPage() {
         profiles,
         staffCount: profiles.length - (owner ? 1 : 0),
         activeCount: profiles.filter((profile) => profile.active).length,
-        joinedAt: owner?.createdAt ?? profiles[profiles.length - 1].createdAt,
+        createdAt: profiles[0].tenant.createdAt,
       };
     }).sort((a, b) => a.shopName.localeCompare(b.shopName));
   }, [users]);
@@ -80,8 +97,8 @@ export default function UsersPage() {
   async function remove(profile: ShopUser, shop: ShopDirectory) {
     const removesLastProfile = shop.profiles.length === 1;
     const confirmation = removesLastProfile
-      ? `Delete ${profile.name}'s profile? This is the last profile for ${shop.shopName}, so the shop will be archived and all sign-in access disabled. Sales, tax, and audit history will be retained.`
-      : `Delete ${profile.name}'s profile? Only this profile's access will be removed; ${shop.shopName} and its other profiles will remain.`;
+      ? `Delete this profile? This is the last profile for ${shop.shopName}, so the shop will be archived and all sign-in access disabled. Sales, tax, and audit history will be retained.`
+      : `Delete this profile? Only this profile's access will be removed; ${shop.shopName} and its other profiles will remain.`;
     if (!window.confirm(confirmation)) return;
     try {
       const result = await fetchJson<{ tenant_archived?: boolean }>(`/api/system/users/${encodeURIComponent(profile.id)}`, { method: 'DELETE' });
@@ -113,10 +130,54 @@ export default function UsersPage() {
           <p className="text-sm font-semibold text-accent-800">Company directory</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Shop users</h1>
           <p className="mt-1 text-sm text-base-600">
-            Shops are listed once; tap a row to see the owner and staff together. Access controls remain per profile.
+            Account and shop profiles are listed separately. Contact details are hidden; accounts without an active shop profile remain visible.
           </p>
         </header>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        <section className="space-y-3" aria-labelledby="account-directory-heading">
+          <div>
+            <h2 id="account-directory-heading" className="text-lg font-semibold">Registered accounts</h2>
+            <p className="text-sm text-base-600">Email addresses are not shown. Suspended and not-yet-provisioned accounts remain visible.</p>
+          </div>
+          <DataTable
+            caption="Registered account records"
+            columns={[
+              { key: 'account', label: 'Account reference' },
+              { key: 'verification', label: 'Email verification' },
+              { key: 'shops', label: 'Linked shops' },
+              { key: 'profileCount', label: 'Linked profiles', sortable: true },
+              { key: 'activeProfiles', label: 'Active profiles', sortable: true },
+              { key: 'createdAt', label: 'Account created', sortable: true },
+            ]}
+            data={accounts}
+            rowKey={(account) => account.id}
+            renderCell={(account, key) => {
+              if (key === 'account') return <span className="font-medium">Account …{account.id.slice(-8)}</span>;
+              if (key === 'verification') return account.emailVerifiedAt
+                ? <span>Verified {new Date(account.emailVerifiedAt).toLocaleDateString()}</span>
+                : <span className="badge badge-medium">Not verified</span>;
+              if (key === 'shops') {
+                const shopNames = [...new Set(account.profiles.map((profile) => profile.tenant.shopName))];
+                return <span>{shopNames.length > 0 ? shopNames.join(', ') : 'No shop profiles'}</span>;
+              }
+              if (key === 'profileCount') return <span>{account.profiles.length}</span>;
+              if (key === 'activeProfiles') {
+                const activeCount = account.profiles.filter((profile) => profile.active).length;
+                return activeCount > 0
+                  ? <span>{activeCount} active / {account.profiles.length}</span>
+                  : <span className="badge badge-high">{account.profiles.length === 0 ? 'No profile' : 'No active profiles'}</span>;
+              }
+              if (key === 'createdAt') return <span>{new Date(account.createdAt).toLocaleDateString()}</span>;
+              return null;
+            }}
+            emptyMessage={loading ? 'Loading registered accounts…' : 'No registered accounts'}
+          />
+        </section>
+        <section className="space-y-3" aria-labelledby="shop-users-heading">
+          <div>
+            <h2 id="shop-users-heading" className="text-lg font-semibold">Shop profiles</h2>
+            <p className="text-sm text-base-600">Shops are listed once; tap a row to see the owner and staff together. Access controls remain per profile.</p>
+          </div>
         <DataTable
           caption="Shop user records"
           columns={[
@@ -124,7 +185,7 @@ export default function UsersPage() {
             { key: 'shopName', label: 'Shop', sortable: true },
             { key: 'staffCount', label: 'Staff', sortable: true },
             { key: 'activeCount', label: 'Active profiles', sortable: true },
-            { key: 'joinedAt', label: 'Joined', sortable: true },
+            { key: 'createdAt', label: 'Shop created', sortable: true },
           ]}
           data={shops}
           rowKey={(shop) => shop.tenantId}
@@ -133,19 +194,20 @@ export default function UsersPage() {
             if (key === 'owner') {
               return (
                 <span className="font-medium">
-                  {shop.owner?.name ?? 'Owner not linked'}
-                  <small className="block text-base-500">{shop.owner?.user?.email ?? 'No verified account linked'}</small>
+                  {shop.owner ? 'Owner profile linked' : 'Owner not linked'}
+                  <small className="block text-base-500">Contact details hidden</small>
                 </span>
               );
             }
             if (key === 'shopName') return <span>{shop.shopName}</span>;
             if (key === 'staffCount') return <span>{shop.staffCount} staff</span>;
             if (key === 'activeCount') return <span>{shop.activeCount} / {shop.profiles.length}</span>;
-            if (key === 'joinedAt') return <span>{new Date(shop.joinedAt).toLocaleDateString()}</span>;
+            if (key === 'createdAt') return <span>{new Date(shop.createdAt).toLocaleDateString()}</span>;
             return null;
           }}
           emptyMessage={loading ? 'Loading shop users…' : 'No users'}
         />
+        </section>
 
         {selectedShop && (
           <section className="card space-y-4 p-5" aria-live="polite">
@@ -164,9 +226,9 @@ export default function UsersPage() {
                 return (
                   <li key={profile.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                     <div className="min-w-0">
-                      <p className="font-medium text-base-900">{profile.name}</p>
+                      <p className="font-medium text-base-900">{isOwner ? 'Owner profile' : `${profile.role} profile`}</p>
                       <p className="text-sm text-base-500">
-                        {isOwner ? 'Owner account' : 'Staff'}{profile.user?.email ? ` · ${profile.user.email}` : ''}
+                        Profile details are minimized; access controls remain available.
                       </p>
                       <span className={`mt-2 inline-flex badge ${profile.active ? 'badge-none' : 'badge-high'}`}>
                         {profile.active ? 'Active' : 'Suspended'}
@@ -174,10 +236,10 @@ export default function UsersPage() {
                     </div>
                     {canManageUsers && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="sr-only" htmlFor={`role-${profile.id}`}>Role for {profile.name}</label>
+                        <label className="sr-only" htmlFor={`role-${profile.id}`}>Role for {isOwner ? 'owner' : 'staff'} profile</label>
                         <select
                           id={`role-${profile.id}`}
-                          aria-label={`Role for ${profile.name}`}
+                          aria-label={`Role for ${isOwner ? 'owner' : 'staff'} profile`}
                           className="input min-h-10 py-1 text-sm"
                           value={profile.role}
                           onChange={(event) => void update(profile, { role: event.target.value })}

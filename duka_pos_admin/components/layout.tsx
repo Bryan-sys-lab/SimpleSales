@@ -19,10 +19,13 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
   { href: '/tenants', label: 'Tenants', icon: 'tenants' },
   { href: '/users', label: 'Shop users', icon: 'sessions' },
   { href: '/admins', label: 'Admin accounts', icon: 'audit' },
+  { href: '/profile', label: 'My profile', icon: 'profile' },
+  { href: '/security', label: 'Change my PIN', icon: 'audit' },
   { href: '/tasks', label: 'Team tasks', icon: 'support' },
   { href: '/products', label: 'Products (all shops)', icon: 'sales' },
   { href: '/laybys', label: 'Lay-bys', icon: 'laybys' },
   { href: '/exchanges', label: 'Exchanges', icon: 'exchanges' },
+  { href: '/operational-ledger', label: 'Operational ledger', icon: 'operational' },
   { href: '/billing', label: 'Billing & access', icon: 'billing' },
   { href: '/membership', label: 'Membership requests', icon: 'commercial-ledger' },
   { href: '/financials', label: 'Revenue & costs', icon: 'dashboard' },
@@ -41,8 +44,8 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: 'Overview', hrefs: ['/dashboard', '/churn', '/sales'] },
   { label: 'Shops', hrefs: ['/tenants', '/users', '/products'] },
-  { label: 'Operations', hrefs: ['/laybys', '/exchanges', '/sessions', '/telemetry', '/diagnostics'] },
-  { label: 'People & access', hrefs: ['/admins', '/tasks', '/billing', '/membership'] },
+  { label: 'Operations', hrefs: ['/laybys', '/exchanges', '/operational-ledger', '/sessions', '/telemetry', '/diagnostics'] },
+  { label: 'People & access', hrefs: ['/admins', '/profile', '/security', '/tasks', '/billing', '/membership'] },
   { label: 'Finance & tax', hrefs: ['/financials', '/expenses', '/tax-rules', '/tax-compliance'] },
   { label: 'Commercial insights', hrefs: ['/commercial-policy', '/data-intelligence', '/commercial-ledger', '/commercial-quality'] },
   { label: 'Support & governance', hrefs: ['/support', '/announcements', '/audit'] },
@@ -52,7 +55,7 @@ const MOBILE_PRIMARY = ['/dashboard', '/tenants', '/admins', '/tasks'];
 const NAV_SCOPE: Record<string, string> = {
   '/dashboard':'analytics:read','/churn':'analytics:read','/sales':'analytics:read','/sessions':'sessions:read','/telemetry':'sessions:read',
   '/tenants':'tenants:read','/users':'users:read','/admins':'keys:read','/tasks':'tasks:read','/products':'analytics:read',
-  '/laybys':'analytics:read','/exchanges':'analytics:read','/tax-compliance':'analytics:read','/tax-rules':'configuration:read',
+  '/laybys':'analytics:read','/exchanges':'analytics:read','/operational-ledger':'analytics:read','/tax-compliance':'analytics:read','/tax-rules':'configuration:read',
   '/billing':'configuration:read','/financials':'analytics:read','/expenses':'analytics:read',
   '/membership':'membership:read',
   '/commercial-policy':'commercial:read','/commercial-ledger':'commercial:read','/commercial-quality':'commercial:read',
@@ -151,7 +154,7 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
   }, [access, router]);
 
   const can = (permission: string) => access?.role === 'super_admin' || Boolean(access?.permissions.includes(permission));
-  const visibleItems = access ? NAV_ITEMS.filter(item => access.role === 'super_admin' || can(NAV_SCOPE[item.href])) : [];
+  const visibleItems = access ? NAV_ITEMS.filter(item => item.href === '/profile' || item.href === '/security' || access.role === 'super_admin' || can(NAV_SCOPE[item.href])) : [];
 
   const handleSignOut = async () => {
     await removeToken();

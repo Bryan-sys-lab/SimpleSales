@@ -4,11 +4,13 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout, useAdminAccess } from '@/components/layout';
 import { EmptyState } from '@/components/empty-state';
+import { DataTable } from '@/components/data-table';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
-type Subscription = { tenantId: string; status: string; priceMinor: number | null; discountPercent: number; currency: string; billingInterval: string; currentPeriodEnd: string | null; tenant?: { id: string; shopName: string; profiles?: Array<{ id: string; name: string; email: string | null; user?: { email: string } | null }> } };
-type Voucher = { id: string; codePrefix: string; tenantId: string | null; issuedToEmail: string | null; voucherType: 'access' | 'discount'; durationMonths: number; discountPercent: number; expiresAt: string | null; redeemedAt: string | null; revokedAt: string | null; pausedAt: string | null; deletedAt: string | null; autoIssued: boolean };
-type Payment = { id: string; tenantId: string; reference: string; amountMinor: number; durationMonths: number; status: string; providerStatus: string | null; mpesaReceiptCode: string | null; createdAt: string; tenant?: { shopName: string; subscription?: { currency: string } | null } };
+type Subscription = { tenantId: string; status: string; priceMinor: number | null; discountPercent: number; currency: string; billingInterval: string; currentPeriodEnd: string | null; tenant?: { id: string; shopName: string; ownerProfileLinked: boolean } };
+type Voucher = { id: string; codePrefix: string; tenantId: string | null; voucherType: 'access' | 'discount'; durationMonths: number; discountPercent: number; expiresAt: string | null; redeemedAt: string | null; revokedAt: string | null; pausedAt: string | null; deletedAt: string | null; autoIssued: boolean };
+type Payment = { id: string; tenantId: string; amountMinor: number; durationMonths: number; status: string; providerStatus: string | null; createdAt: string; tenant?: { shopName: string; subscription?: { currency: string } | null } };
+type ChannelRegistration = { tenantId: string | null; channelType: string; status: string; channelId: number | null; createdAt: string; updatedAt: string };
 
 function getVoucherStatus(voucher: Voucher): string {
   if (voucher.deletedAt) return 'Deleted';
@@ -38,6 +40,11 @@ export default function BillingPage() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [channelRegistrations, setChannelRegistrations] = useState<ChannelRegistration[]>([]);
+  const [nextPaymentCursor, setNextPaymentCursor] = useState<string | null>(null);
+  const [nextChannelOffset, setNextChannelOffset] = useState<number | null>(null);
+  const [loadingMorePayments, setLoadingMorePayments] = useState(false);
+  const [loadingMoreRegistrations, setLoadingMoreRegistrations] = useState(false);
   const [tenants, setTenants] = useState<{ id: string; shopName: string }[]>([]);
   const [tenantId, setTenantId] = useState('');
   const [price, setPrice] = useState('');
@@ -60,22 +67,59 @@ export default function BillingPage() {
     const providerRequest = canReadProvider
       ? fetchJson<{ provider: { channelType?: string; shortCode?: string; accountNumber?: string } }>('/api/admin/billing/provider')
       : Promise.resolve(null);
-    const [s, v, t, pay, provider] = await Promise.all([
+    const channelRegistrationsRequest = canReadProvider
+      ? fetchJson<{ registrations: ChannelRegistration[]; nextOffset: number | null }>('/api/admin/billing/channel-registrations?limit=100&offset=0')
+      : Promise.resolve({ registrations: [] as ChannelRegistration[], nextOffset: null });
+    const [s, v, t, pay, provider, registrationResult] = await Promise.all([
       fetchJson<{ subscriptions: Subscription[] }>('/api/admin/billing/subscriptions'),
       fetchJson<{ vouchers: Voucher[] }>('/api/admin/billing/vouchers'),
       fetchJson<{ tenants: { id: string; shopName: string }[] }>('/api/admin/billing/shop-options'),
-      fetchJson<{ payments: Payment[] }>('/api/admin/billing/payments?limit=50'),
+      fetchJson<{ payments: Payment[]; nextCursor: string | null }>('/api/admin/billing/payments?limit=50'),
       providerRequest,
+      channelRegistrationsRequest,
     ]);
     setSubscriptions(s.subscriptions); setVouchers(v.vouchers);
     setPayments(pay.payments);
+    setNextPaymentCursor(pay.nextCursor);
     setTenants(t.tenants);
+    setChannelRegistrations(registrationResult.registrations);
+    setNextChannelOffset(registrationResult.nextOffset);
     if (provider) {
       setChannelType(provider.provider.channelType ?? 'till');
       setShortCode(provider.provider.shortCode ?? '');
       setAccountNumber(provider.provider.accountNumber ?? '');
     }
   }, [canReadProvider]);
+  const loadMorePayments = useCallback(async () => {
+    if (!nextPaymentCursor || loadingMorePayments) return;
+    setLoadingMorePayments(true);
+    try {
+      const params = new URLSearchParams({ limit: '50', cursor: nextPaymentCursor });
+      const response = await fetchJson<{ payments: Payment[]; nextCursor: string | null }>(`/api/admin/billing/payments?${params}`);
+      setPayments((current) => [...current, ...response.payments]);
+      setNextPaymentCursor(response.nextCursor);
+      setError(null);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setLoadingMorePayments(false);
+    }
+  }, [loadingMorePayments, nextPaymentCursor]);
+  const loadMoreRegistrations = useCallback(async () => {
+    if (nextChannelOffset == null || loadingMoreRegistrations) return;
+    setLoadingMoreRegistrations(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', offset: String(nextChannelOffset) });
+      const response = await fetchJson<{ registrations: ChannelRegistration[]; nextOffset: number | null }>(`/api/admin/billing/channel-registrations?${params}`);
+      setChannelRegistrations((current) => [...current, ...response.registrations]);
+      setNextChannelOffset(response.nextOffset);
+      setError(null);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setLoadingMoreRegistrations(false);
+    }
+  }, [loadingMoreRegistrations, nextChannelOffset]);
   useAdminLiveRefresh(load, ['billing', 'financials']);
   useEffect(() => {
     if (!access) return;
@@ -238,13 +282,35 @@ export default function BillingPage() {
             <p className="text-sm text-base-600">The backend registers this destination with PayHero using its server-side credentials.</p>
           </form>}
         </div>
+        {canReadProvider && <section className="card space-y-3 p-5" aria-labelledby="channel-registrations-heading">
+          <div>
+            <h2 id="channel-registrations-heading" className="text-sm font-semibold text-base-900">Payment channel registration status</h2>
+            <p className="text-xs text-base-500">Loaded registrations. Account destinations and registration fingerprints are withheld.</p>
+          </div>
+          <DataTable caption="PayHero channel registrations" columns={[
+            { key: 'tenantId', label: 'Shop ID', sortable: true },
+            { key: 'channelType', label: 'Channel type', sortable: true },
+            { key: 'channelId', label: 'Provider channel ID', sortable: true, align: 'right' },
+            { key: 'status', label: 'Status', sortable: true },
+            { key: 'createdAt', label: 'Created', sortable: true },
+            { key: 'updatedAt', label: 'Last updated', sortable: true },
+          ]} data={channelRegistrations} rowKey={(record) => `${record.tenantId ?? 'global'}:${record.channelType}:${record.channelId ?? 'pending'}:${record.createdAt}`} renderCell={(record, key) => {
+            if (key === 'tenantId') return <span className="font-mono">{record.tenantId ?? 'Platform'}</span>;
+            if (key === 'channelType') return <span>{record.channelType}</span>;
+            if (key === 'channelId') return <span>{record.channelId ?? '—'}</span>;
+            if (key === 'status') return <span className={`badge ${getBillingStatusClass(record.status)}`}>{record.status}</span>;
+            if (key === 'createdAt') return <span>{new Date(record.createdAt).toLocaleString()}</span>;
+            if (key === 'updatedAt') return <span>{new Date(record.updatedAt).toLocaleString()}</span>;
+            return null;
+          }} emptyMessage="No PayHero channel registration records" hasMore={nextChannelOffset != null} loadingMore={loadingMoreRegistrations} onLoadMore={() => void loadMoreRegistrations()} loadMoreLabel="Load older registrations" />
+        </section>}
         <section className="card p-4 sm:p-5">
           <h2 className="mb-4 font-semibold">Shop access</h2>
           {subscriptions.length === 0 ? <EmptyState message="No shop access records" compact /> : <ul className="space-y-2">
             {subscriptions.map(s => <li key={s.tenantId} className="grid gap-2 rounded-xl border border-base-200 p-4 text-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
               <div className="min-w-0">
                 <p className="font-semibold text-base-900">{s.tenant?.shopName ?? s.tenantId}</p>
-                <p className="mt-1 text-base-600">{s.tenant?.profiles?.[0]?.name ?? 'Owner not linked'} · {s.tenant?.profiles?.[0]?.user?.email ?? s.tenant?.profiles?.[0]?.email ?? 'email unavailable'}</p>
+                <p className="mt-1 text-base-600">{s.tenant?.ownerProfileLinked ? 'Owner profile linked' : 'Owner not linked'} · contact details hidden</p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className={`badge ${getBillingStatusClass(s.status)}`}>{s.status}</span>
@@ -263,7 +329,7 @@ export default function BillingPage() {
                 <span className="ml-auto flex items-center gap-3"><span className={`badge ${getBillingStatusClass(getVoucherStatus(v))}`}>{getVoucherStatus(v)}</span><svg className="h-4 w-4 text-base-500 transition-transform group-open:rotate-180" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg></span>
               </summary>
               <div className="mt-3 grid gap-2 border-t border-base-200 pt-3 text-base-600 sm:grid-cols-2">
-                <span>Issued to: {v.issuedToEmail ?? 'Shop owner'}</span><span>Shop: {v.tenantId ?? 'Assigned on redemption'}</span>
+                <span>Recipient details hidden</span><span>Shop: {v.tenantId ?? 'Assigned on redemption'}</span>
                 <span>Type: {v.voucherType === 'discount' ? `${v.discountPercent}% checkout discount` : 'Access'}</span><span>Plan term: {v.durationMonths} month(s)</span>
                 <span>Claim deadline: {v.expiresAt ? new Date(v.expiresAt).toLocaleDateString() : 'None'}</span>{v.redeemedAt && <span>Redeemed: {new Date(v.redeemedAt).toLocaleString()}</span>}
               </div>
@@ -284,10 +350,15 @@ export default function BillingPage() {
                 <span className="flex items-center gap-3 text-base-600">{new Date(p.createdAt).toLocaleString()}<svg className="h-4 w-4 text-base-500 transition-transform group-open:rotate-180" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg></span>
               </summary>
               <div className="mt-3 grid gap-2 border-t border-base-200 pt-3 text-base-600 sm:grid-cols-2">
-                <span>Reference: {p.reference}</span><span>Term: {p.durationMonths} month(s)</span>
-                <span>Provider: {p.providerStatus ?? 'No provider update'}</span><span>M-Pesa receipt: {p.mpesaReceiptCode ?? 'Not recorded'}</span>
+                <span>Term: {p.durationMonths} month(s)</span>
+                <span>Provider: {p.providerStatus ?? 'No provider update'}</span>
               </div>
             </details>)}
+          </div>}
+          {nextPaymentCursor && <div className="mt-4 flex justify-center">
+            <button type="button" className="button-secondary min-h-11" disabled={loadingMorePayments} onClick={() => void loadMorePayments()}>
+              {loadingMorePayments ? 'Loading…' : 'Load older payments'}
+            </button>
           </div>}
         </section>
       </div>

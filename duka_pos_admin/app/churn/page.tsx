@@ -14,17 +14,35 @@ export default function ChurnPage() {
   const [data, setData] = useState<ChurnSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchJson<{ snapshots: ChurnSnapshot[] }>('/api/admin/churn?limit=100');
+      const res = await fetchJson<{ snapshots: ChurnSnapshot[]; nextCursor: string | null }>('/api/admin/churn?limit=100');
       setData(res.snapshots);
+      setNextCursor(res.nextCursor);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load churn data');
     } finally {
       setLoading(false);
     }
   }, []);
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ limit: '100', cursor: nextCursor });
+      const res = await fetchJson<{ snapshots: ChurnSnapshot[]; nextCursor: string | null }>(`/api/admin/churn?${params}`);
+      setData((current) => [...current, ...res.snapshots]);
+      setNextCursor(res.nextCursor);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more churn records');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, nextCursor]);
   useAdminLiveRefresh(load, ['churn']);
 
   useEffect(() => {
@@ -47,7 +65,7 @@ export default function ChurnPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-base-900">Churn risk</h1>
-            <p className="text-sm text-base-500">Churn snapshots across all tenant shops.</p>
+            <p className="text-sm text-base-500">Risk is recalculated from each shop&apos;s last app report when requested. This is a recency heuristic, not a predictive model, and it does not infer a reason for inactivity.</p>
           </div>
         </div>
 
@@ -62,12 +80,11 @@ export default function ChurnPage() {
           initialSort={{ key: 'risk', direction: 'desc' }}
           columns={[
             { key: 'tenant.shopName', label: 'Shop', sortable: true },
-            { key: 'streakDays', label: 'Inactive streak (days)', sortable: true, align: 'right' },
+            { key: 'streakDays', label: 'Active streak (days)', sortable: true, align: 'right' },
             { key: 'daysSinceLastActive', label: 'Days since last active', sortable: true, align: 'right' },
             { key: 'risk', label: 'Risk', sortable: true, sortValue: getRiskSortValue },
             { key: 'score', label: 'Score', sortable: true, align: 'right' },
-            { key: 'dropReason', label: 'Drop reason', sortable: true },
-            { key: 'computedAt', label: 'Last computed', sortable: true },
+            { key: 'computedAt', label: 'Last app report', sortable: true },
           ]}
           data={data}
           rowKey={(r) => `${r.tenantId}-${r.computedAt}`}
@@ -83,9 +100,6 @@ export default function ChurnPage() {
             if (key === 'score') {
               return <span className="font-mono tabular-nums text-base-900">{Number(row.score).toFixed(2)}</span>;
             }
-            if (key === 'dropReason') {
-              return <span className="text-sm text-base-700">{row.dropReason ?? '—'}</span>;
-            }
             if (key === 'computedAt') {
               return <span className="text-sm text-base-500">{new Date(row.computedAt).toLocaleString()}</span>;
             }
@@ -93,6 +107,10 @@ export default function ChurnPage() {
             return <span className="text-base-900">{v == null ? '--' : String(v)}</span>;
           }}
           emptyMessage="No churn snapshots"
+          hasMore={Boolean(nextCursor)}
+          loadingMore={loadingMore}
+          onLoadMore={() => void loadMore()}
+          loadMoreLabel="Load older churn records"
         />
       </div>
     </ShellLayout>

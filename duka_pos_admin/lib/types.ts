@@ -1,7 +1,8 @@
 export type Tenant = {
   id: string;
   shopName: string;
-  admin?: string | null;
+  createdAt: string;
+  deletedAt: string | null;
   _count?: { profiles: number; sales: number };
   activeProfiles?: number;
   salesCount?: number;
@@ -56,15 +57,13 @@ export type TaxComplianceReturn = {
   gross_sales?: number;
   estimate?: number;
   rate_basis_points?: number | null;
-  evidence: Record<string, unknown>;
   status: string;
   rejection_reason?: string | null;
-  status_events?: Array<{ fromStatus?: string | null; toStatus: string; actorId: string; createdAt: string }>;
+  status_events?: Array<{ fromStatus?: string | null; toStatus: string; createdAt: string }>;
   updated_at: string;
 };
 
 export type ChurnSnapshot = {
-  dropReason?: string | null;
   id: string;
   tenantId: string;
   tenant?: { id: string; shopName: string };
@@ -82,7 +81,6 @@ export type Sale = {
   total: number;
   profit: number;
   paymentMethod?: string | null;
-  staff?: string | null;
   createdAt: string;
 };
 
@@ -90,13 +88,11 @@ export type LaybyAdmin = {
   remoteId: string;
   localId: number;
   uuid: string;
-  customerUuid: string;
   status: 'open' | 'completed' | 'cancelled' | 'expired';
   totalMinor: number;
   paidMinor: number;
   dueAt: string;
   createdAt: string;
-  staffName: string;
   items: Array<{ productName: string; variantName?: string; qty: number; totalMinor: number }>;
   payments: Array<{ amountMinor: number; direction: 'in' | 'out'; method: string }>;
   tenant?: { id: string; shopName: string; businessProfile: string };
@@ -114,8 +110,6 @@ export type ExchangeAdmin = {
   replacementTotalMinor: number;
   differenceMinor: number;
   differenceDirection: 'customer_pays' | 'customer_receives' | 'even';
-  reason: string;
-  staffName: string;
   createdAt: string;
   tenant?: { id: string; shopName: string; businessProfile: string };
 };
@@ -138,7 +132,6 @@ export type SupportTicket = {
   description?: string | null;
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
   createdAt: string;
-  deviceId?: string | null;
   tenantId?: string | null;
   tenant?: { id: string; shopName: string };
 };
@@ -219,12 +212,9 @@ export type DeviceDiagnosticQuery = {
 
 export type AdminUser = {
   id: string;
-  email: string;
-  emailVerifiedAt: string | null;
   createdAt: string;
   profiles: {
     id: string;
-    name: string;
     role: string;
     tenant: { id: string; shopName: string } | null;
   }[];
