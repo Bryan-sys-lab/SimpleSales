@@ -11,6 +11,7 @@ const RESOURCE_PERMISSIONS: Record<string, string> = {
   financials: 'analytics:read',
   'membership': 'membership:read',
   'operational-ledger': 'analytics:read',
+  'sync-health': 'analytics:read',
   products: 'analytics:read',
   sales: 'analytics:read',
   sessions: 'sessions:read',

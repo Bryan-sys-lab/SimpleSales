@@ -77,6 +77,52 @@ describe('admin observability summaries', () => {
     expect(mocks.database.prepare).toHaveBeenCalledOnce();
   });
 
+  it('returns per-domain sync states without device or tenant identifiers', async () => {
+    mocks.statement.all.mockResolvedValueOnce({
+      results: [{
+        domain: 'sales',
+        reporting_devices: 3,
+        successful_devices: 2,
+        failed_devices: 1,
+        last_attempt_at: '2026-11-29T10:00:00.000Z',
+        attempts: 8,
+        failures: 2,
+        last_failure_at: '2026-11-29T09:00:00.000Z',
+      }],
+    });
+
+    const response = await supertest(app).get('/admin/observability/sync-health?range=7d');
+
+    expect(response.status).toBe(200);
+    expect(response.body.range).toBe('7d');
+    expect(response.body.domains).toHaveLength(22);
+    expect(response.body.domains.find((domain: { domain: string }) => domain.domain === 'sales')).toEqual({
+      domain: 'sales',
+      reportingDevices: 3,
+      latestSuccessDevices: 2,
+      latestFailureDevices: 1,
+      latestAttemptAt: '2026-11-29T10:00:00.000Z',
+      attempts: 8,
+      failures: 2,
+      latestFailureAt: '2026-11-29T09:00:00.000Z',
+    });
+    expect(response.body.domains[0]).not.toHaveProperty('deviceId');
+    expect(response.body.domains[0]).not.toHaveProperty('tenantId');
+    expect(mocks.database.prepare).toHaveBeenCalledOnce();
+    const bindArgs = mocks.statement.bind.mock.calls[0];
+    expect(bindArgs[0]).toEqual(expect.any(String));
+    expect(bindArgs.slice(1, 3)).toEqual(['owner_sync_success', 'owner_sync_failure']);
+    expect(bindArgs).toContain('/sync/sales');
+    expect(bindArgs.length).toBe(29);
+  });
+
+  it('rejects unsupported sync-health windows without querying D1', async () => {
+    const response = await supertest(app).get('/admin/observability/sync-health?range=90d');
+
+    expect(response.status).toBe(400);
+    expect(mocks.database.prepare).not.toHaveBeenCalled();
+  });
+
   it('returns device totals and failure counts by kind', async () => {
     mocks.prisma.deviceDiagnostic.count.mockResolvedValue(3);
     mocks.prisma.deviceCrashEntry.groupBy.mockResolvedValue([
@@ -158,6 +204,7 @@ describe('admin observability summaries', () => {
       shopName: 'Shop One',
       createdAt: new Date('2026-11-20T00:00:00.000Z'),
       deletedAt: null,
+      profiles: [],
       _count: { profiles: 3, sales: 42 },
     }]);
     mocks.prisma.sale.groupBy.mockResolvedValue([{
@@ -174,6 +221,7 @@ describe('admin observability summaries', () => {
       shopName: 'Shop One',
       createdAt: '2026-11-20T00:00:00.000Z',
       deletedAt: null,
+      ownerProfilePhotoUrl: null,
       _count: { profiles: 3, sales: 42 },
       activity30d: { salesCount: 5, lastSaleAt: '2026-11-25T10:00:00.000Z' },
     }]);
@@ -208,6 +256,7 @@ describe('admin observability summaries', () => {
         shopName: 'Archived Shop',
         createdAt: new Date('2026-11-20T00:00:00.000Z'),
         deletedAt: new Date('2026-11-24T00:00:00.000Z'),
+        profiles: [],
         _count: { profiles: 0, sales: 12 },
       },
       {
@@ -215,6 +264,7 @@ describe('admin observability summaries', () => {
         shopName: 'Next Archived Shop',
         createdAt: new Date('2026-11-19T00:00:00.000Z'),
         deletedAt: new Date('2026-11-23T00:00:00.000Z'),
+        profiles: [],
         _count: { profiles: 0, sales: 3 },
       },
     ]);
@@ -228,6 +278,7 @@ describe('admin observability summaries', () => {
       shopName: 'Archived Shop',
       createdAt: '2026-11-20T00:00:00.000Z',
       deletedAt: '2026-11-24T00:00:00.000Z',
+      ownerProfilePhotoUrl: null,
       _count: { profiles: 0, sales: 12 },
     }]);
     expect(response.body.nextCursor).toBe('tenant-older');

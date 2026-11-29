@@ -91,7 +91,7 @@ describe('admin access voucher issuance', () => {
     mocks.sendEmail.mockResolvedValue(undefined);
     mocks.registerPaymentChannel.mockResolvedValue({ id: 12345 });
     mocks.prisma.tenant.findMany.mockResolvedValue([
-      { id: 'tenant-1', shopName: 'Sample shop' },
+      { id: 'tenant-1', shopName: 'Sample shop', createdAt: new Date('2026-11-25T00:00:00.000Z') },
     ]);
   });
 
@@ -99,11 +99,15 @@ describe('admin access voucher issuance', () => {
     const response = await supertest(app).get('/admin/billing/shop-options');
 
     expect(response.status).toBe(200);
-    expect(response.body.tenants).toEqual([{ id: 'tenant-1', shopName: 'Sample shop' }]);
+    expect(response.body.tenants).toEqual([{
+      id: 'tenant-1',
+      shopName: 'Sample shop',
+      createdAt: '2026-11-25T00:00:00.000Z',
+    }]);
     expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith({
       where: { deletedAt: null },
-      select: { id: true, shopName: true },
-      orderBy: { shopName: 'asc' },
+      select: { id: true, shopName: true, createdAt: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   });
 

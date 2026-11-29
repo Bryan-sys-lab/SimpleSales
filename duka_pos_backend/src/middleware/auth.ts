@@ -311,6 +311,7 @@ export function adminPermissionFor(method: string, path: string): string | null 
   if (/\/telemetry(?:\/|$)/.test(path)) return method === 'GET' ? 'sessions:read' : 'sessions:manage';
   if (/\/sessions(?:\/|$)/.test(path)) return method === 'GET' ? 'sessions:read' : 'sessions:manage';
   if (/\/diagnostics(?:\/|$)/.test(path)) return method === 'GET' ? 'diagnostics:read' : 'diagnostics:manage';
+  if (/\/observability\/sync-health(?:\/|$)/.test(path)) return method === 'GET' ? 'analytics:read' : 'system:read';
   if (/\/admin\/dashboard(?:\/|$)/.test(path)) return method === 'GET' ? 'analytics:read' : 'system:read';
   if (/\/commercial\/(?:ledger|aggregate-preview|quality)/.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
   if (/\/commercial\//.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';

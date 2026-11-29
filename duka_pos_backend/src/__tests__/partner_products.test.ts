@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { buildPartnerProductCell } from '../lib/partner_products';
+import { buildPartnerProductCell, buildPartnerProductFromContributions } from '../lib/partner_products';
+
+const contribution = (index: number, overrides: Record<string, unknown> = {}) => ({
+  recordId: `record-${index}`,
+  tenantId: `tenant-${index}`,
+  status: 'accepted',
+  retentionState: 'active',
+  deletedAt: null,
+  consentPurposeVersion: 'commercial-v1',
+  acceptedAt: new Date(`2026-11-${String(index + 1).padStart(2, '0')}T00:00:00Z`),
+  periodStart: new Date('2026-10-01T00:00:00Z'),
+  periodEnd: new Date('2026-11-01T00:00:00Z'),
+  categoryFamily: 'general',
+  currency: 'KES',
+  transactionCount: 10,
+  grossRevenueMinor: 1000,
+  discountMinor: 0,
+  refundMinor: 0,
+  cogsMinor: 500,
+  stockoutCount: 0,
+  ...overrides,
+});
 
 describe('fixed partner data products', () => {
   it('suppresses NGO and manufacturer cells below the 10-business guardrail', () => {
@@ -64,5 +85,62 @@ describe('fixed partner data products', () => {
     });
     expect(output.metrics).not.toHaveProperty('shop_id');
     expect(output.disclosure.prohibitedDimensions).toContain('exact_price');
+  });
+
+  it('counts unique eligible shops and uses only the latest row per shop-period', () => {
+    const contributions = Array.from({ length: 10 }, (_, index) => contribution(index));
+    contributions.push(contribution(0, {
+      recordId: 'record-0-latest',
+      acceptedAt: new Date('2026-12-01T00:00:00Z'),
+      transactionCount: 10,
+      grossRevenueMinor: 999999,
+    }));
+
+    const output = buildPartnerProductFromContributions(
+      'manufacturer_category_brand_demand',
+      contributions,
+    );
+
+    expect(output.suppressed).toBe(false);
+    expect(output.metrics).toMatchObject({
+      transaction_count: 100,
+      gross_sales_minor: 1008999,
+    });
+  });
+
+  it('suppresses contributions with missing tenant identity or withdrawn consent', () => {
+    const output = buildPartnerProductFromContributions(
+      'supplier_replenishment_supply',
+      Array.from({ length: 10 }, (_, index) => contribution(index, {
+        tenantId: index === 0 ? null : `tenant-${index}`,
+        status: index === 1 ? 'withdrawn' : 'accepted',
+      })),
+    );
+    expect(output.suppressed).toBe(true);
+    expect(output.metrics).toEqual({});
+  });
+
+  it('suppresses aggregates that would combine different currencies', () => {
+    const output = buildPartnerProductFromContributions(
+      'manufacturer_category_brand_demand',
+      Array.from({ length: 10 }, (_, index) => contribution(index, {
+        currency: index === 0 ? 'USD' : 'KES',
+      })),
+    );
+    expect(output.suppressed).toBe(true);
+    expect(output.suppressionReason).toContain('mixed_or_missing_currency');
+    expect(output.metrics).toEqual({});
+  });
+
+  it('suppresses aggregates with a missing currency', () => {
+    const output = buildPartnerProductFromContributions(
+      'manufacturer_category_brand_demand',
+      Array.from({ length: 10 }, (_, index) => contribution(index, {
+        currency: index === 0 ? '' : 'KES',
+      })),
+    );
+    expect(output.suppressed).toBe(true);
+    expect(output.suppressionReason).toContain('mixed_or_missing_currency');
+    expect(output.metrics).toEqual({});
   });
 });

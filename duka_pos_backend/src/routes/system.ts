@@ -31,6 +31,7 @@ router.get('/users', asyncHandler(async (_req: Request, res) => {
         role: true,
         active: true,
         createdAt: true,
+        photoUrl: true,
         tenant: { select: { id: true, shopName: true, createdAt: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -41,6 +42,7 @@ router.get('/users', asyncHandler(async (_req: Request, res) => {
       role: profile.role,
       active: profile.active,
       createdAt: profile.createdAt,
+      photoUrl: profile.photoUrl,
       tenant: profile.tenant,
     })));
     if (page.length < userDirectoryPageSize) break;

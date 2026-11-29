@@ -17,5 +17,6 @@ describe('admin permission scopes', () => {
   it('scopes dashboard aggregates to analytics readers while tenant details remain restricted', () => {
     expect(adminPermissionFor('GET', '/admin/dashboard')).toBe('analytics:read');
     expect(adminPermissionFor('GET', '/admin/tenants')).toBe('tenants:read');
+    expect(adminPermissionFor('GET', '/admin/observability/sync-health')).toBe('analytics:read');
   });
 });

@@ -28,6 +28,12 @@ import { registerPaymentChannel } from '../services/payhero';
 import { createCloudflareEmailTransport } from '../lib/email_sender';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
 import { redactPiiText } from '../lib/pii_redaction';
+import {
+  OWNER_SYNC_DOMAINS,
+  OWNER_SYNC_FAILURE_EVENT,
+  OWNER_SYNC_SUCCESS_EVENT,
+  ownerSyncRoute,
+} from '../lib/owner_sync_health';
 
 const router = Router();
 const userDirectoryPageSize = 25;
@@ -462,7 +468,7 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
         createdAt: true,
         profiles: {
           where: { deletedAt: null },
-          select: { id: true, role: true, active: true, tenant: { select: { id: true, shopName: true } } },
+          select: { id: true, role: true, active: true, photoUrl: true, tenant: { select: { id: true, shopName: true } } },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -476,6 +482,7 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
         id: profile.id,
         role: profile.role,
         active: profile.active,
+        photoUrl: profile.photoUrl,
         tenant: profile.tenant,
       })),
     })));
@@ -488,8 +495,8 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
 router.get('/billing/shop-options', asyncHandler(async (_req: Request, res: Response) => {
   const tenants = await prisma.tenant.findMany({
     where: { deletedAt: null },
-    select: { id: true, shopName: true },
-    orderBy: { shopName: 'asc' },
+    select: { id: true, shopName: true, createdAt: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
   return res.json({ tenants });
 }));
@@ -786,8 +793,18 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
     ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
     take: limit,
   }));
-  const accepted = rows.filter((row) => row.status === 'accepted' && row.retentionState === 'active');
+  const eligible = dedupeCommercialRows(rows.filter(isEligibleForCommercialOutput));
   const report = buildCommercialQualityReport(rows);
+  const contributingBusinesses = new Set(eligible.map((row) => row.tenantId).filter(Boolean)).size;
+  const underlyingTransactions = eligible.reduce((total, row) => total + row.transactionCount, 0);
+  const scopeSummaryState = eligible.length === 0
+    ? 'no_data'
+    : contributingBusinesses < COMMERCIAL_DISCLOSURE_THRESHOLDS.minimumContributions ||
+        underlyingTransactions < COMMERCIAL_DISCLOSURE_THRESHOLDS.minimumTransactions ||
+        report.mixedCurrency ||
+        report.hasMissingCurrency
+      ? 'suppressed'
+      : 'available';
   await prisma.adminAuditLog.create({
     data: {
       adminId: req.auth?.sub ?? 'unknown',
@@ -799,15 +816,20 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
   });
   return res.json({
     data: {
-      accepted_batches: accepted.length,
+      eligible_contributions_internal: eligible.length,
       rejected_batches: rows.filter((row) => row.status === 'rejected').length,
-      eligible_contributors_internal: report.eligibleRowCount,
-      published_dataset_count: new Set(rows.map((row) => row.datasetSnapshotId).filter(Boolean)).size,
+      eligible_contributors_internal: contributingBusinesses,
+      snapshot_reference_count: new Set(eligible.map((row) => row.datasetSnapshotId).filter(Boolean)).size,
+      published_dataset_count: 0,
       pending_validation_count: rows.filter((row) => row.status === 'pending').length,
       suppressed_cell_count: report.suppression.suppressedCohortCount,
       latest_period_end_utc: report.freshness.latestPeriodEndUtc,
     },
-    scope_summaries: aggregateCommercialScopeMetrics(accepted),
+    scope_summary_state: scopeSummaryState,
+    scope_summary_thresholds: COMMERCIAL_DISCLOSURE_THRESHOLDS,
+    scope_summaries: scopeSummaryState === 'available'
+      ? aggregateCommercialScopeMetrics(eligible)
+      : {},
     meta: {
       generated_at_utc: report.asOfUtc,
       period_from_utc: query.from ?? null,
@@ -815,6 +837,9 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
       reporting_timezone: 'Africa/Nairobi',
       dictionary_version: report.dictionaryVersion,
       schema_version: 'ci-contribution-v2',
+      currency: report.currencies.length === 1 && !report.hasMissingCurrency
+        ? report.currencies[0]
+        : null,
       freshness: report.freshness.status,
       coverage: {
         numerator: report.coverage.complete,
@@ -1018,9 +1043,17 @@ router.post('/commercial/partners/credentials/:credentialId/revoke', asyncHandle
 
 router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Request, res: Response) => {
   const rows = await collectCursorPages((cursor, limit) => prisma.commercialContribution.findMany({
-    where: { datasetSnapshotId: { not: null } },
+    where: {
+      datasetSnapshotId: { not: null },
+      tenantId: { not: null },
+      status: 'accepted',
+      retentionState: 'active',
+      deletedAt: null,
+      consentPurposeVersion: { not: '' },
+    },
     select: {
       recordId: true,
+      tenantId: true,
       datasetSnapshotId: true,
       periodStart: true,
       periodEnd: true,
@@ -1032,12 +1065,24 @@ router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Re
     ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
     take: limit,
   }));
-  const grouped = new Map<string, typeof rows[number]>();
+  const grouped = new Map<string, {
+    row: typeof rows[number];
+    contributionCount: number;
+    businesses: Set<string>;
+  }>();
   for (const row of rows) {
-    if (!row.datasetSnapshotId) continue;
+    if (!row.datasetSnapshotId || !row.tenantId?.trim()) continue;
     const current = grouped.get(row.datasetSnapshotId);
-    if (!current || row.periodStart > current.periodStart) {
-      grouped.set(row.datasetSnapshotId, row);
+    if (!current) {
+      grouped.set(row.datasetSnapshotId, {
+        row,
+        contributionCount: 1,
+        businesses: new Set(row.tenantId ? [row.tenantId] : []),
+      });
+    } else {
+      current.contributionCount++;
+      if (row.tenantId) current.businesses.add(row.tenantId);
+      if (row.periodStart > current.row.periodStart) current.row = row;
     }
   }
   await prisma.adminAuditLog.create({
@@ -1050,13 +1095,15 @@ router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Re
     },
   });
   return res.json({
-    data: [...grouped.entries()].map(([snapshotId, row]) => ({
+    data: [...grouped.entries()].map(([snapshotId, group]) => ({
       snapshot_id: snapshotId,
-      period_start_utc: row.periodStart.toISOString(),
-      period_end_utc: row.periodEnd.toISOString(),
-      schema_version: row.schemaVersion,
-      normalized_version: row.normalizedVersion,
-      publish_status: row.status,
+      period_start_utc: group.row.periodStart.toISOString(),
+      period_end_utc: group.row.periodEnd.toISOString(),
+      schema_version: group.row.schemaVersion,
+      normalized_version: group.row.normalizedVersion,
+      source_contribution_count: group.contributionCount,
+      contributing_businesses: group.businesses.size,
+      artifact_state: 'reference_only',
     })),
     meta: {
       generated_at_utc: new Date().toISOString(),
@@ -1064,8 +1111,10 @@ router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Re
       dictionary_version: 'duka-pos-data-dictionary-v2',
       schema_version: 'ci-contribution-v2',
       freshness: 'current',
-      coverage: { numerator: grouped.size, denominator: grouped.size, ratio: grouped.size === 0 ? null : 1, state: grouped.size === 0 ? 'no_data' : 'sufficient' },
-      warnings: grouped.size === 0 ? ['No published dataset snapshots are registered'] : [],
+      coverage: { numerator: 0, denominator: grouped.size, ratio: grouped.size === 0 ? null : 0, state: grouped.size === 0 ? 'no_data' : 'not_published' },
+      warnings: grouped.size === 0
+        ? ['No eligible dataset snapshot references are registered']
+        : ['Snapshot IDs are contribution references; no immutable dataset publication pipeline is registered'],
     },
   });
 }));
@@ -1728,6 +1777,103 @@ router.get('/observability/telemetry', asyncHandler(async (req: Request, res: Re
   });
 }));
 
+router.get('/observability/sync-health', asyncHandler(async (req: Request, res: Response) => {
+  const { range } = parseBody(observabilityRangeSchema, req.query);
+  const from = rangeStart(range);
+  const routes = OWNER_SYNC_DOMAINS.map(ownerSyncRoute);
+  const routePlaceholders = routes.map(() => '?').join(', ');
+  const result = await getD1DatabaseBinding().prepare(`
+    WITH sync_events AS (
+      SELECT id, tenant_id, device_id, route, name, at
+      FROM telemetry_events
+      WHERE at >= ?
+        AND name IN (?, ?)
+        AND route IN (${routePlaceholders})
+        AND device_id IS NOT NULL
+    ),
+    ranked_events AS (
+      SELECT
+        tenant_id,
+        device_id,
+        route,
+        name,
+        at,
+        ROW_NUMBER() OVER (
+          PARTITION BY tenant_id, device_id, route
+          ORDER BY at DESC, id DESC
+        ) AS position
+      FROM sync_events
+    ),
+    latest_device_states AS (
+      SELECT
+        substr(route, 7) AS domain,
+        COUNT(*) AS reporting_devices,
+        SUM(CASE WHEN name = ? THEN 1 ELSE 0 END) AS successful_devices,
+        SUM(CASE WHEN name = ? THEN 1 ELSE 0 END) AS failed_devices,
+        MAX(at) AS last_attempt_at
+      FROM ranked_events
+      WHERE position = 1
+      GROUP BY route
+    ),
+    attempt_totals AS (
+      SELECT
+        substr(route, 7) AS domain,
+        COUNT(*) AS attempts,
+        SUM(CASE WHEN name = ? THEN 1 ELSE 0 END) AS failures,
+        MAX(CASE WHEN name = ? THEN at ELSE NULL END) AS last_failure_at
+      FROM sync_events
+      GROUP BY route
+    )
+    SELECT
+      latest_device_states.domain,
+      latest_device_states.reporting_devices,
+      latest_device_states.successful_devices,
+      latest_device_states.failed_devices,
+      latest_device_states.last_attempt_at,
+      attempt_totals.attempts,
+      attempt_totals.failures,
+      attempt_totals.last_failure_at
+    FROM latest_device_states
+    JOIN attempt_totals USING (domain)
+  `).bind(
+    from.toISOString(),
+    OWNER_SYNC_SUCCESS_EVENT,
+    OWNER_SYNC_FAILURE_EVENT,
+    ...routes,
+    OWNER_SYNC_SUCCESS_EVENT,
+    OWNER_SYNC_FAILURE_EVENT,
+    OWNER_SYNC_FAILURE_EVENT,
+    OWNER_SYNC_FAILURE_EVENT,
+  ).all<{
+    domain: string;
+    reporting_devices: number;
+    successful_devices: number;
+    failed_devices: number;
+    last_attempt_at: string;
+    attempts: number;
+    failures: number;
+    last_failure_at: string | null;
+  }>();
+  const byDomain = new Map((result.results ?? []).map((row) => [row.domain, row]));
+  return res.json({
+    range,
+    from: from.toISOString(),
+    domains: OWNER_SYNC_DOMAINS.map((domain) => {
+      const row = byDomain.get(domain);
+      return {
+        domain,
+        reportingDevices: row?.reporting_devices ?? 0,
+        latestSuccessDevices: row?.successful_devices ?? 0,
+        latestFailureDevices: row?.failed_devices ?? 0,
+        latestAttemptAt: row?.last_attempt_at ?? null,
+        attempts: row?.attempts ?? 0,
+        failures: row?.failures ?? 0,
+        latestFailureAt: row?.last_failure_at ?? null,
+      };
+    }),
+  });
+}));
+
 router.get('/observability/diagnostics', asyncHandler(async (req: Request, res: Response) => {
   const { range } = parseBody(observabilityRangeSchema, req.query);
   const from = rangeStart(range);
@@ -1893,6 +2039,12 @@ router.get(
         etimsEnabled: true,
         createdAt: true,
         deletedAt: true,
+        profiles: {
+          where: { role: 'admin', deletedAt: null },
+          take: 1,
+          select: { photoUrl: true },
+          orderBy: { createdAt: 'asc' },
+        },
         _count: {
           select: {
             profiles: { where: { active: true, deletedAt: null } },
@@ -1919,12 +2071,13 @@ router.get(
       salesCount: row._count._all,
       lastSaleAt: row._max.createdAt?.toISOString() ?? null,
     }]));
-    const responseTenants = includeActivity
-      ? tenants.map((tenant) => ({
-        ...tenant,
-        activity30d: activityByTenant.get(tenant.id) ?? { salesCount: 0, lastSaleAt: null },
-      }))
-      : tenants;
+    const responseTenants = tenants.map(({ profiles, ...tenant }) => ({
+      ...tenant,
+      ownerProfilePhotoUrl: profiles[0]?.photoUrl ?? null,
+      ...(includeActivity
+        ? { activity30d: activityByTenant.get(tenant.id) ?? { salesCount: 0, lastSaleAt: null } }
+        : {}),
+    }));
     return res.json({
       tenants: responseTenants,
       nextCursor: hasMore ? tenants[tenants.length - 1].id : null,

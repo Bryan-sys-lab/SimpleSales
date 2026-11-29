@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findMany: vi.fn() },
     profile: { findMany: vi.fn() },
+    tenant: { findMany: vi.fn() },
   },
   database: {
     prepare: vi.fn(),
@@ -65,6 +66,7 @@ describe('admin user directories', () => {
         id: `profile-${index}`,
         role: 'admin',
         active: true,
+        photoUrl: `https://images.example.test/profile-${index}.jpg`,
         tenant: { id: `tenant-${index}`, shopName: `Shop ${index}` },
       }],
     });
@@ -81,6 +83,7 @@ describe('admin user directories', () => {
     expect(response.body.users[0].id).toBe('user-26');
     expect(response.body.users[25].id).toBe('user-1');
     expect(response.body.users[0].profiles[0].tenant.shopName).toBe('Shop 26');
+    expect(response.body.users[0].profiles[0].photoUrl).toBe('https://images.example.test/profile-26.jpg');
     expect(response.body.users[0]).not.toHaveProperty('email');
     expect(response.body.users[0].profiles[0].active).toBe(true);
     expect(mocks.prisma.user.findMany).toHaveBeenCalledTimes(2);
@@ -97,7 +100,7 @@ describe('admin user directories', () => {
       select: expect.objectContaining({
         profiles: expect.objectContaining({
           where: { deletedAt: null },
-          select: expect.objectContaining({ active: true }),
+          select: expect.objectContaining({ active: true, photoUrl: true }),
         }),
       }),
     }));
@@ -110,6 +113,7 @@ describe('admin user directories', () => {
       role: 'cashier',
       active: true,
       createdAt: new Date(`2026-11-25T00:${String(index).padStart(2, '0')}:00.000Z`),
+      photoUrl: `https://images.example.test/profile-${index}.jpg`,
       user: { email: `user-${index}@example.com` },
       tenant: { id: `tenant-${index}`, shopName: `Shop ${index}`, createdAt: new Date('2026-11-20T00:00:00.000Z') },
     });
@@ -127,12 +131,14 @@ describe('admin user directories', () => {
     expect(response.body.users[25].id).toBe('profile-1');
     expect(response.body.users[0].tenant.shopName).toBe('Shop 26');
     expect(response.body.users[0].tenant.createdAt).toBe('2026-11-20T00:00:00.000Z');
+    expect(response.body.users[0].photoUrl).toBe('https://images.example.test/profile-26.jpg');
     expect(response.body.users[0]).not.toHaveProperty('name');
     expect(response.body.users[0]).not.toHaveProperty('user');
     expect(mocks.prisma.profile.findMany).toHaveBeenCalledTimes(2);
     expect(mocks.prisma.profile.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       take: 25,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: expect.objectContaining({ photoUrl: true }),
     }));
     expect(mocks.prisma.profile.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
       cursor: { id: 'profile-2' },
@@ -150,6 +156,7 @@ describe('admin user directories', () => {
         id: 'profile-suspended',
         role: 'cashier',
         active: false,
+        photoUrl: null,
         tenant: { id: 'tenant-1', shopName: 'Shop One' },
       }],
     }]);
@@ -161,8 +168,39 @@ describe('admin user directories', () => {
       id: 'profile-suspended',
       role: 'cashier',
       active: false,
+      photoUrl: null,
       tenant: { id: 'tenant-1', shopName: 'Shop One' },
     }]);
+  });
+
+  it('returns only the tenant owner profile photo in tenant listings', async () => {
+    mocks.prisma.tenant.findMany.mockResolvedValue([{
+      id: 'tenant-photo',
+      shopName: 'Photo Shop',
+      businessProfile: null,
+      mpesaEnabled: false,
+      etimsEnabled: false,
+      createdAt: new Date('2026-11-25T00:00:00.000Z'),
+      deletedAt: null,
+      profiles: [{ photoUrl: 'https://images.example.test/owner.jpg' }],
+      _count: { profiles: 1, sales: 0 },
+    }]);
+
+    const response = await supertest(app).get('/admin/tenants?limit=1');
+
+    expect(response.status).toBe(200);
+    expect(response.body.tenants[0].ownerProfilePhotoUrl).toBe('https://images.example.test/owner.jpg');
+    expect(response.body.tenants[0]).not.toHaveProperty('profiles');
+    expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({
+        profiles: {
+          where: { role: 'admin', deletedAt: null },
+          take: 1,
+          select: { photoUrl: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      }),
+    }));
   });
 
   it('includes registered accounts that have not provisioned any shop profiles', async () => {

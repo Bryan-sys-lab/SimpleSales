@@ -6,6 +6,7 @@ import type { Prisma } from '../generated/prisma/client';
  */
 export const commercialContributionSelect = {
   recordId: true,
+  tenantId: true,
   batchId: true,
   policyVersion: true,
   schemaVersion: true,

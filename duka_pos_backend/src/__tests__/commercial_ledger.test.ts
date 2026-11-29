@@ -53,9 +53,9 @@ describe('restricted commercial contribution ledger', () => {
     expect(projection).not.toHaveProperty('payload');
   });
 
-  it('uses an explicit select list that cannot include source identifiers', () => {
+  it('retains tenant identity for internal grouping but excludes source identifiers', () => {
     const selectedFields = Object.keys(commercialContributionSelect);
-    expect(selectedFields).not.toContain('tenantId');
+    expect(selectedFields).toContain('tenantId');
     expect(selectedFields).not.toContain('customerId');
     expect(selectedFields).not.toContain('sourceTransactionId');
     expect(selectedFields).not.toContain('payload');

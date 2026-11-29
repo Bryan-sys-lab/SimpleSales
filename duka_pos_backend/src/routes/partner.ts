@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
 import { prisma } from '../lib/prisma';
-import { buildPartnerProductCell, PartnerProductKind } from '../lib/partner_products';
+import { buildPartnerProductFromContributions, PartnerProductKind } from '../lib/partner_products';
 import { COMMERCIAL_POLICY } from '../lib/commercial_policy';
 
 const router = Router();
@@ -41,11 +41,26 @@ router.get('/data-products/:productId', asyncHandler(async (req, res) => {
   if (!grant) return res.status(403).json({ error: 'Product or snapshot is outside this partner grant' });
 
   const rows = await prisma.commercialContribution.findMany({
-    where: { datasetSnapshotId: snapshotId, status: 'accepted', retentionState: 'active', deletedAt: null },
+    where: {
+      datasetSnapshotId: snapshotId,
+      tenantId: { not: null },
+      status: 'accepted',
+      retentionState: 'active',
+      deletedAt: null,
+      consentPurposeVersion: { not: '' },
+    },
     select: {
+      recordId: true,
+      tenantId: true,
+      status: true,
+      retentionState: true,
+      deletedAt: true,
+      consentPurposeVersion: true,
+      acceptedAt: true,
       periodStart: true,
       periodEnd: true,
       categoryFamily: true,
+      currency: true,
       transactionCount: true,
       grossRevenueMinor: true,
       discountMinor: true,
@@ -54,28 +69,7 @@ router.get('/data-products/:productId', asyncHandler(async (req, res) => {
       stockoutCount: true,
     },
   });
-  const contributingBusinesses = rows.length;
-  const underlyingTransactions = rows.reduce((sum, row) => sum + row.transactionCount, 0);
-  const periodStart = rows.reduce<string | null>((latest, row) => latest === null || row.periodStart.toISOString() < latest ? row.periodStart.toISOString() : latest, null);
-  const periodEnd = rows.reduce<string | null>((latest, row) => latest === null || row.periodEnd.toISOString() > latest ? row.periodEnd.toISOString() : latest, null);
-  const output = buildPartnerProductCell({
-    productId: productId as PartnerProductKind,
-    periodStartUtc: periodStart ?? '1970-01-01T00:00:00Z',
-    periodEndUtc: periodEnd ?? '1970-01-01T00:00:01Z',
-    geography: 'national',
-    categoryCode: rows.length === 1 ? rows[0].categoryFamily : 'MULTI_CATEGORY',
-    contributingBusinesses,
-    underlyingTransactions,
-    metrics: {
-      transaction_count: underlyingTransactions,
-      gross_sales_minor: rows.reduce((sum, row) => sum + row.grossRevenueMinor, 0),
-      discount_minor: rows.reduce((sum, row) => sum + row.discountMinor, 0),
-      refund_minor: rows.reduce((sum, row) => sum + row.refundMinor, 0),
-      stockout_count: rows.reduce((sum, row) => sum + row.stockoutCount, 0),
-    },
-    methodology:
-      'Backend aggregate snapshot; minimum 10 independent businesses and 100 underlying transactions; data may be suppressed.',
-  });
+  const output = buildPartnerProductFromContributions(productId as PartnerProductKind, rows);
   const responseHash = crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex');
   await prisma.partnerDelivery.create({
     data: {

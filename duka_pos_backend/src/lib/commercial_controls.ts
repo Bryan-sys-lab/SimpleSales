@@ -13,16 +13,18 @@ export function commercialRetentionCutoff(now = new Date(), olderThanDays = COMM
 }
 
 export function isEligibleForCommercialOutput(
-  row: Pick<CommercialContributionProjection, 'status' | 'retentionState' | 'deletedAt' | 'consentPurposeVersion'>,
+  row: Pick<CommercialContributionProjection, 'tenantId' | 'status' | 'retentionState' | 'deletedAt' | 'consentPurposeVersion'>,
 ): boolean {
-  return row.status === 'accepted'
+  return typeof row.tenantId === 'string'
+    && row.tenantId.trim().length > 0
+    && row.status === 'accepted'
     && row.retentionState === 'active'
     && row.deletedAt === null
     && row.consentPurposeVersion.trim().length > 0;
 }
 
 type AggregateInput = Pick<CommercialContributionProjection,
-  | 'businessProfile' | 'periodStart' | 'periodEnd' | 'currency' | 'categoryFamily'
+  | 'tenantId' | 'businessProfile' | 'periodStart' | 'periodEnd' | 'currency' | 'categoryFamily'
   | 'unitKind' | 'transactionCount' | 'grossRevenueMinor' | 'discountMinor'
   | 'refundMinor' | 'cogsMinor' | 'stockoutCount' | 'paymentMethodMix'
 >;
@@ -53,13 +55,18 @@ export type CommercialAggregate = {
  */
 export function aggregateCommercialRows(rows: AggregateInput[]): CommercialAggregate[] {
   const groups = new Map<string, CommercialAggregate>();
+  const contributorsByGroup = new Map<string, Set<string>>();
   for (const row of rows) {
+    if (!row.tenantId) continue;
     const periodStart = row.periodStart.toISOString();
     const periodEnd = row.periodEnd.toISOString();
     const key = [periodStart, periodEnd, row.businessProfile, row.categoryFamily, row.unitKind, row.currency].join('|');
+    const contributors = contributorsByGroup.get(key) ?? new Set<string>();
+    contributors.add(row.tenantId);
+    contributorsByGroup.set(key, contributors);
     const existing = groups.get(key);
     if (existing) {
-      existing.contributorCount += 1;
+      existing.contributorCount = contributors.size;
       existing.transactionCount += row.transactionCount;
       existing.grossRevenueMinor += row.grossRevenueMinor;
       existing.discountMinor += row.discountMinor;
@@ -81,7 +88,7 @@ export function aggregateCommercialRows(rows: AggregateInput[]): CommercialAggre
       categoryFamily: row.categoryFamily,
       unitKind: row.unitKind,
       currency: row.currency,
-      contributorCount: 1,
+      contributorCount: contributors.size,
       transactionCount: row.transactionCount,
       grossRevenueMinor: row.grossRevenueMinor,
       discountMinor: row.discountMinor,

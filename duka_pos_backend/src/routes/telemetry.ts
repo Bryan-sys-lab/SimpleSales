@@ -13,6 +13,10 @@ import { ingestTelemetrySchema, telemetryQuerySchema, churnSnapshotSchema, inges
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { broadcastAll } from '../services/live_broker';
 import { broadcastAdmin } from '../services/admin_live_broker';
+import {
+  OWNER_SYNC_FAILURE_EVENT,
+  OWNER_SYNC_SUCCESS_EVENT,
+} from '../lib/owner_sync_health';
 
 const router = Router();
 
@@ -85,6 +89,16 @@ router.post(
         })),
         at: receivedAt,
       });
+      if (newEvents.some((event) =>
+        event.name === OWNER_SYNC_SUCCESS_EVENT || event.name === OWNER_SYNC_FAILURE_EVENT,
+      )) {
+        await broadcastAdmin({
+          type: 'admin_data_changed',
+          resources: ['sync-health'],
+          requiredPermissions: ['analytics:read'],
+          at: receivedAt,
+        });
+      }
     }
     return res.status(201).json({ ingested: result.count });
   })

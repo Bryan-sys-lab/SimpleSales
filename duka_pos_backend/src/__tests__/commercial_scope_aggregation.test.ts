@@ -57,34 +57,39 @@ describe('commercial scope aggregation', () => {
       },
     });
 
-    const summary = aggregateCommercialScopeMetrics([
-      { scopeMetrics: makeScopeMetrics(1) },
-      { scopeMetrics: makeScopeMetrics(2) },
-    ]);
+    const summary = aggregateCommercialScopeMetrics(
+      Array.from({ length: 10 }, (_, index) => ({
+        tenantId: `tenant-${index}`,
+        transactionCount: 10,
+        scopeMetrics: makeScopeMetrics(index + 1),
+      })),
+    );
 
     expect(summary.business_activity).toMatchObject({
-      contribution_count: 2,
-      transaction_count: 30,
-      gross_sales_minor: 150000,
-      refund_minor: 600,
+      contribution_count: 10,
+      transaction_count: 550,
+      gross_sales_minor: 2750000,
+      refund_minor: 11000,
     });
     expect(summary.product_demand.groups).toEqual([{
       category_code: '12345678',
       unit_code: 'PCE',
-      sold_quantity: 60,
-      returned_quantity: 3,
-      transaction_count: 24,
-      return_count: 3,
+      sold_quantity: 1100,
+      returned_quantity: 55,
+      transaction_count: 440,
+      return_count: 55,
     }]);
     expect(summary.availability).toMatchObject({
-      eligible_product_count: 15,
-      tracked_product_count: 12,
-      stockout_event_count: 3,
+      contribution_count: 10,
+      eligible_product_count: 275,
+      tracked_product_count: 220,
+      stockout_event_count: 55,
       stock_tracking_coverage: 0.8,
     });
     expect(summary.procurement_patterns).toMatchObject({
-      ordered_quantity: 30,
-      received_quantity: 24,
+      contribution_count: 10,
+      ordered_quantity: 550,
+      received_quantity: 440,
       fill_rate: 0.8,
       lead_time_days: 4,
       digitisation_rate: 1,
@@ -92,14 +97,65 @@ describe('commercial scope aggregation', () => {
     expect(summary.operating_cost_bands.groups).toEqual([{
       category_code: 'rent',
       amount_band: '50000_to_199999_minor',
-      contribution_count: 2,
+      contribution_count: 10,
     }]);
-    expect(summary.digitisation_metrics).toMatchObject({
-      business_profile_completeness: 0.6,
-      sales_record_completeness: 0.9,
-      active_sales_days: 20,
-    });
+    expect(summary.digitisation_metrics.contribution_count).toBe(10);
+    expect(summary.digitisation_metrics.business_profile_completeness).toBeCloseTo(0.6);
+    expect(summary.digitisation_metrics.sales_record_completeness).toBeCloseTo(0.9);
+    expect(summary.digitisation_metrics.active_sales_days).toBe(20);
     expect(JSON.stringify(summary)).not.toContain('not-an-allowed-output');
     expect(JSON.stringify(summary)).not.toContain('tenantId');
+  });
+
+  it('suppresses grouped buckets below the independent-shop or transaction thresholds', () => {
+    const summary = aggregateCommercialScopeMetrics(
+      Array.from({ length: 9 }, (_, index) => ({
+        tenantId: `tenant-${index}`,
+        transactionCount: 20,
+        scopeMetrics: {
+          product_demand: {
+            groups: [{
+              category_code: '12345678',
+              unit_code: 'PCE',
+              sold_quantity: 1,
+              returned_quantity: 0,
+              transaction_count: 20,
+              return_count: 0,
+            }],
+          },
+        },
+      })),
+    );
+    expect(summary.product_demand.groups).toEqual([]);
+  });
+
+  it('suppresses an individual scope even when other scopes meet the overall threshold', () => {
+    const summary = aggregateCommercialScopeMetrics(
+      Array.from({ length: 10 }, (_, index) => ({
+        tenantId: `tenant-${index}`,
+        transactionCount: 10,
+        scopeMetrics: {
+          business_activity: { transaction_count: 10, gross_sales_minor: 5000 },
+          ...(index === 0 ? {
+            availability: {
+              eligible_product_count: 2,
+              tracked_product_count: 1,
+              stockout_event_count: 1,
+            },
+          } : {}),
+        },
+      })),
+    );
+    expect(summary.business_activity).toMatchObject({
+      contribution_count: 10,
+      suppressed: false,
+      gross_sales_minor: 50000,
+    });
+    expect(summary.availability).toMatchObject({
+      contribution_count: null,
+      suppressed: true,
+      eligible_product_count: null,
+      tracked_product_count: null,
+    });
   });
 });
