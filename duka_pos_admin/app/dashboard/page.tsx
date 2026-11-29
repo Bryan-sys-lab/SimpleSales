@@ -53,15 +53,19 @@ export default function DashboardPage() {
   const [observabilityError, setObservabilityError] = useState('');
   const { access, can } = useAdminAccess();
   const { connected, activity } = useWebSocket();
+  const canReadTenants = can('tenants:read');
   const canReadTelemetry = can('sessions:read');
   const canReadDiagnostics = can('diagnostics:read');
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
+      const tenantsRequest: Promise<{ tenants: Tenant[] }> = canReadTenants
+        ? fetchJson<{ tenants: Tenant[] }>('/api/admin/tenants?limit=8&activity=30d')
+        : Promise.resolve({ tenants: [] });
       const [statsRes, tenantsRes, sysRes] = await Promise.all([
         fetchJson<DashboardStats>('/api/admin/dashboard'),
-        fetchJson<{ tenants: Tenant[] }>('/api/admin/tenants?limit=8&activity=30d'),
+        tenantsRequest,
         fetchJson<any>('/api/system/analytics'),
       ]);
       setStats(statsRes);
@@ -78,7 +82,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canReadTenants]);
   useAdminLiveRefresh(loadOverview, ['dashboard']);
   useEffect(() => { void loadOverview(); }, [loadOverview]);
 
@@ -229,7 +233,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="card p-5">
+          {canReadTenants && <div className="card p-5">
             <h2 className="text-sm font-semibold text-base-900">Shop activity</h2>
             <p className="mb-4 mt-1 text-xs text-base-500">Sales recorded in the last 30 days; active profiles are current.</p>
             <DataTable
@@ -251,7 +255,7 @@ export default function DashboardPage() {
               }}
               emptyMessage="No tenants"
             />
-          </div>
+          </div>}
         </div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="card p-5">
