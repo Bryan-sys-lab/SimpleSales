@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 
 const baseUrl = (process.env.BASE_URL || '').replace(/\/$/, '');
 const stagingHost = 'duka-pos-backend-staging.brianbmk332.workers.dev';
@@ -79,42 +79,58 @@ if (!testUser?.email || !testProfile?.tenant?.id) {
 const tenantId = testProfile.tenant.id;
 const suffix = randomUUID().slice(0, 8);
 
-const keyEmail = `ci-admin-${suffix}@example.com`;
-const keyPhone = `+2547${randomUUID().replace(/\D/g, '').slice(0, 8)}`;
-const mintedKey = await request('/api/admin/auth/keys/mint', {
+const accountEmail = `ci-admin-${suffix}@example.com`;
+const accountPin = String(randomInt(100000, 1_000_000));
+const createdAccount = await request('/api/admin/auth/accounts', {
   method: 'POST',
   body: JSON.stringify({
-    email: keyEmail,
-    phone: keyPhone,
+    email: accountEmail,
+    phone: `+2547${randomUUID().replace(/\D/g, '').slice(0, 8)}`,
+    pin: accountPin,
     department: 'staging-ci',
     role: 'worker',
     permissions: ['tasks:read', 'tasks:manage'],
     expiresInDays: 7,
   }),
 });
-if (mintedKey.status !== 201) {
-  throw new Error(`Admin key mint returned ${mintedKey.status}`);
+if (createdAccount.status !== 201) {
+  throw new Error(`Admin account creation returned ${createdAccount.status}`);
 }
-const mintedKeyBody = await mintedKey.json();
-if (typeof mintedKeyBody.id !== 'string' || typeof mintedKeyBody.key !== 'string') {
-  throw new Error('Admin key mint did not return its one-time staging credentials');
+const createdAccountBody = await createdAccount.json();
+if (typeof createdAccountBody.id !== 'string' || createdAccountBody.hasPin !== true || 'key' in createdAccountBody) {
+  throw new Error('Admin account creation did not persist its app login credentials');
 }
-const adminKeyId = mintedKeyBody.id;
-const departmentLogin = await request('/api/admin/auth/login', {
+const adminAccountId = createdAccountBody.id;
+const departmentLogin = await request('/api/auth/login', {
   method: 'POST',
   body: JSON.stringify({
-    email: keyEmail,
-    phone: keyPhone,
-    key: mintedKeyBody.key,
+    email: accountEmail,
+    password: accountPin,
+    audience: 'admin',
   }),
 });
+const departmentSession = await departmentLogin.json();
 if (
   !departmentLogin.ok ||
-  (await departmentLogin.json()).role !== 'department_admin'
+  departmentSession.role !== 'department_admin' ||
+  typeof departmentSession.access_token !== 'string'
 ) {
-  throw new Error('The minted staging administrator could not log in');
+  throw new Error('The staging administrator could not log in through app authentication');
 }
-const updatedKey = await request(`/api/admin/auth/keys/${encodeURIComponent(adminKeyId)}`, {
+const departmentAccess = await request('/api/admin/auth/session', {
+  headers: { authorization: `Bearer ${departmentSession.access_token}` },
+});
+if (!departmentAccess.ok) {
+  throw new Error(`The shared-auth admin token was rejected by the admin API: ${departmentAccess.status}`);
+}
+const departmentAccessBody = await departmentAccess.json();
+if (
+  departmentAccessBody.role !== 'department_admin' ||
+  !departmentAccessBody.permissions?.includes('tasks:manage')
+) {
+  throw new Error('The shared-auth admin session did not resolve its saved administrator permissions');
+}
+const updatedAccount = await request(`/api/admin/auth/accounts/${encodeURIComponent(adminAccountId)}`, {
   method: 'PATCH',
   body: JSON.stringify({
     role: 'manager',
@@ -122,8 +138,8 @@ const updatedKey = await request(`/api/admin/auth/keys/${encodeURIComponent(admi
     expiresInDays: 7,
   }),
 });
-if (!updatedKey.ok || (await updatedKey.json()).key?.role !== 'manager') {
-  throw new Error(`Admin key update returned ${updatedKey.status}`);
+if (!updatedAccount.ok || (await updatedAccount.json()).account?.role !== 'manager') {
+  throw new Error(`Admin account update returned ${updatedAccount.status}`);
 }
 
 const createdTask = await request('/api/admin/org/tasks', {
@@ -131,7 +147,7 @@ const createdTask = await request('/api/admin/org/tasks', {
   body: JSON.stringify({
     title: `CI staging task ${suffix}`,
     description: 'Temporary staging-only administrator task.',
-    assigneeKeyId: adminKeyId,
+    assigneeKeyId: adminAccountId,
   }),
 });
 if (createdTask.status !== 201) {
@@ -148,22 +164,22 @@ for (const status of ['in_progress', 'done']) {
     throw new Error(`Admin task status update to ${status} returned ${taskUpdate.status}`);
   }
 }
-const revokedKey = await request(`/api/admin/auth/keys/${encodeURIComponent(adminKeyId)}/revoke`, {
+const revokedAccount = await request(`/api/admin/auth/accounts/${encodeURIComponent(adminAccountId)}/revoke`, {
   method: 'POST',
 });
-if (!revokedKey.ok || !(await revokedKey.json()).key?.revokedAt) {
-  throw new Error(`Admin key revocation returned ${revokedKey.status}`);
+if (!revokedAccount.ok || !(await revokedAccount.json()).account?.revokedAt) {
+  throw new Error(`Admin account revocation returned ${revokedAccount.status}`);
 }
-const revokedLogin = await request('/api/admin/auth/login', {
+const revokedLogin = await request('/api/auth/login', {
   method: 'POST',
   body: JSON.stringify({
-    email: keyEmail,
-    phone: keyPhone,
-    key: mintedKeyBody.key,
+    email: accountEmail,
+    password: accountPin,
+    audience: 'admin',
   }),
 });
-if (revokedLogin.status !== 401) {
-  throw new Error(`Revoked staging administrator login should return 401, got ${revokedLogin.status}`);
+if (revokedLogin.status !== 403) {
+  throw new Error(`Revoked staging administrator login should return 403, got ${revokedLogin.status}`);
 }
 
 const subscription = await request(`/api/admin/billing/subscriptions/${encodeURIComponent(tenantId)}`, {
@@ -299,4 +315,11 @@ if (taxEntity) {
   throw new Error(`Admin tax rule create should reject the missing staging entity; got ${taxRule.status}`);
 }
 
-console.log(`Staging admin key/task, subscription, retention, audit, expense, announcement, and tax-rule writes passed for tenant ${tenantId}`);
+const missingTenantDelete = await request(`/api/system/tenants/ci-missing-${suffix}`, {
+  method: 'DELETE',
+});
+if (missingTenantDelete.status !== 404) {
+  throw new Error(`Deleting a missing staging tenant should return 404, got ${missingTenantDelete.status}`);
+}
+
+console.log(`Staging admin account/PIN, permission session, task, subscription, retention, audit, expense, announcement, tax-rule, and tenant-delete checks passed for tenant ${tenantId}`);

@@ -101,6 +101,7 @@ describe('admin access voucher issuance', () => {
     expect(response.status).toBe(200);
     expect(response.body.tenants).toEqual([{ id: 'tenant-1', shopName: 'Sample shop' }]);
     expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith({
+      where: { deletedAt: null },
       select: { id: true, shopName: true },
       orderBy: { shopName: 'asc' },
     });

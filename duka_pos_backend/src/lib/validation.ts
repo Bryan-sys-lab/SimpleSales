@@ -506,6 +506,8 @@ export const authLoginSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().trim().regex(/^\d{6}$/),
   voucherCode: z.string().trim().min(8).max(80).optional(),
+  audience: z.enum(['admin']).optional(),
+  rememberMe: z.boolean().optional(),
 });
 
 export const voucherRedeemSchema = z.object({

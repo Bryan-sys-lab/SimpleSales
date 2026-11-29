@@ -1498,14 +1498,12 @@ model ReceiptLink {
   @@map("receipt_links")
 }
 
-/// Minted admin access keys. A master admin creates these for other admins;
-/// each key is single-use (or reusable within its expiry) and bound to an
-/// email + phone pair.
+/// Administrator access records. Department admins authenticate with an
+/// email and PIN; the system administrator uses the break-glass token.
 model AdminKey {
   id        String    @id @default(cuid())
   email     String
   phone     String
-  keyHash   String    @map("key_hash")
   createdBy String    @map("created_by")
   createdAt DateTime  @default(now()) @map("created_at")
   usedAt    DateTime? @map("used_at")

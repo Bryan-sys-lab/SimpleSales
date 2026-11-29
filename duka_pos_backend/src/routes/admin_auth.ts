@@ -11,7 +11,7 @@ import { systemAdminMiddleware } from '../middleware/auth';
 import { log } from '../lib/observability';
 import { issueAdminWebSocketTicket } from '../services/admin_ws_tickets';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
-import { createCloudflareEmailTransport } from '../lib/email_sender';
+import { hashPassword } from '../lib/password';
 import {
   adminPackagePermissions,
   adminPackages,
@@ -19,15 +19,6 @@ import {
   adminPermissionOptions,
   normalizeAdminPackages,
 } from '../lib/admin_access_catalog';
-
-function buildMailer() {
-  return createCloudflareEmailTransport({
-    accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? '',
-    apiToken: process.env.CLOUDFLARE_API_TOKEN ?? '',
-    from: process.env.CLOUDFLARE_EMAIL_FROM ?? 'security@nerva.co.ke',
-    appName: process.env.APP_NAME ?? 'SimpleSales',
-  });
-}
 
 const router = Router();
 function adminLoginKey(req: Request): string {
@@ -43,13 +34,12 @@ const packageId = z.string().refine((value) => adminPackages.some((item) => item
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   masterToken: z.string().min(24).max(512).optional(),
-  phone: z.string().trim().min(6).max(30).optional(),
-  key: z.string().min(24).max(2000).optional(),
   rememberMe: z.boolean().default(false),
 }).strict();
-const mintSchema = z.object({
+const accountCreateSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
-  phone: z.string().trim().min(6).max(30),
+  phone: z.string().trim().max(30).optional(),
+  pin: z.string().regex(/^\d{6}$/),
   department: z.string().trim().min(2).max(80),
   role: z.enum(['worker', 'manager', 'department_head', 'executive']).default('worker'),
   packages: z.array(packageId).max(adminPackages.length).default([]),
@@ -59,7 +49,8 @@ const mintSchema = z.object({
   canAssignTasks: z.boolean().default(false),
   expiresInDays: z.number().int().min(1).max(365).default(30),
 }).strict();
-const keyUpdateSchema = z.object({
+const accountUpdateSchema = z.object({
+  pin: z.string().regex(/^\d{6}$/).optional(),
   role: z.enum(['worker', 'manager', 'department_head', 'executive']).optional(),
   packages: z.array(packageId).max(adminPackages.length).optional(),
   permissions: z.array(z.enum(permissionOptions)).max(permissionOptions.length).optional(),
@@ -69,15 +60,6 @@ const keyUpdateSchema = z.object({
   revokedAt: z.null().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0);
 
-function normalizeAdminKey(input: string): string {
-  const compact = input.trim().replace(/\s+/g, '');
-  if (/^[A-Za-z0-9_-]+$/.test(compact)) return compact;
-  const matches = compact.match(/[A-Za-z0-9_-]{24,}/g);
-  if (matches?.length) {
-    return matches.reduce((longest, candidate) => (candidate.length > longest.length ? candidate : longest));
-  }
-  return compact;
-}
 function constantTimeEqual(a: string, b: string): boolean {
   const left = crypto.createHash('sha256').update(a).digest();
   const right = crypto.createHash('sha256').update(b).digest();
@@ -178,52 +160,9 @@ router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Respo
     await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'super_admin', outcome: 'success', email: superEmail, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
     return res.json({ access_token: token, token_type: 'Bearer', expires_in: expiresIn, email: superEmail, role: 'super_admin' });
   }
-  if (!input.phone || !input.key) {
-    await registerFailure();
-    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', outcome: 'failure', reason: 'missing_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-    return res.status(401).json({ error: 'Invalid administrator credentials' });
-  }
-  const now = new Date();
-  const hashedKey = crypto.createHash('sha256').update(normalizeAdminKey(input.key ?? '')).digest('hex');
-  const key = await prisma.adminKey.findFirst({
-    where: { email: input.email, phone: input.phone, keyHash: hashedKey, revokedAt: null, expiresAt: { gt: now } },
-  });
-  if (key?.lockedUntil && key.lockedUntil > now) {
-    await recordAuthAuditEvent({ eventType: 'admin_login_locked', actorType: 'admin', actorId: `admin:${key.id}`, outcome: 'failure', reason: 'account_locked', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-    return res.status(429).json({ error: 'Account locked. Try again later.', code: 'ADMIN_LOCKED' });
-  }
-  const validKey = !!key && constantTimeEqual(crypto.createHash('sha256').update(normalizeAdminKey(input.key ?? '')).digest('hex'), key.keyHash);
-  if (!key || !validKey) {
-    if (key) {
-      const failedAttempts = (key.failedAttempts ?? 0) + 1;
-      await prisma.adminKey.update({
-        where: { id: key.id },
-        data: {
-          failedAttempts,
-          lockedUntil: failedAttempts >= ADMIN_LOCKOUT_MAX_ATTEMPTS ? new Date(Date.now() + ADMIN_LOCKOUT_MS) : null,
-        },
-      });
-    } else {
-      await registerFailure();
-    }
-    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', actorId: key ? `admin:${key.id}` : undefined, outcome: 'failure', reason: 'invalid_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-    return res.status(401).json({ error: 'Invalid administrator credentials' });
-  }
-  await clearAdminLockout(failureKey);
-  await prisma.adminKey.update({
-    where: { id: key.id },
-    data: { usedAt: new Date(), failedAttempts: 0, lockedUntil: null },
-  });
-  const { token, expiresIn } = issueAccessToken({
-    userId: `admin:${key.id}`,
-    email: input.email,
-    emailVerified: true,
-    tier: 'admin',
-    rememberMe: input.rememberMe,
-  });
-  log('info', 'admin.auth.login', { subject: `admin:${key.id}` });
-  await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'admin', actorId: `admin:${key.id}`, outcome: 'success', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-  return res.json({ access_token: token, token_type: 'Bearer', expires_in: expiresIn, email: input.email, role: 'department_admin' });
+  await registerFailure();
+  await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'super_admin', outcome: 'failure', reason: 'invalid_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  return res.status(401).json({ error: 'Invalid administrator credentials' });
 }));
 
 router.post('/refresh', refreshLimiter, systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
@@ -274,7 +213,7 @@ router.get('/access-catalog', systemAdminMiddleware, (req, res) => {
   });
 });
 
-router.get('/keys', systemAdminMiddleware, asyncHandler(async (req, res) => {
+router.get('/accounts', systemAdminMiddleware, asyncHandler(async (req, res) => {
   const access = req.adminAccess;
   let ids: string[] | undefined;
   if (!access?.isSuperAdmin && access?.keyId) {
@@ -288,21 +227,28 @@ router.get('/keys', systemAdminMiddleware, asyncHandler(async (req, res) => {
       ids.push(...frontier);
     }
   }
-  const keys = ids && !ids.length ? [] : await prisma.adminKey.findMany({
+  const accounts = ids && !ids.length ? [] : await prisma.adminKey.findMany({
     where: ids ? { id: { in: ids } } : {},
     select: { id: true, email: true, phone: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, parentKeyId: true, parent: { select: { id: true, email: true, department: true, role: true } }, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true },
     orderBy: { createdAt: 'desc' }, take: 500,
   });
-  res.json({ keys: keys.map((key) => {
-    const packages = normalizeAdminPackages(key.packages, key.department);
-    const storedPermissions = Array.isArray(key.permissions) ? key.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-    return { ...key, packages, permissions: effectiveAdminPermissions(packages, storedPermissions) };
+  const users = accounts.length ? await prisma.user.findMany({
+    where: { email: { in: accounts.map((account) => account.email) } },
+    select: { email: true, emailVerifiedAt: true },
+  }) : [];
+  const credentials = new Set(users.filter((user) => user.emailVerifiedAt).map((user) => user.email));
+  res.json({ accounts: accounts.map((account) => {
+    const packages = normalizeAdminPackages(account.packages, account.department);
+    const storedPermissions = Array.isArray(account.permissions) ? account.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
+    return { ...account, hasPin: credentials.has(account.email), packages, permissions: effectiveAdminPermissions(packages, storedPermissions) };
   }) });
 }));
 
-router.post('/keys/mint', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
-  const input = parseBody(mintSchema, req.body);
+router.post('/accounts', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+  const input = parseBody(accountCreateSchema, req.body);
   const access = req.adminAccess;
+  const existing = await prisma.adminKey.findFirst({ where: { email: input.email }, select: { id: true } });
+  if (existing) return res.status(409).json({ error: 'An administrator account already exists for this email' });
   const packages = normalizeAdminPackages(input.packages, input.department);
   const permissions = [...new Set([...adminPackagePermissions(packages), ...input.permissions])];
   if (!access?.isSuperAdmin) {
@@ -313,26 +259,27 @@ router.post('/keys/mint', systemAdminMiddleware, asyncHandler(async (req: Reques
         !isPackageSubset(packages, access.packages ?? []) ||
         input.canMintKeys && !access.canMintKeys || input.canRecruit && !access.canRecruit ||
         input.canAssignTasks && !access.canAssignTasks || permissions.some((p: string) => !access.permissions.includes(p))) {
-      return res.status(403).json({ error: 'Requested key exceeds your department permissions' });
+      return res.status(403).json({ error: 'Requested account exceeds your department permissions' });
     }
   }
-  const rawKey = crypto.randomBytes(32).toString('base64url');
-  const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+  const passwordHash = await hashPassword(input.pin);
   const expiresAt = new Date(Date.now() + input.expiresInDays * 86400000);
-  const keyId = crypto.randomUUID();
+  const accountId = crypto.randomUUID();
+  const now = new Date().toISOString();
   const db = getD1DatabaseBinding();
   const results = await db.batch([
     db.prepare(`
       INSERT INTO admin_keys (
-        id, email, phone, key_hash, created_by, created_at, expires_at,
+        id, email, phone, created_by, created_at, expires_at,
         department, role, packages, permissions, can_recruit, can_mint_keys,
         can_assign_tasks, parent_key_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM admin_keys WHERE email = ?)
     `).bind(
-      keyId,
+      accountId,
       input.email,
-      input.phone,
-      keyHash,
+      input.phone ?? '',
       req.auth?.sub ?? 'unknown',
       new Date().toISOString(),
       expiresAt.toISOString(),
@@ -344,20 +291,38 @@ router.post('/keys/mint', systemAdminMiddleware, asyncHandler(async (req: Reques
       input.canMintKeys ? 1 : 0,
       input.canAssignTasks ? 1 : 0,
       access?.keyId ?? null,
+      input.email,
     ),
     prepareAdminAudit({
       adminId: req.auth?.sub ?? 'unknown',
-      action: 'admin_account_invited',
-      targetType: 'admin_key',
-      targetId: keyId,
+      action: 'admin_account_created',
+      targetType: 'admin_account',
+      targetId: accountId,
       onlyAfterSuccessfulWrite: true,
     }, db),
+    db.prepare(`
+      INSERT INTO users (id, email, password_hash, email_verified_at, failed_login_attempts, locked_until)
+      SELECT ?, ?, ?, ?, 0, NULL
+      WHERE EXISTS (SELECT 1 FROM admin_keys WHERE id = ? AND email = ?)
+      ON CONFLICT(email) DO UPDATE SET
+        password_hash = excluded.password_hash,
+        email_verified_at = COALESCE(users.email_verified_at, excluded.email_verified_at),
+        failed_login_attempts = 0,
+        locked_until = NULL
+    `).bind(crypto.randomUUID(), input.email, passwordHash, now, accountId, input.email),
   ]);
-  if ((results[0]?.meta.changes ?? 0) !== 1) throw new Error('Administrator key could not be created');
-  const key = {
-    id: keyId,
+  if ((results[0]?.meta.changes ?? 0) === 0) {
+    return res.status(409).json({ error: 'An administrator account already exists for this email' });
+  }
+  if ((results[0]?.meta.changes ?? 0) !== 1 ||
+      (results[1]?.meta.changes ?? 0) !== 1 ||
+      (results[2]?.meta.changes ?? 0) !== 1) {
+    throw new Error('Administrator account could not be created');
+  }
+  const account = {
+    id: accountId,
     email: input.email,
-    phone: input.phone,
+    phone: input.phone ?? '',
     department: input.department,
     role: input.role,
     packages,
@@ -366,20 +331,16 @@ router.post('/keys/mint', systemAdminMiddleware, asyncHandler(async (req: Reques
     canMintKeys: input.canMintKeys,
     canAssignTasks: input.canAssignTasks,
   };
-  log('info', 'admin.key.minted', { keyId: key.id, createdBy: req.auth?.sub, department: key.department });
-  await recordAuthAuditEvent({ eventType: 'admin_key_minted', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: key.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-  const mailer = buildMailer();
-  if (mailer.configured) {
-    void mailer.send({ kind: 'admin_key', to: input.email, email: input.email, key: rawKey }).catch(() => undefined);
-  }
-  res.status(201).json({ key: rawKey, id: key.id, email: key.email, phone: key.phone, department: key.department, role: key.role, packages: key.packages, permissions: key.permissions, canRecruit: key.canRecruit, canMintKeys: key.canMintKeys, canAssignTasks: key.canAssignTasks, expiresAt });
+  log('info', 'admin.account.created', { accountId: account.id, createdBy: req.auth?.sub, department: account.department });
+  await recordAuthAuditEvent({ eventType: 'admin_account_created', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: account.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  res.status(201).json({ hasPin: true, ...account, expiresAt });
 }));
 
-router.patch('/keys/:id', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
-  const input = parseBody(keyUpdateSchema, req.body);
+router.patch('/accounts/:id', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+  const input = parseBody(accountUpdateSchema, req.body);
   const access = req.adminAccess;
   const target = await prisma.adminKey.findUnique({ where: { id: req.params.id as string } });
-  if (!target) return res.status(404).json({ error: 'Administrator key not found' });
+  if (!target) return res.status(404).json({ error: 'Administrator account not found' });
   if (!access) return res.status(403).json({ error: 'Administrator access is unavailable' });
   if (!access.isSuperAdmin) {
     const caller = await prisma.adminKey.findUnique({ where: { id: access?.keyId ?? '' }, select: { role: true } });
@@ -430,31 +391,46 @@ router.patch('/keys/:id', systemAdminMiddleware, asyncHandler(async (req: Reques
     bindings.push(null);
   }
   const db = getD1DatabaseBinding();
+  const statements: Array<ReturnType<typeof db.prepare>> = [];
+  if (input.pin !== undefined) {
+    statements.push(db.prepare(`
+      INSERT INTO users (id, email, password_hash, email_verified_at, failed_login_attempts, locked_until)
+      VALUES (?, ?, ?, ?, 0, NULL)
+      ON CONFLICT(email) DO UPDATE SET
+        password_hash = excluded.password_hash,
+        email_verified_at = COALESCE(users.email_verified_at, excluded.email_verified_at),
+        failed_login_attempts = 0,
+        locked_until = NULL
+    `).bind(crypto.randomUUID(), target.email, await hashPassword(input.pin), new Date().toISOString()));
+  }
+  if (changes.length) {
+    statements.push(db.prepare(`UPDATE admin_keys SET ${changes.join(', ')} WHERE id = ?`).bind(...bindings, target.id));
+  }
   const results = await db.batch([
-    db.prepare(`UPDATE admin_keys SET ${changes.join(', ')} WHERE id = ?`).bind(...bindings, target.id),
+    ...statements,
     prepareAdminAudit({
       adminId: req.auth?.sub ?? 'unknown',
       action: 'admin_access_updated',
-      targetType: 'admin_key',
+      targetType: 'admin_account',
       targetId: target.id,
       onlyAfterSuccessfulWrite: true,
     }, db),
   ]);
-  if ((results[0]?.meta.changes ?? 0) !== 1) throw new Error('Administrator key could not be updated');
+  if (!statements.length || (results[statements.length - 1]?.meta.changes ?? 0) !== 1) throw new Error('Administrator account could not be updated');
   const updated = await prisma.adminKey.findUnique({ where: { id: target.id }, select: { id: true, email: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, expiresAt: true, revokedAt: true } });
-  if (!updated) throw new Error('Updated administrator key could not be reloaded');
-  log('info', 'admin.key.permissions_updated', { keyId: updated.id, updatedBy: req.auth?.sub });
-  await recordAuthAuditEvent({ eventType: 'admin_key_updated', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: updated.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  if (!updated) throw new Error('Updated administrator account could not be reloaded');
+  log('info', 'admin.account.permissions_updated', { accountId: updated.id, updatedBy: req.auth?.sub });
+  await recordAuthAuditEvent({ eventType: 'admin_account_updated', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: updated.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
   const updatedPackages = normalizeAdminPackages(updated.packages, updated.department);
   const updatedPermissions = Array.isArray(updated.permissions) ? updated.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-  res.json({ key: { ...updated, packages: updatedPackages, permissions: effectiveAdminPermissions(updatedPackages, updatedPermissions) } });
+  res.json({ account: { ...updated, packages: updatedPackages, permissions: effectiveAdminPermissions(updatedPackages, updatedPermissions) } });
 }));
 
-router.post('/keys/:id/revoke', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+router.post('/accounts/:id/revoke', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const access = req.adminAccess;
   const target = await prisma.adminKey.findUnique({ where: { id: req.params.id as string } });
-  if (!target) return res.status(404).json({ error: 'Administrator key not found' });
-  if (!await isWithinAdminScope(target, access)) return res.status(403).json({ error: 'Key is outside your management scope' });
+  if (!target) return res.status(404).json({ error: 'Administrator account not found' });
+  if (!await isWithinAdminScope(target, access)) return res.status(403).json({ error: 'Account is outside your management scope' });
   const descendants: string[] = [target.id];
   let frontier = [target.id];
   for (let depth = 0; depth < 4 && frontier.length; depth += 1) {
@@ -473,24 +449,24 @@ router.post('/keys/:id/revoke', systemAdminMiddleware, asyncHandler(async (req: 
     prepareAdminAudit({
       adminId: req.auth?.sub ?? 'unknown',
       action: 'admin_access_revoked',
-      targetType: 'admin_key',
+      targetType: 'admin_account',
       targetId: target.id,
     }, db),
   ]);
-  const key = { id: target.id, revokedAt };
-  log('info', 'admin.key.revoked', { keyId: key.id, revokedBy: req.auth?.sub });
-  await recordAuthAuditEvent({ eventType: 'admin_key_revoked', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: target.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-  res.json({ key });
+  const account = { id: target.id, revokedAt };
+  log('info', 'admin.account.revoked', { accountId: account.id, revokedBy: req.auth?.sub });
+  await recordAuthAuditEvent({ eventType: 'admin_account_revoked', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: target.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  res.json({ account });
 }));
 
-router.post(['/keys/:id/reactivate', '/keys/:id/restore', '/keys/:id/unrevoke', '/keys/:id/activate'], systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+router.post(['/accounts/:id/reactivate', '/accounts/:id/restore', '/accounts/:id/unrevoke', '/accounts/:id/activate'], systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const access = req.adminAccess;
   const target = await prisma.adminKey.findUnique({ where: { id: req.params.id as string } });
-  if (!target) return res.status(404).json({ error: 'Administrator key not found' });
+  if (!target) return res.status(404).json({ error: 'Administrator account not found' });
   if (!access) return res.status(403).json({ error: 'Administrator access is unavailable' });
   if (!access.isSuperAdmin) {
     if (!(await isWithinAdminScope(target, access))) {
-      return res.status(403).json({ error: 'Key is outside your management scope' });
+      return res.status(403).json({ error: 'Account is outside your management scope' });
     }
   }
   const db = getD1DatabaseBinding();
@@ -499,53 +475,53 @@ router.post(['/keys/:id/reactivate', '/keys/:id/restore', '/keys/:id/unrevoke', 
     prepareAdminAudit({
       adminId: req.auth?.sub ?? 'unknown',
       action: 'admin_access_reactivated',
-      targetType: 'admin_key',
+      targetType: 'admin_account',
       targetId: target.id,
       onlyAfterSuccessfulWrite: true,
     }, db),
   ]);
-  if ((results[0]?.meta.changes ?? 0) < 1) throw new Error('Administrator key could not be reactivated');
+  if ((results[0]?.meta.changes ?? 0) < 1) throw new Error('Administrator account could not be reactivated');
   const updated = await prisma.adminKey.findUnique({ where: { id: target.id }, select: { id: true, email: true, phone: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, parentKeyId: true, parent: { select: { id: true, email: true, department: true, role: true } }, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true } });
-  if (!updated) throw new Error('Reactivated administrator key could not be reloaded');
-  log('info', 'admin.key.reactivated', { keyId: updated.id, reactivatedBy: req.auth?.sub });
-  await recordAuthAuditEvent({ eventType: 'admin_key_reactivated', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: updated.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  if (!updated) throw new Error('Reactivated administrator account could not be reloaded');
+  log('info', 'admin.account.reactivated', { accountId: updated.id, reactivatedBy: req.auth?.sub });
+  await recordAuthAuditEvent({ eventType: 'admin_account_reactivated', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: updated.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
   const packages = normalizeAdminPackages(updated.packages, updated.department);
   const storedPermissions = Array.isArray(updated.permissions) ? updated.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-  res.json({ key: { ...updated, packages, permissions: effectiveAdminPermissions(packages, storedPermissions), revokedAt: null } });
+  res.json({ account: { ...updated, packages, permissions: effectiveAdminPermissions(packages, storedPermissions), revokedAt: null } });
 }));
 
-router.post('/keys/:id/action', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+router.post('/accounts/:id/action', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const action = typeof req.body?.action === 'string' ? req.body.action : '';
   if (!['reactivate', 'restore', 'unrevoke', 'activate'].includes(action)) {
-    return res.status(400).json({ error: 'Unsupported key action' });
+    return res.status(400).json({ error: 'Unsupported account action' });
   }
   const access = req.adminAccess;
   const target = await prisma.adminKey.findUnique({ where: { id: req.params.id as string } });
-  if (!target) return res.status(404).json({ error: 'Administrator key not found' });
+  if (!target) return res.status(404).json({ error: 'Administrator account not found' });
   if (!access) return res.status(403).json({ error: 'Administrator access is unavailable' });
   if (!access.isSuperAdmin && !(await isWithinAdminScope(target, access))) {
-    return res.status(403).json({ error: 'Key is outside your management scope' });
+    return res.status(403).json({ error: 'Account is outside your management scope' });
   }
   const db = getD1DatabaseBinding();
   await db.batch([
     db.prepare(`UPDATE admin_keys SET revoked_at = NULL WHERE id = ?`).bind(target.id),
-    prepareAdminAudit({ adminId: req.auth?.sub ?? 'unknown', action: 'admin_access_reactivated', targetType: 'admin_key', targetId: target.id, onlyAfterSuccessfulWrite: true }, db),
+    prepareAdminAudit({ adminId: req.auth?.sub ?? 'unknown', action: 'admin_access_reactivated', targetType: 'admin_account', targetId: target.id, onlyAfterSuccessfulWrite: true }, db),
   ]);
   const updated = await prisma.adminKey.findUnique({ where: { id: target.id }, select: { id: true, email: true, phone: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, parentKeyId: true, parent: { select: { id: true, email: true, department: true, role: true } }, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true } });
-  if (!updated) throw new Error('Reactivated administrator key could not be reloaded');
+  if (!updated) throw new Error('Reactivated administrator account could not be reloaded');
   const packages = normalizeAdminPackages(updated.packages, updated.department);
   const storedPermissions = Array.isArray(updated.permissions) ? updated.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-  res.json({ key: { ...updated, packages, permissions: effectiveAdminPermissions(packages, storedPermissions), revokedAt: null } });
+  res.json({ account: { ...updated, packages, permissions: effectiveAdminPermissions(packages, storedPermissions), revokedAt: null } });
 }));
 
-router.delete('/keys/:id', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+router.delete('/accounts/:id', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const access = req.adminAccess;
   const target = await prisma.adminKey.findUnique({ where: { id: req.params.id as string } });
-  if (!target) return res.status(404).json({ error: 'Administrator key not found' });
+  if (!target) return res.status(404).json({ error: 'Administrator account not found' });
   if (!access) return res.status(403).json({ error: 'Administrator access is unavailable' });
   if (!access.isSuperAdmin) {
     if (!(await isWithinAdminScope(target, access))) {
-      return res.status(403).json({ error: 'Key is outside your management scope' });
+      return res.status(403).json({ error: 'Account is outside your management scope' });
     }
   }
   const db = getD1DatabaseBinding();
@@ -554,17 +530,17 @@ router.delete('/keys/:id', systemAdminMiddleware, asyncHandler(async (req: Reque
     prepareAdminAudit({
       adminId: req.auth?.sub ?? 'unknown',
       action: 'admin_access_deleted',
-      targetType: 'admin_key',
+      targetType: 'admin_account',
       targetId: target.id,
       onlyAfterSuccessfulWrite: true,
     }, db),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
-    return res.status(404).json({ error: 'Administrator key not found' });
+    return res.status(404).json({ error: 'Administrator account not found' });
   }
-  log('info', 'admin.key.deleted', { keyId: target.id, deletedBy: req.auth?.sub });
-  await recordAuthAuditEvent({ eventType: 'admin_key_deleted', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: target.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-  return res.json({ deleted: true, id: target.id, key_id: target.id });
+  log('info', 'admin.account.deleted', { accountId: target.id, deletedBy: req.auth?.sub });
+  await recordAuthAuditEvent({ eventType: 'admin_account_deleted', actorType: 'admin', actorId: req.auth?.sub ?? undefined, outcome: 'success', email: target.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  return res.json({ deleted: true, id: target.id, account_id: target.id });
 }));
 
 export default router;

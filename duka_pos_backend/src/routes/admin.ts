@@ -237,6 +237,7 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
 
 router.get('/billing/shop-options', asyncHandler(async (_req: Request, res: Response) => {
   const tenants = await prisma.tenant.findMany({
+    where: { deletedAt: null },
     select: { id: true, shopName: true },
     orderBy: { shopName: 'asc' },
   });
@@ -915,10 +916,10 @@ router.get(
   '/dashboard',
   asyncHandler(async (_req: Request, res: Response) => {
     const [tenantCount, activeUserCount, sales, profileRows] = await Promise.all([
-      prisma.tenant.count(),
+      prisma.tenant.count({ where: { deletedAt: null } }),
       prisma.profile.count({ where: { active: true, deletedAt: null } }),
       prisma.sale.aggregate({ _count: true, _sum: { total: true, profit: true } }),
-      prisma.tenant.groupBy({ by: ['businessProfile'], _count: { _all: true } }),
+      prisma.tenant.groupBy({ by: ['businessProfile'], where: { deletedAt: null }, _count: { _all: true } }),
     ]);
     const churnByRisk = await prisma.churnSnapshot.groupBy({
       by: ['risk'],
@@ -1222,6 +1223,7 @@ router.get(
     }
     const includeActivity = req.query.activity === '30d';
     const tenants = await prisma.tenant.findMany({
+      where: { deletedAt: null },
       ...(take ? { take } : {}),
       include: {
         _count: {

@@ -270,7 +270,7 @@ export const systemAdminMiddleware = async (req: express.Request, res: express.R
   ) return next();
   const permission = adminPermissionFor(method, path);
   if (!permission || !permissions.includes(permission)) return res.status(403).json({ error: 'Administrator permission required', permission, requestId: req.requestId });
-  if (method === 'POST' && /\/keys(?:\/mint)?$/.test(path) && !canMintKeys) return res.status(403).json({ error: 'Key minting is not permitted', requestId: req.requestId });
+  if (method === 'POST' && /\/accounts$/.test(path) && !canMintKeys) return res.status(403).json({ error: 'Creating administrator accounts is not permitted', requestId: req.requestId });
   if (/\/org\/tasks\/?$/.test(path) && method === 'POST' && !canAssignTasks) return res.status(403).json({ error: 'Task assignment is not permitted', requestId: req.requestId });
   if ((method === 'POST' || method === 'PATCH') && /\/users(?:\/|$)/.test(path) && !canRecruit) return res.status(403).json({ error: 'Recruiting is not permitted', requestId: req.requestId });
   return next();
@@ -280,7 +280,7 @@ export function adminPermissionFor(method: string, path: string): string | null 
   if (/\/auth\/(?:session|logout)$/.test(path)) return 'system:read';
   if (/\/auth\/access-catalog$/.test(path)) return method === 'GET' ? 'keys:read' : 'keys:manage';
   if (/\/org\/reports(?:\/|$)/.test(path)) return 'tasks:read';
-  if (/\/keys(?:\/|$)/.test(path)) return method === 'GET' ? 'keys:read' : 'keys:manage';
+  if (/\/accounts(?:\/|$)/.test(path)) return method === 'GET' ? 'keys:read' : 'keys:manage';
   if (/\/org\/tasks(?:\/|$)/.test(path)) return method === 'POST' ? 'tasks:manage' : 'tasks:read';
   if (/\/users(?:\/|$)/.test(path)) return method === 'GET' ? 'users:read' : 'users:manage';
   if (/\/tenants(?:\/|$)/.test(path)) return method === 'GET' ? 'tenants:read' : 'tenants:manage';

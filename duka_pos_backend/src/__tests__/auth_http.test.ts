@@ -4,10 +4,15 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../lib/http';
 import { hashCodeSecret, newSalt } from '../lib/verification';
 import { hashPassword } from '../lib/password';
+import { verifyAccessToken } from '../lib/jwt';
 // import { authMiddleware } from '../middleware/auth';
 
 const mocks = vi.hoisted(() => ({
   prisma: {
+    adminKey: {
+      findMany: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
     user: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -293,6 +298,81 @@ describe('auth http', () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
     const res = await supertest(app).post('/auth/login').send({ email: 'x@example.com', password: '123456' });
     expect(res.status).toBe(401);
+  });
+
+  it('rejects unsupported login audiences before checking credentials', async () => {
+    const res = await supertest(app).post('/auth/login').send({
+      email: 'admin@example.com',
+      password: '123456',
+      audience: 'unsupported',
+    });
+
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('authenticates admin audience through the app user credential and issues an admin session', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'admin@example.com',
+      passwordHash: passwordHash123456,
+      emailVerifiedAt: new Date(),
+      failedLoginAttempts: 2,
+      lockedUntil: null,
+    });
+    mocks.prisma.adminKey.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+
+    const res = await supertest(app).post('/auth/login').send({
+      email: 'admin@example.com',
+      password: '123456',
+      audience: 'admin',
+      rememberMe: true,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      status: 'logged_in',
+      email: 'admin@example.com',
+      role: 'department_admin',
+      expires_in_seconds: 30 * 24 * 60 * 60,
+    });
+    expect(verifyAccessToken(res.body.access_token)).toMatchObject({
+      sub: 'admin:admin-1',
+      email: 'admin@example.com',
+      token_use: 'admin',
+      remembered: true,
+    });
+    expect(mocks.prisma.adminKey.findMany).toHaveBeenCalledWith({
+      where: {
+        email: 'admin@example.com',
+        revokedAt: null,
+        expiresAt: { gt: expect.any(Date) },
+      },
+      select: { id: true },
+    });
+    expect(mocks.prisma.profile.findMany).not.toHaveBeenCalled();
+  });
+
+  it('requires active administrator access after validating the app credentials', async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'owner@example.com',
+      passwordHash: passwordHash123456,
+      emailVerifiedAt: new Date(),
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    });
+    mocks.prisma.adminKey.findMany.mockResolvedValue([]);
+
+    const res = await supertest(app).post('/auth/login').send({
+      email: 'owner@example.com',
+      password: '123456',
+      audience: 'admin',
+    });
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ADMIN_ACCESS_REQUIRED');
+    expect(mocks.prisma.profile.findMany).not.toHaveBeenCalled();
   });
 
   it('verifies an email and creates the shop without auto-issuing a voucher', async () => {

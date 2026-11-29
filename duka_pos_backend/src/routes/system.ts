@@ -102,7 +102,7 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
 
 router.get('/analytics', asyncHandler(async (_req: Request, res) => {
   const [tenants, activeUsers, sales, products, salesByTenant] = await Promise.all([
-    prisma.tenant.count(),
+    prisma.tenant.count({ where: { deletedAt: null } }),
     prisma.profile.count({ where: { active: true, deletedAt: null } }),
     prisma.sale.aggregate({ _count: { _all: true }, _sum: { total: true, profit: true } }),
     prisma.product.count({ where: { active: true } }),
@@ -130,10 +130,16 @@ router.patch('/tenants/:tenantId/settings', asyncHandler(async (req: Request, re
       kra_activated: false,
     });
   }
-  const tenant = await prisma.tenant.update({ where: { id: tenantId }, data: {
+  const updated = await prisma.tenant.updateMany({ where: { id: tenantId, deletedAt: null }, data: {
     ...(input.mpesaEnabled !== undefined && { mpesaEnabled: input.mpesaEnabled }),
     ...(input.etimsEnabled !== undefined && { etimsEnabled: input.etimsEnabled }),
   } });
+  if (updated.count === 0) return res.status(404).json({ error: 'Tenant not found' });
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { id: true, mpesaEnabled: true, etimsEnabled: true, deletedAt: true },
+  });
+  if (!tenant || tenant.deletedAt) return res.status(404).json({ error: 'Tenant not found' });
   await prisma.adminAuditLog.create({ data: { adminId: (req as any).auth?.sub ?? 'unknown', action: 'update_tenant_settings', targetType: 'tenant', targetId: tenantId, tenantId } });
   res.json({ id: tenant.id, mpesaEnabled: tenant.mpesaEnabled, etimsEnabled: tenant.etimsEnabled });
 }));
@@ -143,6 +149,8 @@ router.delete('/users/:profileId', asyncHandler(async (req: Request, res) => {
   const profile = await prisma.profile.findUnique({ where: { id: profileId } });
   if (!profile || profile.deletedAt) return res.status(404).json({ error: 'User not found' });
   const now = new Date().toISOString();
+  const userAuditId = globalThis.crypto.randomUUID();
+  const tenantAuditId = globalThis.crypto.randomUUID();
   const db = getD1DatabaseBinding();
   const results = await db.batch([
     db.prepare(`
@@ -150,7 +158,10 @@ router.delete('/users/:profileId', asyncHandler(async (req: Request, res) => {
       SET active = 0,
           deleted_at = ?,
           refresh_token_hash = NULL,
-          refresh_token_previous_hash = NULL
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
       WHERE id = ? AND deleted_at IS NULL
       RETURNING id, tenant_id
     `).bind(now, profileId),
@@ -161,17 +172,150 @@ router.delete('/users/:profileId', asyncHandler(async (req: Request, res) => {
       SELECT ?, ?, 'delete_system_user', 'profile', ?, ?, ?
       WHERE changes() = 1
     `).bind(
-      globalThis.crypto.randomUUID(),
+      userAuditId,
       req.auth?.sub ?? 'unknown',
       profileId,
       profile.tenantId,
       now,
     ),
+    db.prepare(`
+      UPDATE tenants
+      SET deleted_at = ?
+      WHERE id = ?
+        AND deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles
+          WHERE tenant_id = ? AND deleted_at IS NULL
+        )
+        AND EXISTS (
+          SELECT 1 FROM admin_audit_logs WHERE id = ?
+        )
+    `).bind(now, profile.tenantId, profile.tenantId, userAuditId),
+    db.prepare(`
+      INSERT INTO admin_audit_logs (
+        id, admin_id, action, target_type, target_id, tenant_id, "at"
+      )
+      SELECT ?, ?, 'delete_tenant', 'tenant', ?, ?, ?
+      WHERE changes() = 1
+    `).bind(
+      tenantAuditId,
+      req.auth?.sub ?? 'unknown',
+      profile.tenantId,
+      profile.tenantId,
+      now,
+    ),
+    db.prepare(`
+      UPDATE auth_sessions
+      SET revoked_at = ?,
+          revoked_reason = CASE
+            WHEN EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?) THEN 'tenant_archived'
+            ELSE 'system_user_deleted'
+          END,
+          refresh_token_hash = NULL,
+          previous_token_hash = NULL,
+          updated_at = ?
+      WHERE revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+        AND (
+          profile_id = ?
+          OR (
+            tenant_id = ?
+            AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+          )
+        )
+    `).bind(now, tenantAuditId, now, userAuditId, profileId, profile.tenantId, tenantAuditId),
+    db.prepare(`
+      DELETE FROM users
+      WHERE id = ?
+        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles
+          WHERE user_id = ? AND deleted_at IS NULL
+        )
+    `).bind(profile.userId, userAuditId, profile.userId),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
     return res.status(404).json({ error: 'User not found' });
   }
-  return res.json({ deleted: true, profile_id: profileId });
+  return res.json({
+    deleted: true,
+    profile_id: profileId,
+    tenant_archived: (results[2]?.meta.changes ?? 0) === 1,
+  });
+}));
+
+router.delete('/tenants/:tenantId', asyncHandler(async (req: Request, res) => {
+  const tenantId = req.params.tenantId as string;
+  const now = new Date().toISOString();
+  const auditId = globalThis.crypto.randomUUID();
+  const db = getD1DatabaseBinding();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE tenants
+      SET deleted_at = ?
+      WHERE id = ? AND deleted_at IS NULL
+      RETURNING id
+    `).bind(now, tenantId),
+    db.prepare(`
+      INSERT INTO admin_audit_logs (
+        id, admin_id, action, target_type, target_id, tenant_id, "at"
+      )
+      SELECT ?, ?, 'delete_tenant', 'tenant', ?, ?, ?
+      WHERE changes() = 1
+    `).bind(
+      auditId,
+      req.auth?.sub ?? 'unknown',
+      tenantId,
+      tenantId,
+      now,
+    ),
+    db.prepare(`
+      UPDATE profiles
+      SET active = 0,
+          deleted_at = COALESCE(deleted_at, ?),
+          refresh_token_hash = NULL,
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
+      WHERE tenant_id = ?
+        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+    `).bind(now, tenantId, auditId),
+    db.prepare(`
+      UPDATE auth_sessions
+      SET revoked_at = ?,
+        revoked_reason = 'tenant_archived',
+        refresh_token_hash = NULL,
+        previous_token_hash = NULL,
+        updated_at = ?
+      WHERE revoked_at IS NULL
+        AND (tenant_id = ? OR profile_id IN (
+        SELECT id FROM profiles WHERE tenant_id = ?
+        ))
+        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+    `).bind(now, now, tenantId, tenantId, auditId),
+    db.prepare(`
+      DELETE FROM users
+      WHERE id IN (
+        SELECT user_id FROM profiles
+        WHERE tenant_id = ? AND user_id IS NOT NULL
+      )
+        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles
+          WHERE user_id = users.id AND tenant_id <> ? AND deleted_at IS NULL
+        )
+    `).bind(tenantId, auditId, tenantId),
+  ]);
+  if ((results[0]?.meta.changes ?? 0) !== 1) {
+    return res.status(404).json({ error: 'Tenant not found' });
+  }
+  return res.json({
+    deleted: true,
+    archived: true,
+    tenant_id: tenantId,
+    profiles_deactivated: results[2]?.meta.changes ?? 0,
+  });
 }));
 
 export default router;
