@@ -1504,6 +1504,7 @@ model AdminKey {
   id        String    @id @default(cuid())
   email     String
   phone     String
+  passwordHash String? @map("password_hash")
   createdBy String    @map("created_by")
   createdAt DateTime  @default(now()) @map("created_at")
   usedAt    DateTime? @map("used_at")

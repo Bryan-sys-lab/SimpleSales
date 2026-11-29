@@ -78,7 +78,6 @@ describe('admin account package assignment', () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 1 } },
       { meta: { changes: 1 } },
-      { meta: { changes: 1 } },
     ]);
   });
 
@@ -110,16 +109,18 @@ describe('admin account package assignment', () => {
       'tenants:read',
       'keys:read',
     ]);
-    expect(mocks.d1.statements[0].values[8]).toBe(
+    expect(mocks.d1.statements[0].values[9]).toBe(
       JSON.stringify(['sales', 'finance']),
     );
-    expect(mocks.d1.statements[0].values[9]).toBe(
+    expect(mocks.d1.statements[0].values[10]).toBe(
       JSON.stringify(response.body.permissions),
     );
     expect(mocks.d1.statements[0].sql).toContain('WHERE NOT EXISTS');
-    expect(mocks.d1.statements[2].sql).toContain('INSERT INTO users');
-    expect(mocks.d1.statements[2].sql).toContain('password_hash');
-    expect(await verifyPassword('123456', String(mocks.d1.statements[2].values[2]))).toBe(true);
+    expect(mocks.d1.statements[0].sql).toContain('password_hash');
+    expect(await verifyPassword('123456', String(mocks.d1.statements[0].values[3]))).toBe(true);
+    expect(mocks.d1.statements).toHaveLength(2);
+    expect(mocks.d1.statements.some((statement) => statement.sql.includes('users'))).toBe(false);
+    expect(mocks.prisma.user.findMany).not.toHaveBeenCalled();
   });
 
   it('prevents creating duplicate administrator access for an email', async () => {
@@ -142,7 +143,6 @@ describe('admin account package assignment', () => {
 
   it('handles a duplicate account created concurrently', async () => {
     mocks.d1.batch.mockResolvedValueOnce([
-      { meta: { changes: 0 } },
       { meta: { changes: 0 } },
       { meta: { changes: 0 } },
     ]);
@@ -200,10 +200,9 @@ describe('admin account package assignment', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.account).not.toHaveProperty('passwordHash');
-    expect(mocks.d1.statements[0].sql).toContain('INSERT INTO users');
-    expect(mocks.d1.statements[0].sql).toContain('failed_login_attempts = 0');
-    expect(mocks.d1.statements[0].sql).toContain('locked_until = NULL');
-    expect(await verifyPassword('482619', String(mocks.d1.statements[0].values[2]))).toBe(true);
+    expect(mocks.d1.statements[0].sql).toContain('UPDATE admin_keys SET password_hash = ?');
+    expect(mocks.d1.statements[0].sql).not.toContain('users');
+    expect(await verifyPassword('482619', String(mocks.d1.statements[0].values[0]))).toBe(true);
   });
 
   it('reports PIN setup without exposing stored hashes in the accounts list', async () => {
@@ -211,6 +210,7 @@ describe('admin account package assignment', () => {
       id: 'admin-1',
       email: 'sales@example.com',
       phone: '',
+      passwordHash: '$2a$12$' + 'a'.repeat(53),
       department: 'Sales',
       role: 'manager',
       packages: ['sales'],
@@ -226,11 +226,6 @@ describe('admin account package assignment', () => {
       expiresAt: new Date(Date.now() + 60_000),
       revokedAt: null,
     }]);
-    mocks.prisma.user.findMany.mockResolvedValue([{
-      email: 'sales@example.com',
-      emailVerifiedAt: new Date(),
-    }]);
-
     const response = await supertest(app).get('/admin/auth/accounts');
 
     expect(response.status).toBe(200);

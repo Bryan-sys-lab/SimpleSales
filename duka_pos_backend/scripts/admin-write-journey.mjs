@@ -98,15 +98,14 @@ if (createdAccount.status !== 201) {
 }
 const createdAccountBody = await createdAccount.json();
 if (typeof createdAccountBody.id !== 'string' || createdAccountBody.hasPin !== true || 'key' in createdAccountBody) {
-  throw new Error('Admin account creation did not persist its app login credentials');
+  throw new Error('Admin account creation did not persist its administrator PIN');
 }
 const adminAccountId = createdAccountBody.id;
-const departmentLogin = await request('/api/auth/login', {
+const departmentLogin = await request('/api/admin/auth/login', {
   method: 'POST',
   body: JSON.stringify({
     email: accountEmail,
-    password: accountPin,
-    audience: 'admin',
+    pin: accountPin,
   }),
 });
 const departmentSession = await departmentLogin.json();
@@ -115,20 +114,20 @@ if (
   departmentSession.role !== 'department_admin' ||
   typeof departmentSession.access_token !== 'string'
 ) {
-  throw new Error('The staging administrator could not log in through app authentication');
+  throw new Error('The staging administrator could not log in through administrator authentication');
 }
 const departmentAccess = await request('/api/admin/auth/session', {
   headers: { authorization: `Bearer ${departmentSession.access_token}` },
 });
 if (!departmentAccess.ok) {
-  throw new Error(`The shared-auth admin token was rejected by the admin API: ${departmentAccess.status}`);
+  throw new Error(`The isolated administrator token was rejected by the admin API: ${departmentAccess.status}`);
 }
 const departmentAccessBody = await departmentAccess.json();
 if (
   departmentAccessBody.role !== 'department_admin' ||
   !departmentAccessBody.permissions?.includes('tasks:manage')
 ) {
-  throw new Error('The shared-auth admin session did not resolve its saved administrator permissions');
+  throw new Error('The isolated administrator session did not resolve its saved permissions');
 }
 const updatedAccount = await request(`/api/admin/auth/accounts/${encodeURIComponent(adminAccountId)}`, {
   method: 'PATCH',
@@ -170,12 +169,11 @@ const revokedAccount = await request(`/api/admin/auth/accounts/${encodeURICompon
 if (!revokedAccount.ok || !(await revokedAccount.json()).account?.revokedAt) {
   throw new Error(`Admin account revocation returned ${revokedAccount.status}`);
 }
-const revokedLogin = await request('/api/auth/login', {
+const revokedLogin = await request('/api/admin/auth/login', {
   method: 'POST',
   body: JSON.stringify({
     email: accountEmail,
-    password: accountPin,
-    audience: 'admin',
+    pin: accountPin,
   }),
 });
 if (revokedLogin.status !== 403) {

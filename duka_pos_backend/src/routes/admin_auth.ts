@@ -11,7 +11,7 @@ import { systemAdminMiddleware } from '../middleware/auth';
 import { log } from '../lib/observability';
 import { issueAdminWebSocketTicket } from '../services/admin_ws_tickets';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
-import { hashPassword } from '../lib/password';
+import { hashPassword, verifyPassword } from '../lib/password';
 import {
   adminPackagePermissions,
   adminPackages,
@@ -33,9 +33,14 @@ const permissionOptions = adminPermissionOptions;
 const packageId = z.string().refine((value) => adminPackages.some((item) => item.id === value));
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
+  pin: z.string().regex(/^\d{6}$/).optional(),
   masterToken: z.string().min(24).max(512).optional(),
   rememberMe: z.boolean().default(false),
-}).strict();
+}).strict().superRefine((value, context) => {
+  if ((value.pin === undefined) === (value.masterToken === undefined)) {
+    context.addIssue({ code: 'custom', message: 'Provide either a six-digit PIN or the system administrator key' });
+  }
+});
 const accountCreateSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   phone: z.string().trim().max(30).optional(),
@@ -89,6 +94,7 @@ async function isWithinAdminScope(
 
 const ADMIN_LOCKOUT_MAX_ATTEMPTS = 5;
 const ADMIN_LOCKOUT_MS = 15 * 60 * 1000;
+const DUMMY_ADMIN_PASSWORD_HASH = '$2a$12$' + 'a'.repeat(53);
 
 type AdminLockoutState = { count: number; lockedUntil: number };
 
@@ -147,22 +153,64 @@ router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Respo
     });
   };
 
-  if (input.email === superEmail && input.masterToken && masterToken && constantTimeEqual(input.masterToken, masterToken)) {
-    await clearAdminLockout(failureKey);
-    const { token, expiresIn } = issueAccessToken({
-      userId: 'super-admin',
-      email: superEmail,
-      emailVerified: true,
-      tier: 'admin',
-      rememberMe: input.rememberMe,
-    });
-    log('info', 'admin.auth.login', { subject: 'super-admin' });
-    await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'super_admin', outcome: 'success', email: superEmail, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-    return res.json({ access_token: token, token_type: 'Bearer', expires_in: expiresIn, email: superEmail, role: 'super_admin' });
+  if (input.masterToken !== undefined) {
+    if (input.email === superEmail && masterToken && constantTimeEqual(input.masterToken, masterToken)) {
+      await clearAdminLockout(failureKey);
+      const { token, expiresIn } = issueAccessToken({
+        userId: 'super-admin',
+        email: superEmail,
+        emailVerified: true,
+        tier: 'admin',
+        rememberMe: input.rememberMe,
+      });
+      log('info', 'admin.auth.login', { subject: 'super-admin' });
+      await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'super_admin', outcome: 'success', email: superEmail, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+      res.setHeader('cache-control', 'no-store');
+      return res.json({ access_token: token, token_type: 'Bearer', expires_in: expiresIn, email: superEmail, role: 'super_admin' });
+    }
+    await registerFailure();
+    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'super_admin', outcome: 'failure', reason: 'invalid_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+    return res.status(401).json({ error: 'Invalid administrator credentials' });
   }
-  await registerFailure();
-  await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'super_admin', outcome: 'failure', reason: 'invalid_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
-  return res.status(401).json({ error: 'Invalid administrator credentials' });
+
+  const accounts = await prisma.adminKey.findMany({
+    where: { email: input.email },
+    select: { id: true, email: true, passwordHash: true, revokedAt: true, expiresAt: true },
+  });
+  const account = accounts.length === 1 ? accounts[0] : null;
+  const pinValid = await verifyPassword(input.pin ?? '', account?.passwordHash ?? DUMMY_ADMIN_PASSWORD_HASH);
+  if (!account || !pinValid) {
+    await registerFailure();
+    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', outcome: 'failure', reason: 'invalid_credentials', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+    return res.status(401).json({ error: 'Invalid administrator credentials' });
+  }
+
+  const now = new Date();
+  if (account.revokedAt || account.expiresAt <= now) {
+    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', actorId: `admin:${account.id}`, outcome: 'failure', reason: 'admin_access_not_active', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+    return res.status(403).json({ error: 'Administrator access is no longer active', code: 'ADMIN_ACCESS_REQUIRED' });
+  }
+  const activated = await prisma.adminKey.updateMany({
+    where: { id: account.id, revokedAt: null, expiresAt: { gt: now } },
+    data: { usedAt: now },
+  });
+  if (activated.count !== 1) {
+    await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', actorId: `admin:${account.id}`, outcome: 'failure', reason: 'admin_access_not_active', email: input.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+    return res.status(403).json({ error: 'Administrator access is no longer active', code: 'ADMIN_ACCESS_REQUIRED' });
+  }
+
+  await clearAdminLockout(failureKey);
+  const { token, expiresIn } = issueAccessToken({
+    userId: `admin:${account.id}`,
+    email: account.email,
+    emailVerified: true,
+    tier: 'admin',
+    rememberMe: input.rememberMe,
+  });
+  log('info', 'admin.auth.login', { subject: `admin:${account.id}` });
+  await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'admin', actorId: `admin:${account.id}`, outcome: 'success', email: account.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
+  res.setHeader('cache-control', 'no-store');
+  return res.json({ status: 'logged_in', access_token: token, token_type: 'Bearer', expires_in: expiresIn, email: account.email, role: 'department_admin' });
 }));
 
 router.post('/refresh', refreshLimiter, systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
@@ -229,18 +277,14 @@ router.get('/accounts', systemAdminMiddleware, asyncHandler(async (req, res) => 
   }
   const accounts = ids && !ids.length ? [] : await prisma.adminKey.findMany({
     where: ids ? { id: { in: ids } } : {},
-    select: { id: true, email: true, phone: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, parentKeyId: true, parent: { select: { id: true, email: true, department: true, role: true } }, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true },
+    select: { id: true, email: true, phone: true, passwordHash: true, department: true, role: true, packages: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, parentKeyId: true, parent: { select: { id: true, email: true, department: true, role: true } }, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true },
     orderBy: { createdAt: 'desc' }, take: 500,
   });
-  const users = accounts.length ? await prisma.user.findMany({
-    where: { email: { in: accounts.map((account) => account.email) } },
-    select: { email: true, emailVerifiedAt: true },
-  }) : [];
-  const credentials = new Set(users.filter((user) => user.emailVerifiedAt).map((user) => user.email));
   res.json({ accounts: accounts.map((account) => {
+    const { passwordHash, ...publicAccount } = account;
     const packages = normalizeAdminPackages(account.packages, account.department);
     const storedPermissions = Array.isArray(account.permissions) ? account.permissions.filter((permission): permission is string => typeof permission === 'string') : [];
-    return { ...account, hasPin: credentials.has(account.email), packages, permissions: effectiveAdminPermissions(packages, storedPermissions) };
+    return { ...publicAccount, hasPin: Boolean(passwordHash), packages, permissions: effectiveAdminPermissions(packages, storedPermissions) };
   }) });
 }));
 
@@ -265,21 +309,21 @@ router.post('/accounts', systemAdminMiddleware, asyncHandler(async (req: Request
   const passwordHash = await hashPassword(input.pin);
   const expiresAt = new Date(Date.now() + input.expiresInDays * 86400000);
   const accountId = crypto.randomUUID();
-  const now = new Date().toISOString();
   const db = getD1DatabaseBinding();
   const results = await db.batch([
     db.prepare(`
       INSERT INTO admin_keys (
-        id, email, phone, created_by, created_at, expires_at,
+        id, email, phone, password_hash, created_by, created_at, expires_at,
         department, role, packages, permissions, can_recruit, can_mint_keys,
         can_assign_tasks, parent_key_id
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM admin_keys WHERE email = ?)
     `).bind(
       accountId,
       input.email,
       input.phone ?? '',
+      passwordHash,
       req.auth?.sub ?? 'unknown',
       new Date().toISOString(),
       expiresAt.toISOString(),
@@ -300,23 +344,12 @@ router.post('/accounts', systemAdminMiddleware, asyncHandler(async (req: Request
       targetId: accountId,
       onlyAfterSuccessfulWrite: true,
     }, db),
-    db.prepare(`
-      INSERT INTO users (id, email, password_hash, email_verified_at, failed_login_attempts, locked_until)
-      SELECT ?, ?, ?, ?, 0, NULL
-      WHERE EXISTS (SELECT 1 FROM admin_keys WHERE id = ? AND email = ?)
-      ON CONFLICT(email) DO UPDATE SET
-        password_hash = excluded.password_hash,
-        email_verified_at = COALESCE(users.email_verified_at, excluded.email_verified_at),
-        failed_login_attempts = 0,
-        locked_until = NULL
-    `).bind(crypto.randomUUID(), input.email, passwordHash, now, accountId, input.email),
   ]);
   if ((results[0]?.meta.changes ?? 0) === 0) {
     return res.status(409).json({ error: 'An administrator account already exists for this email' });
   }
   if ((results[0]?.meta.changes ?? 0) !== 1 ||
-      (results[1]?.meta.changes ?? 0) !== 1 ||
-      (results[2]?.meta.changes ?? 0) !== 1) {
+      (results[1]?.meta.changes ?? 0) !== 1) {
     throw new Error('Administrator account could not be created');
   }
   const account = {
@@ -382,6 +415,7 @@ router.patch('/accounts/:id', systemAdminMiddleware, asyncHandler(async (req: Re
   if (input.canRecruit !== undefined) { changes.push('can_recruit = ?'); bindings.push(input.canRecruit ? 1 : 0); }
   if (input.canMintKeys !== undefined) { changes.push('can_mint_keys = ?'); bindings.push(input.canMintKeys ? 1 : 0); }
   if (input.canAssignTasks !== undefined) { changes.push('can_assign_tasks = ?'); bindings.push(input.canAssignTasks ? 1 : 0); }
+  if (input.pin !== undefined) { changes.push('password_hash = ?'); bindings.push(await hashPassword(input.pin)); }
   if (input.expiresInDays !== undefined) {
     changes.push('expires_at = ?');
     bindings.push(new Date(Date.now() + input.expiresInDays * 86400000).toISOString());
@@ -392,17 +426,6 @@ router.patch('/accounts/:id', systemAdminMiddleware, asyncHandler(async (req: Re
   }
   const db = getD1DatabaseBinding();
   const statements: Array<ReturnType<typeof db.prepare>> = [];
-  if (input.pin !== undefined) {
-    statements.push(db.prepare(`
-      INSERT INTO users (id, email, password_hash, email_verified_at, failed_login_attempts, locked_until)
-      VALUES (?, ?, ?, ?, 0, NULL)
-      ON CONFLICT(email) DO UPDATE SET
-        password_hash = excluded.password_hash,
-        email_verified_at = COALESCE(users.email_verified_at, excluded.email_verified_at),
-        failed_login_attempts = 0,
-        locked_until = NULL
-    `).bind(crypto.randomUUID(), target.email, await hashPassword(input.pin), new Date().toISOString()));
-  }
   if (changes.length) {
     statements.push(db.prepare(`UPDATE admin_keys SET ${changes.join(', ')} WHERE id = ?`).bind(...bindings, target.id));
   }

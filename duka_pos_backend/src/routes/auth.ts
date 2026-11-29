@@ -471,9 +471,7 @@ router.post('/verify', verifyLimiter, asyncHandler(async (req: Request, res: Res
 // POST /auth/login
 router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
-  const { email, password, audience, rememberMe } = parseBody(authLoginSchema, req.body);
-  const actorType = audience === 'admin' ? 'admin' : 'owner';
-  const failureEvent = audience === 'admin' ? 'admin_login_failure' : 'owner_login_failure';
+  const { email, password } = parseBody(authLoginSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
 
   const user = await prisma.user.findUnique({ where: { email } });
@@ -485,16 +483,16 @@ router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Respo
     // unknown or unverified
     if (user) {
       await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: { increment: 1 } } });
-      await recordAuthAuditEvent({ eventType: failureEvent, actorType, actorId: user.id, outcome: 'failure', reason: 'unverified_or_invalid', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
+      await recordAuthAuditEvent({ eventType: 'owner_login_failure', actorType: 'owner', actorId: user.id, outcome: 'failure', reason: 'unverified_or_invalid', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
     } else {
-      await recordAuthAuditEvent({ eventType: failureEvent, actorType, outcome: 'failure', reason: 'invalid_credentials', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
+      await recordAuthAuditEvent({ eventType: 'owner_login_failure', actorType: 'owner', outcome: 'failure', reason: 'invalid_credentials', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
     }
     return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS', requestId });
   }
 
   // lockout check
   if (user.lockedUntil && user.lockedUntil > new Date()) {
-    await recordAuthAuditEvent({ eventType: audience === 'admin' ? 'admin_login_locked' : 'owner_login_locked', actorType, actorId: user.id, outcome: 'failure', reason: 'account_locked', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
+    await recordAuthAuditEvent({ eventType: 'owner_login_locked', actorType: 'owner', actorId: user.id, outcome: 'failure', reason: 'account_locked', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
     return res.status(429).json({ error: 'Account locked', code: 'ACCOUNT_LOCKED', requestId });
   }
 
@@ -506,61 +504,12 @@ router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Respo
       lockedUntil = new Date(Date.now() + lockMs);
     }
     await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: attempts, lockedUntil } });
-    await recordAuthAuditEvent({ eventType: lockedUntil
-      ? audience === 'admin' ? 'admin_login_locked' : 'owner_login_locked'
-      : failureEvent, actorType, actorId: user.id, outcome: 'failure', reason: lockedUntil ? 'account_locked' : 'invalid_credentials', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
+    await recordAuthAuditEvent({ eventType: lockedUntil ? 'owner_login_locked' : 'owner_login_failure', actorType: 'owner', actorId: user.id, outcome: 'failure', reason: lockedUntil ? 'account_locked' : 'invalid_credentials', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
     return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS', requestId });
   }
 
   // success: reset counters
   await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } });
-
-  if (audience === 'admin') {
-    const now = new Date();
-    const accounts = await prisma.adminKey.findMany({
-      where: { email, revokedAt: null, expiresAt: { gt: now } },
-      select: { id: true },
-    });
-    if (accounts.length !== 1) {
-      const ambiguous = accounts.length > 1;
-      await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', actorId: user.id, outcome: 'failure', reason: ambiguous ? 'ambiguous_admin_account' : 'admin_access_not_assigned', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
-      return res.status(ambiguous ? 409 : 403).json({
-        error: ambiguous ? 'Multiple administrator accounts use this email. Ask an administrator to consolidate them.' : 'Administrator access is not assigned to this account',
-        code: ambiguous ? 'ADMIN_ACCOUNT_AMBIGUOUS' : 'ADMIN_ACCESS_REQUIRED',
-        requestId,
-      });
-    }
-
-    const account = accounts[0];
-    const activated = await prisma.adminKey.updateMany({
-      where: { id: account.id, revokedAt: null, expiresAt: { gt: now } },
-      data: { usedAt: now },
-    });
-    if (activated.count !== 1) {
-      await recordAuthAuditEvent({ eventType: 'admin_login_failure', actorType: 'admin', actorId: user.id, outcome: 'failure', reason: 'admin_access_not_active', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
-      return res.status(403).json({
-        error: 'Administrator access is no longer active',
-        code: 'ADMIN_ACCESS_REQUIRED',
-        requestId,
-      });
-    }
-
-    const access = issueAccessToken({
-      userId: `admin:${account.id}`,
-      email,
-      emailVerified: true,
-      tier: 'admin',
-      rememberMe,
-    });
-    await recordAuthAuditEvent({ eventType: 'admin_login_success', actorType: 'admin', actorId: `admin:${account.id}`, outcome: 'success', email, ip: req.ip, requestId, userAgent: req.header('user-agent') || undefined });
-    return res.json({
-      status: 'logged_in',
-      access_token: access.token,
-      expires_in_seconds: access.expiresIn,
-      email,
-      role: 'department_admin',
-    });
-  }
 
   const profiles = await prisma.profile.findMany({ where: { userId: user.id, active: true, deletedAt: null }, include: { tenant: true } });
   if (profiles.length === 0) {
