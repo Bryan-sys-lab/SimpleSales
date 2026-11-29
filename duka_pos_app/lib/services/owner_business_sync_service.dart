@@ -1,4 +1,5 @@
 import 'backend_service.dart';
+import 'telemetry_service.dart';
 
 /// The owner-controlled server copy described by the release-1 sync contract.
 ///
@@ -15,6 +16,7 @@ class OwnerBusinessSyncService {
     'catalogue',
     'staff',
     'sales',
+    'sale_evidence',
     'financial_evidence',
     'customer_credit',
     'laybys',
@@ -100,6 +102,13 @@ class OwnerBusinessSyncService {
     });
     await attempt(
         'business_context', BackendService.syncLocalBusinessContextToBackend);
+
+    for (final domain in completed) {
+      telemetry.recordOwnerSyncResult(domain, succeeded: true);
+    }
+    for (final failure in failed) {
+      telemetry.recordOwnerSyncResult(failure.domain, succeeded: false);
+    }
 
     return OwnerBusinessSyncReport(
       completed: List<String>.unmodifiable(completed),

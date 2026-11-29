@@ -196,13 +196,27 @@ class TelemetryService extends ChangeNotifier {
       }
       if (countsAsActivity) {
         _lastUserActivityAt = event.at;
+        _maybeUpdateActivity();
       }
-      _maybeUpdateActivity();
       notifyListeners();
       // ignore: unawaited_futures
       _persistEventSerial(event);
       _scheduleRemoteSync();
     });
+  }
+
+  /// Reports only a fixed sync-domain token and its outcome. Failure messages
+  /// and business payloads are intentionally excluded from telemetry.
+  void recordOwnerSyncResult(String domain, {required bool succeeded}) {
+    if (!RegExp(r'^[a-z][a-z0-9_]{0,59}$').hasMatch(domain)) {
+      debugPrint('Owner sync telemetry skipped for an invalid domain token.');
+      return;
+    }
+    record(
+      name: succeeded ? 'owner_sync_success' : 'owner_sync_failure',
+      route: '/sync/$domain',
+      countsAsActivity: false,
+    );
   }
 
   /// Record that the app was opened (a new session began).

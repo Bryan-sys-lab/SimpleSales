@@ -12,6 +12,7 @@ void main() {
           'catalogue',
           'staff',
           'sales',
+          'sale_evidence',
           'customer_credit',
           'business_context',
           'expenses_and_till_movements',
