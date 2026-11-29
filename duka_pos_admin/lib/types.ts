@@ -5,6 +5,8 @@ export type Tenant = {
   _count?: { profiles: number; sales: number };
   activeProfiles?: number;
   salesCount?: number;
+  mpesaEnabled?: boolean;
+  etimsEnabled?: boolean;
   lastSaleAt?: string | null;
   lastActivity?: string | null;
   activity30d?: { salesCount: number; lastSaleAt: string | null };

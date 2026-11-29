@@ -18,7 +18,7 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
   { href: '/diagnostics', label: 'Device diagnostics', icon: 'diagnostics' },
   { href: '/tenants', label: 'Tenants', icon: 'tenants' },
   { href: '/users', label: 'Shop users', icon: 'sessions' },
-  { href: '/admins', label: 'Admin accounts & keys', icon: 'audit' },
+  { href: '/admins', label: 'Admin accounts', icon: 'audit' },
   { href: '/tasks', label: 'Team tasks', icon: 'support' },
   { href: '/products', label: 'Products (all shops)', icon: 'sales' },
   { href: '/laybys', label: 'Lay-bys', icon: 'laybys' },

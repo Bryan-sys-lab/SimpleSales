@@ -19,7 +19,9 @@ token in the admin Worker, a `NEXT_PUBLIC_` variable, source control, or a brows
 setting. The super-admin email is fixed by `SYSTEM_ADMIN_EMAIL`; the first
 administrator signs in with that email and the backend secret.
 
-Department credentials are minted from **Admin access**. A key is shown once, is bound to its invited email and phone, and expires after its configured lifetime. Revoke lost keys from the access roster. Delegated managers can only invite into their department, choose lower roles, and grant permissions and capabilities they already hold.
+Department admin accounts are created from **Admin access** with an email address and a required six-digit app password/PIN. The credential is stored as the same bcrypt hash on the ordinary app user account used by `/auth/login`, never returned by the backend, and shown once in the creating browser so it can be shared separately from the email address. If that email already has an app account, setup replaces that account's password. Admin authorization and permissions remain in the administrator access record. Department admins sign in through the app's normal email/password flow with the `admin` audience; the backend issues an admin-scoped session only when exactly one active administrator access record exists for that user. The normal user lockout counters apply. Existing department accounts must have an app password set or reset from **Admin access** before signing in; department keys are no longer accepted. Delegated managers can only create accounts in their department, choose lower roles, and grant permissions and capabilities they already hold.
+
+The system administrator continues to use the private `SYSTEM_ADMIN_TOKEN` as a break-glass credential. It is not a department-admin login method and must never be shared with department admins.
 
 ## Database and deployment
 
@@ -33,4 +35,4 @@ identifies the account. This deploy token is not a Worker runtime secret and is
 separate from the backend CI token. Replace the placeholder secret value before
 rerunning the deployment workflow.
 
-The admin session is an HttpOnly, Secure, SameSite cookie with a one-hour lifetime. Browser requests use the same-origin admin proxy; the proxy forwards the bearer token server-side. Session activity replays contain event names, sanitized routes, time, and a tenant-scoped device hash, while crash reports show their bounded diagnostic trail. User-entered telemetry details are not uploaded.
+The department admin session is an HttpOnly, Secure, SameSite cookie with a one-hour lifetime (or 30 days when explicitly remembered). Browser requests use the same-origin admin proxy; the proxy forwards the bearer token server-side. The system administrator continues to use the private `SYSTEM_ADMIN_TOKEN` only for break-glass access.
