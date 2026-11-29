@@ -220,14 +220,19 @@ class SalesRepository {
     int? laybyId,
     int? shiftId,
     int? costPoolId,
+    bool requireUnitCost = false,
     String tillCode = '',
     int vatRatePercent = 0,
     String taxRuleId = '',
     int taxRuleVersion = 0,
     int defaultLimitMinor = 0,
+    String creditLimitMode = 'block',
   }) async {
     if (items.isEmpty) {
       throw StateError('A sale must contain at least one item');
+    }
+    if (requireUnitCost && items.any((item) => item.unitCost.minorUnits <= 0)) {
+      throw StateError('Every item must have a cost in this profile');
     }
     const allowedPaymentMethods = {
       'cash',
@@ -302,6 +307,7 @@ class SalesRepository {
         throw StateError('Credit sale must cover the entire total');
       }
     }
+
     if (tenders != null) {
       for (final tender in tenderRows) {
         if (!allowedPaymentMethods.contains(tender.method)) {
@@ -402,14 +408,11 @@ class SalesRepository {
         trackExpiryByProduct[productId] =
             (current.first['track_expiry'] as num?)?.toInt() == 1;
         final kind = current.first['item_kind'] as String? ?? 'unknown';
-        final linkedPoolId =
-            costPoolId ?? costPoolByProduct[productId];
-        final poolBackedWithoutQuantity =
-            linkedPoolId != null && stockByProduct[productId] == 0;
+        final linkedPoolId = costPoolId ?? costPoolByProduct[productId];
         stockableByProduct[productId] = kind != 'service' &&
             kind != 'fee' &&
             ((current.first['track_stock'] as num?)?.toInt() ?? 1) == 1 &&
-            !poolBackedWithoutQuantity;
+            linkedPoolId == null;
       }
 
       final variantRowsById = <int, Map<String, dynamic>>{};
@@ -574,6 +577,7 @@ class SalesRepository {
             (customerRow['credit_limit_minor'] as num?)?.toInt();
         final int limit = ownLimit ?? defaultLimitMinor;
         if (balanceBefore + total.minorUnits > limit &&
+            creditLimitMode != 'warn' &&
             creditApprovedBy == null) {
           throw StateError(
               'That sale would take ${customerRow['name'] as String} past '
@@ -595,15 +599,87 @@ class SalesRepository {
             ).minorUnits,
       );
       final int saleTaxableMinor = total.minorUnits - saleVatMinor;
-      final int saleCostMinor = items.fold<int>(
-        0,
-        (sum, item) =>
-            sum +
-            item.unitCost
-                .times(item.qty *
-                    portionFactor(item, containerMlByProduct[item.productId]!))
-                .minorUnits,
-      );
+      final poolRemainingCostById = <int, int>{};
+      final poolIds = <int>{};
+      for (final item in items) {
+        final int? poolId = costPoolId ?? costPoolByProduct[item.productId];
+        if (poolId != null) poolIds.add(poolId);
+      }
+      for (final poolId in poolIds) {
+        final rows = await txn.query(
+          'cost_pools',
+          columns: <String>[
+            'invested_minor',
+            'recovered_minor',
+            'written_off_minor',
+          ],
+          where: 'id = ?',
+          whereArgs: <Object?>[poolId],
+          limit: 1,
+        );
+        if (rows.isEmpty) {
+          throw StateError('The linked cost pool no longer exists');
+        }
+        final int invested =
+            (rows.first['invested_minor'] as num?)?.toInt() ?? 0;
+        final int recovered =
+            (rows.first['recovered_minor'] as num?)?.toInt() ?? 0;
+        final int writtenOff =
+            (rows.first['written_off_minor'] as num?)?.toInt() ?? 0;
+        poolRemainingCostById[poolId] = invested > recovered + writtenOff
+            ? invested - recovered - writtenOff
+            : 0;
+      }
+
+      final costsByPool = <int, int>{};
+      final poolProceedsById = <int, int>{};
+      final poolRecoveryById = <int, int>{};
+      final poolProfitById = <int, int>{};
+      final poolAllocationLinesByItem = <_PendingPoolAllocationLine?>[];
+      var saleCostMinor = 0;
+      for (final item in items) {
+        final int itemCost = item.unitCost
+            .times(item.qty *
+                portionFactor(item, containerMlByProduct[item.productId]!))
+            .minorUnits;
+        final int? poolId = costPoolId ?? costPoolByProduct[item.productId];
+        if (poolId == null) {
+          saleCostMinor += itemCost;
+          poolAllocationLinesByItem.add(null);
+          continue;
+        }
+
+        final int soldQuantityMicrounits = (item.qty *
+                portionFactor(item, containerMlByProduct[item.productId]!) *
+                1000000)
+            .round();
+        if (soldQuantityMicrounits <= 0) {
+          throw StateError('A pooled sale quantity must be greater than zero');
+        }
+        final int remainingCost = poolRemainingCostById[poolId] ?? 0;
+        final int proceeds = item.total.minorUnits;
+        final int recovery =
+            proceeds < remainingCost ? proceeds : remainingCost;
+        final int poolProfit = proceeds - recovery;
+        poolRemainingCostById[poolId] = remainingCost - recovery;
+        final int cogs = itemCost > 0 ? itemCost : recovery;
+        costsByPool[poolId] = (costsByPool[poolId] ?? 0) + cogs;
+        poolProceedsById[poolId] = (poolProceedsById[poolId] ?? 0) + proceeds;
+        poolRecoveryById[poolId] = (poolRecoveryById[poolId] ?? 0) + recovery;
+        poolProfitById[poolId] = (poolProfitById[poolId] ?? 0) + poolProfit;
+        saleCostMinor += cogs;
+        poolAllocationLinesByItem.add(
+          _PendingPoolAllocationLine(
+            poolId: poolId,
+            amountMinor: cogs,
+            proceedsMinor: proceeds,
+            recoveryMinor: recovery,
+            profitMinor: poolProfit,
+            quantityMicrounits: soldQuantityMicrounits,
+            poolQuantityMicrounits: 0,
+          ),
+        );
+      }
 
       final saleId = await txn.insert('sales', {
         'staff_name': staffName,
@@ -655,7 +731,9 @@ class SalesRepository {
         );
       }
 
-      for (final it in items) {
+      final saleItemIds = <int>[];
+      for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+        final it = items[itemIndex];
         final fraction = portionFactor(it, containerMlByProduct[it.productId]!);
         final int lineVatMinor = vatComponentForTaxClass(
           it.total,
@@ -687,6 +765,7 @@ class SalesRepository {
           'vat_minor': lineVatMinor,
           'taxable_minor': it.total.minorUnits - lineVatMinor,
         });
+        saleItemIds.add(saleItemId);
         final batchKey = it.variantId == null ? it.productId : -it.variantId!;
         final batchRows = batchesByProduct[batchKey];
         if (batchRows != null) {
@@ -715,7 +794,9 @@ class SalesRepository {
           }
         }
         final variantId = it.variantId;
-        if (variantId != null) {
+        final bool poolBacked =
+            (costPoolId ?? costPoolByProduct[it.productId]) != null;
+        if (variantId != null && !poolBacked) {
           await txn.rawUpdate(
             'UPDATE product_variants SET stock_qty = MAX(0, stock_qty - ?) WHERE id = ?',
             [it.qty * fraction, variantId],
@@ -890,25 +971,39 @@ class SalesRepository {
           metadata: {'sale_id': saleId},
         );
       }
-      final costsByPool = <int, int>{};
-      for (final item in items) {
-        final poolId = costPoolId ?? costPoolByProduct[item.productId];
-        if (poolId == null) continue;
-        final cost = item.unitCost
-            .times(item.qty *
-                portionFactor(item, containerMlByProduct[item.productId]!))
-            .minorUnits;
-        costsByPool[poolId] = (costsByPool[poolId] ?? 0) + cost;
-      }
       for (final entry in costsByPool.entries) {
-        if (entry.value <= 0) {
-          throw StateError('A cost-pool sale needs a recorded product cost');
+        final lineAllocations = <PoolSaleAllocationLine>[];
+        for (var itemIndex = 0;
+            itemIndex < poolAllocationLinesByItem.length;
+            itemIndex++) {
+          final pending = poolAllocationLinesByItem[itemIndex];
+          if (pending == null || pending.poolId != entry.key) continue;
+          lineAllocations.add(
+            PoolSaleAllocationLine(
+              saleItemId: saleItemIds[itemIndex],
+              amountMinor: pending.amountMinor,
+              proceedsMinor: pending.proceedsMinor,
+              recoveryMinor: pending.recoveryMinor,
+              profitMinor: pending.profitMinor,
+              quantityMicrounits: pending.quantityMicrounits,
+              poolQuantityMicrounits: pending.poolQuantityMicrounits,
+            ),
+          );
         }
+        final int poolQuantityMicrounits = lineAllocations.fold<int>(
+          0,
+          (sum, line) => sum + line.poolQuantityMicrounits,
+        );
         await FinanceRepository.instance.allocateCostPoolToSaleInTransaction(
           txn: txn,
           poolId: entry.key,
           saleId: saleId,
           amount: Money.fromMinor(entry.value),
+          proceedsMinor: poolProceedsById[entry.key] ?? 0,
+          recoveryMinor: poolRecoveryById[entry.key] ?? 0,
+          profitMinor: poolProfitById[entry.key] ?? 0,
+          quantityMicrounits: poolQuantityMicrounits,
+          lineAllocations: lineAllocations,
           appendFinancialEvent: false,
         );
       }
@@ -939,6 +1034,7 @@ class SalesRepository {
     int? laybyId,
     int? shiftId,
     int? costPoolId,
+    bool requireUnitCost = false,
   }) async {
     final db = await DatabaseHelper.instance.database;
     // Read settings BEFORE opening the transaction to avoid sqflite_ffi
@@ -953,6 +1049,8 @@ class SalesRepository {
         '');
     final defaultLimitMinor =
         await DatabaseHelper.instance.creditDefaultLimitFromExecutor(db);
+    final creditLimitMode =
+        await DatabaseHelper.instance.creditLimitModeFromExecutor(db);
     return db.transaction<int>((txn) => recordSaleInTransaction(
           txn,
           staffName: staffName,
@@ -973,11 +1071,13 @@ class SalesRepository {
           laybyId: laybyId,
           shiftId: shiftId,
           costPoolId: costPoolId,
+          requireUnitCost: requireUnitCost,
           tillCode: tillCode,
           vatRatePercent: vatRatePercent,
           taxRuleId: taxRuleId ?? '',
           taxRuleVersion: taxRuleVersion ?? 0,
           defaultLimitMinor: defaultLimitMinor,
+          creditLimitMode: creditLimitMode,
         ));
   }
 
@@ -998,6 +1098,7 @@ class SalesRepository {
     Customer? customerDraft,
     int? creditApprovedBy,
     int defaultLimitMinor = 0,
+    String creditLimitMode = 'block',
   }) async {
     if (amount.minorUnits <= 0) {
       throw StateError('A quick sale must be more than zero');
@@ -1044,7 +1145,9 @@ class SalesRepository {
       final balance = (customerRow['balance_minor'] as num?)?.toInt() ?? 0;
       final limit = (customerRow['credit_limit_minor'] as num?)?.toInt() ??
           defaultLimitMinor;
-      if (balance + amount.minorUnits > limit && creditApprovedBy == null) {
+      if (balance + amount.minorUnits > limit &&
+          creditLimitMode != 'warn' &&
+          creditApprovedBy == null) {
         throw StateError(
             'That sale would take ${customerRow['name']} past their credit limit');
       }
@@ -1148,6 +1251,8 @@ class SalesRepository {
     final db = await DatabaseHelper.instance.database;
     final defaultLimitMinor =
         await DatabaseHelper.instance.creditDefaultLimitFromExecutor(db);
+    final creditLimitMode =
+        await DatabaseHelper.instance.creditLimitModeFromExecutor(db);
     return db.transaction<int>((txn) => recordOpenQuickSaleInTransaction(
           txn,
           amount: amount,
@@ -1163,6 +1268,7 @@ class SalesRepository {
           customerDraft: customerDraft,
           creditApprovedBy: creditApprovedBy,
           defaultLimitMinor: defaultLimitMinor,
+          creditLimitMode: creditLimitMode,
         ));
   }
 
@@ -1181,4 +1287,24 @@ class SalesRepository {
       limit: limit,
     );
   }
+}
+
+class _PendingPoolAllocationLine {
+  const _PendingPoolAllocationLine({
+    required this.poolId,
+    required this.amountMinor,
+    required this.proceedsMinor,
+    required this.recoveryMinor,
+    required this.profitMinor,
+    required this.quantityMicrounits,
+    required this.poolQuantityMicrounits,
+  });
+
+  final int poolId;
+  final int amountMinor;
+  final int proceedsMinor;
+  final int recoveryMinor;
+  final int profitMinor;
+  final int quantityMicrounits;
+  final int poolQuantityMicrounits;
 }

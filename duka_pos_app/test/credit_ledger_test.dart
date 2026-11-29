@@ -255,6 +255,92 @@ void main() {
       expect((await fetch(brian)).balanceMinor, 10101);
     });
 
+    test('warn mode permits an over-limit product credit sale', () async {
+      final int productId = await seedProduct();
+      final Customer customer = await seedCustomer(limit: 10000);
+      await DatabaseHelper.instance.setCreditLimitMode('warn');
+
+      final int saleId = await DatabaseHelper.instance.recordSale(
+        staffName: 'Amina',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Soda 350ml',
+            qty: 1,
+            unitPrice: Money.fromMinor(10001),
+            unitCost: Money.fromMinor(6000),
+            portion: 'full',
+            portionMl: 350,
+          ),
+        ],
+        paymentMethod: 'credit',
+        customerId: customer.id,
+        staffId: 7,
+      );
+
+      expect(saleId, greaterThan(0));
+      expect((await fetch(customer)).balanceMinor, 10001);
+    });
+
+    test('warn mode permits an over-limit open quick sale', () async {
+      final Customer customer = await seedCustomer(limit: 10000);
+      final DatabaseHelper db = DatabaseHelper.instance;
+      await db.setCreditLimitMode('warn');
+
+      final int saleId = await db.recordOpenQuickSale(
+        amount: Money.fromMinor(10001),
+        paymentMethod: 'credit',
+        staffName: 'Amina',
+        customerId: customer.id,
+      );
+
+      expect(saleId, greaterThan(0));
+      expect((await fetch(customer)).balanceMinor, 10001);
+    });
+
+    test('manual charges apply the shop default limit and warn mode', () async {
+      final Customer customer = await seedCustomer();
+      final DatabaseHelper db = DatabaseHelper.instance;
+      await db.setCreditDefaultLimit(10000);
+
+      await expectLater(
+        db.recordCreditCharge(
+          customerId: customer.id!,
+          amount: Money.fromMinor(10001),
+        ),
+        throwsStateError,
+      );
+      expect((await fetch(customer)).balanceMinor, 0);
+
+      await db.setCreditLimitMode('warn');
+      await db.recordCreditCharge(
+        customerId: customer.id!,
+        amount: Money.fromMinor(10001),
+      );
+      expect((await fetch(customer)).balanceMinor, 10001);
+    });
+
+    test('manager approval is recorded on an over-limit manual charge',
+        () async {
+      final Customer customer = await seedCustomer(limit: 10000);
+      final DatabaseHelper db = DatabaseHelper.instance;
+
+      await db.recordCreditCharge(
+        customerId: customer.id!,
+        amount: Money.fromMinor(10001),
+        creditApprovedBy: 7,
+      );
+
+      final rows = await (await db.database).query(
+        'credit_ledger',
+        where: 'customer_id = ?',
+        whereArgs: <Object?>[customer.id],
+      );
+      expect(rows.single['approved_by'], 7);
+      expect((await fetch(customer)).balanceMinor, 10001);
+    });
+
     test('a credit sale enters NO drawer; a credit charge is not cash',
         () async {
       final int productId = await seedProduct();

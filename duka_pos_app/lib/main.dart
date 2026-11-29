@@ -26,6 +26,7 @@ import 'theme/appearance_controller.dart';
 import 'services/app_release.dart';
 import 'routing/routes.dart';
 import 'services/diagnostics_upload_service.dart';
+import 'services/commercial_contribution_service.dart';
 import 'services/identity_service.dart';
 import 'services/workspace_service.dart';
 import 'theme/app_colors.dart';
@@ -403,6 +404,8 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
   /// re-trigger a read.
   int _snapshotGeneration = 0;
   int _lastRequestedGeneration = -1;
+  bool _commercialSyncing = false;
+  bool _commercialSyncFailureRecorded = false;
   @override
   void initState() {
     super.initState();
@@ -493,6 +496,7 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
     final linked = await BackendService.isBackendLinked;
     if (!mounted) return;
     channel.setLinked(linked);
+    if (linked) _syncCommercialContributions();
     // Single-flight: request at most one snapshot per generation. Rebuilds,
     // pong frames and change notifications that fire while a read is pending
     // see the same generation and skip the request.
@@ -500,6 +504,34 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
       _lastRequestedGeneration = _snapshotGeneration;
       channel.requestRead();
     }
+  }
+
+  void _syncCommercialContributions() {
+    if (_commercialSyncing) return;
+    _commercialSyncing = true;
+    unawaited(() async {
+      try {
+        if (await IdentityService.accessToken == null ||
+            await WorkspaceService.activeTenantId() == null) {
+          return;
+        }
+        await CommercialContributionService.syncPreviousCompletedMonth();
+        _commercialSyncFailureRecorded = false;
+      } catch (error, stack) {
+        debugPrint('Commercial contribution sync failed: $error\n$stack');
+        if (!_commercialSyncFailureRecorded) {
+          failureRecorder.remember(
+            kind: CrashKind.warning,
+            message: 'Commercial contribution sync failed: $error',
+            stack: stack.toString(),
+            operation: 'syncing commercial contributions',
+          );
+          _commercialSyncFailureRecorded = true;
+        }
+      } finally {
+        _commercialSyncing = false;
+      }
+    }());
   }
 
   @override

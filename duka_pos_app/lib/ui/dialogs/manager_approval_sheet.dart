@@ -62,6 +62,31 @@ Future<Staff?> showManagerApprovalSheet(
   );
 }
 
+Future<bool> showCreditLimitWarning(
+  BuildContext context, {
+  required String purpose,
+}) async {
+  final l10n = AppLocalizations.of(context);
+  return await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text(l10n.sellCreditLimitWarningTitle),
+          content: Text(purpose),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(l10n.actionContinue),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 class ManagerApprovalSheet extends StatefulWidget {
   const ManagerApprovalSheet({required this.purpose, super.key});
 

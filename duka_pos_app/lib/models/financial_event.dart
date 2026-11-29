@@ -172,6 +172,10 @@ class FinancialEventContract {
         sourceTypes: <String>{'cost_pool_entry'}, cash: true, payable: true),
     'cost_pool_allocation': FinancialEventSemantics(
         sourceTypes: <String>{'sale_pool_allocation'}, directCost: true),
+    'cost_pool_quantity_adjustment': FinancialEventSemantics(
+        sourceTypes: <String>{'cost_pool_quantity_adjustment'},
+        directCost: true,
+        inventory: true),
     'owner_transaction': FinancialEventSemantics(
         sourceTypes: <String>{'owner_transaction'}, cash: true),
     'till_movement': FinancialEventSemantics(

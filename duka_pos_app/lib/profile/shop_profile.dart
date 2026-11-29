@@ -10,6 +10,8 @@ enum ShopProfile {
 
   String get wireValue => name;
 
+  bool get requiresItemCostForSale => this != ShopProfile.open;
+
   static ShopProfile fromWire(String? value) {
     return values.firstWhere(
       (profile) => profile.name == value,

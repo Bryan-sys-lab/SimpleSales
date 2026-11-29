@@ -11,6 +11,28 @@ import '../../../models/stock_movement.dart';
 import 'customer_repository.dart';
 import '../../../utils/money.dart';
 
+class PoolSaleAllocationLine {
+  const PoolSaleAllocationLine({
+    required this.saleItemId,
+    required this.amountMinor,
+    this.proceedsMinor = 0,
+    this.recoveryMinor = 0,
+    this.profitMinor = 0,
+    required this.quantityMicrounits,
+    required this.poolQuantityMicrounits,
+  });
+
+  final int saleItemId;
+
+  /// Actual item COGS, independent of pool proceeds recovery.
+  final int amountMinor;
+  final int proceedsMinor;
+  final int recoveryMinor;
+  final int profitMinor;
+  final int quantityMicrounits;
+  final int poolQuantityMicrounits;
+}
+
 /// Repository for finance: expenses, payments, ledger.
 ///
 /// Manages persistence of expense records, expense payments, and financial
@@ -159,6 +181,9 @@ class FinanceRepository {
       pool_type TEXT NOT NULL CHECK (pool_type IN ('lot', 'rolling_stock', 'bale')),
       invested_minor INTEGER NOT NULL DEFAULT 0,
       recovered_minor INTEGER NOT NULL DEFAULT 0,
+      profit_minor INTEGER NOT NULL DEFAULT 0,
+      written_off_minor INTEGER NOT NULL DEFAULT 0,
+      remaining_quantity_microunits INTEGER,
       status TEXT NOT NULL DEFAULT 'open',
       note TEXT,
       units TEXT,
@@ -183,6 +208,10 @@ class FinanceRepository {
       pool_id INTEGER NOT NULL,
       sale_id INTEGER NOT NULL,
       amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE (pool_id, sale_id),
       FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
@@ -193,11 +222,75 @@ class FinanceRepository {
       pool_id INTEGER NOT NULL,
       sale_id INTEGER NOT NULL,
       return_id INTEGER NOT NULL,
-      amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE (pool_id, return_id),
       FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
     )''');
+
+    await db.execute('''CREATE TABLE IF NOT EXISTS sale_pool_allocation_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pool_id INTEGER NOT NULL,
+      sale_id INTEGER NOT NULL,
+      sale_item_id INTEGER NOT NULL,
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL CHECK (quantity_microunits > 0),
+      pool_quantity_microunits INTEGER NOT NULL
+        CHECK (pool_quantity_microunits >= 0),
+      created_at TEXT NOT NULL,
+      UNIQUE (pool_id, sale_item_id),
+      FOREIGN KEY (pool_id) REFERENCES cost_pools (id),
+      FOREIGN KEY (sale_id) REFERENCES sales (id),
+      FOREIGN KEY (sale_item_id) REFERENCES sale_items (id)
+    )''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS
+        sale_pool_allocation_line_reversals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      allocation_line_id INTEGER NOT NULL,
+      return_id INTEGER NOT NULL,
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL CHECK (quantity_microunits > 0),
+      restocked_quantity_microunits INTEGER NOT NULL DEFAULT 0
+        CHECK (restocked_quantity_microunits >= 0),
+      pool_quantity_microunits INTEGER NOT NULL
+        CHECK (pool_quantity_microunits >= 0),
+      created_at TEXT NOT NULL,
+      UNIQUE (allocation_line_id, return_id),
+      FOREIGN KEY (allocation_line_id)
+        REFERENCES sale_pool_allocation_lines (id)
+    )''');
+    await db
+        .execute('''CREATE TABLE IF NOT EXISTS cost_pool_quantity_adjustments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      pool_id INTEGER NOT NULL,
+      delta_quantity_microunits INTEGER NOT NULL
+        CHECK (delta_quantity_microunits != 0),
+      cost_minor INTEGER NOT NULL DEFAULT 0 CHECK (cost_minor >= 0),
+      reason TEXT NOT NULL,
+      staff_id INTEGER,
+      staff_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
+    )''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pool_allocation_lines_item '
+      'ON sale_pool_allocation_lines (sale_item_id, pool_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pool_quantity_adjustments_pool '
+      'ON cost_pool_quantity_adjustments (pool_id, created_at, id)',
+    );
 
     await db.execute('''CREATE TABLE IF NOT EXISTS drawer_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -414,26 +507,88 @@ class FinanceRepository {
     });
   }
 
-  /// Allocates cost from a pool to a sale within [txn]. Never opens its own
-  /// transaction.
+  /// Records a pool-backed sale's COGS, proceeds, investment recovery and
+  /// profit within [txn]. Never opens its own transaction.
   Future<int> allocateCostPoolToSaleInTransaction({
     required DatabaseExecutor txn,
     required int poolId,
     required int saleId,
     required Money amount,
+    int? proceedsMinor,
+    int? recoveryMinor,
+    int profitMinor = 0,
+    int quantityMicrounits = 0,
+    List<PoolSaleAllocationLine> lineAllocations =
+        const <PoolSaleAllocationLine>[],
     bool appendFinancialEvent = true,
   }) async {
-    if (amount.minorUnits <= 0) {
-      throw StateError('A pool allocation must be more than zero');
+    if (amount.minorUnits < 0 ||
+        (recoveryMinor ?? 0) < 0 ||
+        profitMinor < 0 ||
+        (proceedsMinor ?? 0) < 0 ||
+        quantityMicrounits < 0) {
+      throw StateError('Pool allocations cannot be negative');
     }
     final pools = await txn.query('cost_pools',
-        where: 'id = ?', whereArgs: [poolId], limit: 1);
+        where: 'id = ?',
+        whereArgs: [poolId],
+        columns: <String>[
+          'invested_minor',
+          'recovered_minor',
+          'written_off_minor',
+        ],
+        limit: 1);
     if (pools.isEmpty) throw StateError('Cost pool not found');
     final pool = pools.first;
     final invested = (pool['invested_minor'] as num).toInt();
     final recovered = (pool['recovered_minor'] as num).toInt();
-    if (recovered + amount.minorUnits > invested) {
-      throw StateError('That allocation exceeds the pool remaining cost');
+    final writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+    final int remainingInvestment =
+        math.max(0, invested - recovered - writtenOff);
+    final int resolvedProceeds = proceedsMinor ?? amount.minorUnits;
+    final int resolvedRecovery =
+        recoveryMinor ?? math.min(amount.minorUnits, remainingInvestment);
+    final int resolvedProfit = proceedsMinor == null && recoveryMinor == null
+        ? resolvedProceeds - resolvedRecovery
+        : profitMinor;
+    if (resolvedProceeds != resolvedRecovery + resolvedProfit) {
+      throw StateError('Pool proceeds must equal recovery plus profit');
+    }
+    if (resolvedRecovery > remainingInvestment) {
+      throw StateError('Pool recovery exceeds the remaining investment');
+    }
+    final int lineAmount = lineAllocations.fold<int>(
+      0,
+      (sum, line) => sum + line.amountMinor,
+    );
+    final int lineRecovery = lineAllocations.fold<int>(
+      0,
+      (sum, line) => sum + line.recoveryMinor,
+    );
+    final int lineProceeds = lineAllocations.fold<int>(
+      0,
+      (sum, line) => sum + line.proceedsMinor,
+    );
+    final int lineProfit = lineAllocations.fold<int>(
+      0,
+      (sum, line) => sum + line.profitMinor,
+    );
+    final int linePoolQuantity = lineAllocations.fold<int>(
+      0,
+      (sum, line) => sum + line.poolQuantityMicrounits,
+    );
+    if (lineAllocations.isNotEmpty &&
+        (lineAmount != amount.minorUnits ||
+            lineProceeds != resolvedProceeds ||
+            lineRecovery != resolvedRecovery ||
+            lineProfit != resolvedProfit ||
+            linePoolQuantity != quantityMicrounits)) {
+      throw StateError('Pool allocation lines do not match their total');
+    }
+    if (lineAllocations.any((line) =>
+        line.proceedsMinor != line.recoveryMinor + line.profitMinor)) {
+      throw StateError(
+          'Pool sale line proceeds must equal recovery plus profit');
     }
     final sale = await txn.query('sales',
         columns: <String>['id'],
@@ -442,16 +597,48 @@ class FinanceRepository {
         limit: 1);
     if (sale.isEmpty) throw StateError('Sale not found');
     final now = DateTime.now().toIso8601String();
-    final allocationId = await txn.insert('sale_pool_allocations', {
-      'pool_id': poolId,
-      'sale_id': saleId,
-      'amount_minor': amount.minorUnits,
-      'created_at': now,
-    });
-    await txn.rawUpdate(
-      'UPDATE cost_pools SET recovered_minor = recovered_minor + ? WHERE id = ?',
-      [amount.minorUnits, poolId],
-    );
+    var allocationId = 0;
+    if (amount.minorUnits > 0) {
+      allocationId = await txn.insert('sale_pool_allocations', {
+        'pool_id': poolId,
+        'sale_id': saleId,
+        'amount_minor': amount.minorUnits,
+        'proceeds_minor': resolvedProceeds,
+        'recovery_minor': resolvedRecovery,
+        'profit_minor': resolvedProfit,
+        'quantity_microunits': quantityMicrounits,
+        'created_at': now,
+      });
+    }
+    if (resolvedRecovery > 0 || resolvedProfit > 0) {
+      await txn.rawUpdate(
+        'UPDATE cost_pools SET recovered_minor = recovered_minor + ?, '
+        'profit_minor = profit_minor + ? '
+        'WHERE id = ?',
+        [resolvedRecovery, resolvedProfit, poolId],
+      );
+    }
+    for (final line in lineAllocations) {
+      if (line.amountMinor < 0 ||
+          line.recoveryMinor < 0 ||
+          line.profitMinor < 0 ||
+          line.quantityMicrounits <= 0 ||
+          line.poolQuantityMicrounits < 0) {
+        throw StateError('Invalid pool sale allocation line');
+      }
+      await txn.insert('sale_pool_allocation_lines', <String, Object?>{
+        'pool_id': poolId,
+        'sale_id': saleId,
+        'sale_item_id': line.saleItemId,
+        'amount_minor': line.amountMinor,
+        'proceeds_minor': line.proceedsMinor,
+        'recovery_minor': line.recoveryMinor,
+        'profit_minor': line.profitMinor,
+        'quantity_microunits': line.quantityMicrounits,
+        'pool_quantity_microunits': line.poolQuantityMicrounits,
+        'created_at': now,
+      });
+    }
     if (appendFinancialEvent) {
       await appendFinancialEventInTransaction(
         txn: txn,
@@ -486,20 +673,35 @@ class FinanceRepository {
     if (allocation.isEmpty) return 0;
     final already = await txn.query(
       'sale_pool_allocation_reversals',
+      columns: ['COALESCE(SUM(recovery_minor), 0) AS total'],
+      where: 'pool_id = ? AND sale_id = ?',
+      whereArgs: [poolId, saleId],
+    );
+    final allocated = (allocation.first['recovery_minor'] as num?)?.toInt() ??
+        (allocation.first['amount_minor'] as num).toInt();
+    final reversed = (already.first['total'] as num?)?.toInt() ?? 0;
+    final reversalMinor = math.min(amount.minorUnits, allocated - reversed);
+    if (reversalMinor <= 0) return 0;
+    final allocatedAmount = (allocation.first['amount_minor'] as num).toInt();
+    final alreadyRows = await txn.query(
+      'sale_pool_allocation_reversals',
       columns: ['COALESCE(SUM(amount_minor), 0) AS total'],
       where: 'pool_id = ? AND sale_id = ?',
       whereArgs: [poolId, saleId],
     );
-    final allocated = (allocation.first['amount_minor'] as num).toInt();
-    final reversed = (already.first['total'] as num?)?.toInt() ?? 0;
-    final reversalMinor = math.min(amount.minorUnits, allocated - reversed);
-    if (reversalMinor <= 0) return 0;
+    final alreadyAmount = (alreadyRows.first['total'] as num?)?.toInt() ?? 0;
+    final amountReversal = math.min(
+      amount.minorUnits,
+      allocatedAmount - alreadyAmount,
+    );
     final now = DateTime.now().toIso8601String();
     final id = await txn.insert('sale_pool_allocation_reversals', {
       'pool_id': poolId,
       'sale_id': saleId,
       'return_id': returnId,
-      'amount_minor': reversalMinor,
+      'amount_minor': amountReversal,
+      'proceeds_minor': amountReversal,
+      'recovery_minor': reversalMinor,
       'created_at': now,
     });
     await txn.rawUpdate(
@@ -507,6 +709,180 @@ class FinanceRepository {
       [reversalMinor, poolId],
     );
     return id;
+  }
+
+  Future<int> reverseCostPoolAllocationLineInTransaction({
+    required Transaction txn,
+    required int saleItemId,
+    required int returnId,
+    required int quantityMicrounits,
+    required int cumulativeQuantityMicrounits,
+    required int restockedQuantityMicrounits,
+  }) async {
+    if (quantityMicrounits <= 0 ||
+        cumulativeQuantityMicrounits < quantityMicrounits ||
+        restockedQuantityMicrounits < 0 ||
+        restockedQuantityMicrounits > quantityMicrounits) {
+      throw StateError('Invalid returned pool quantity');
+    }
+    final lines = await txn.query(
+      'sale_pool_allocation_lines',
+      where: 'sale_item_id = ?',
+      whereArgs: <Object?>[saleItemId],
+      orderBy: 'id ASC',
+    );
+    var totalReversedMinor = 0;
+    for (final line in lines) {
+      final int allocationLineId = (line['id'] as num).toInt();
+      final int originalAmount = (line['amount_minor'] as num).toInt();
+      final int originalProceeds =
+          (line['proceeds_minor'] as num?)?.toInt() ?? originalAmount;
+      final int originalRecovery =
+          (line['recovery_minor'] as num?)?.toInt() ?? originalAmount;
+      final int originalProfit = (line['profit_minor'] as num?)?.toInt() ?? 0;
+      final int originalQuantity = (line['quantity_microunits'] as num).toInt();
+      final int originalPoolQuantity =
+          (line['pool_quantity_microunits'] as num).toInt();
+      final priorRows = await txn.query(
+        'sale_pool_allocation_line_reversals',
+        columns: <String>[
+          'COALESCE(SUM(amount_minor), 0) AS amount',
+          'COALESCE(SUM(proceeds_minor), 0) AS proceeds',
+          'COALESCE(SUM(recovery_minor), 0) AS recovery',
+          'COALESCE(SUM(profit_minor), 0) AS profit',
+          'COALESCE(SUM(quantity_microunits), 0) AS quantity',
+          'COALESCE(SUM(restocked_quantity_microunits), 0) '
+              'AS restocked_quantity',
+          'COALESCE(SUM(pool_quantity_microunits), 0) AS pool_quantity',
+        ],
+        where: 'allocation_line_id = ?',
+        whereArgs: <Object?>[allocationLineId],
+      );
+      final prior = priorRows.single;
+      final int priorAmount = (prior['amount'] as num?)?.toInt() ?? 0;
+      final int priorProceeds = (prior['proceeds'] as num?)?.toInt() ?? 0;
+      final int priorRecovery = (prior['recovery'] as num?)?.toInt() ?? 0;
+      final int priorProfit = (prior['profit'] as num?)?.toInt() ?? 0;
+      final int priorRestockedQuantity =
+          (prior['restocked_quantity'] as num?)?.toInt() ??
+              (prior['quantity'] as num?)?.toInt() ??
+              0;
+      final int priorPoolQuantity =
+          (prior['pool_quantity'] as num?)?.toInt() ?? 0;
+      final int cumulativeQuantity =
+          math.min(cumulativeQuantityMicrounits, originalQuantity);
+      final int cumulativeRestockedQuantity = math.min(
+        priorRestockedQuantity + restockedQuantityMicrounits,
+        originalQuantity,
+      );
+      final int targetAmount =
+          cumulativeRestockedQuantity == originalQuantity
+          ? originalAmount
+          : DatabaseHelper.roundHalfUp(
+              originalAmount * cumulativeRestockedQuantity / originalQuantity,
+            );
+      final int reversedAmount = math.max(0, targetAmount - priorAmount);
+      final int targetProceeds = cumulativeQuantity == originalQuantity
+          ? originalProceeds
+          : DatabaseHelper.roundHalfUp(
+              originalProceeds * cumulativeQuantity / originalQuantity,
+            );
+      final int reversedProceeds = math.max(0, targetProceeds - priorProceeds);
+      final int targetRecovery = cumulativeQuantity == originalQuantity
+          ? originalRecovery
+          : DatabaseHelper.roundHalfUp(
+              originalRecovery * cumulativeQuantity / originalQuantity,
+            );
+      final int reversedRecovery = math.max(0, targetRecovery - priorRecovery);
+      final int targetProfit = cumulativeQuantity == originalQuantity
+          ? originalProfit
+          : DatabaseHelper.roundHalfUp(
+              originalProfit * cumulativeQuantity / originalQuantity,
+            );
+      final int reversedProfit = math.max(0, targetProfit - priorProfit);
+      final int targetPoolQuantity =
+          cumulativeRestockedQuantity == originalQuantity
+          ? originalPoolQuantity
+          : DatabaseHelper.roundHalfUp(
+              originalPoolQuantity *
+                  cumulativeRestockedQuantity /
+                  originalQuantity,
+            );
+      final int restoredPoolQuantity = targetPoolQuantity - priorPoolQuantity;
+      final int poolId = (line['pool_id'] as num).toInt();
+      final now = DateTime.now().toIso8601String();
+      await txn.insert('sale_pool_allocation_line_reversals', {
+        'allocation_line_id': allocationLineId,
+        'return_id': returnId,
+        'amount_minor': reversedAmount,
+        'proceeds_minor': reversedProceeds,
+        'recovery_minor': reversedRecovery,
+        'profit_minor': reversedProfit,
+        'quantity_microunits': quantityMicrounits,
+        'restocked_quantity_microunits': restockedQuantityMicrounits,
+        'pool_quantity_microunits': restoredPoolQuantity,
+        'created_at': now,
+      });
+
+      if (reversedAmount > 0 ||
+          reversedProceeds > 0 ||
+          reversedRecovery > 0 ||
+          reversedProfit > 0) {
+        final aggregateRows = await txn.query(
+          'sale_pool_allocation_reversals',
+          columns: <String>['id'],
+          where: 'pool_id = ? AND return_id = ?',
+          whereArgs: <Object?>[poolId, returnId],
+          limit: 1,
+        );
+        if (aggregateRows.isEmpty) {
+          await txn.insert('sale_pool_allocation_reversals', {
+            'pool_id': poolId,
+            'sale_id': line['sale_id'],
+            'return_id': returnId,
+            'amount_minor': reversedAmount,
+            'proceeds_minor': reversedProceeds,
+            'recovery_minor': reversedRecovery,
+            'profit_minor': reversedProfit,
+            'quantity_microunits': quantityMicrounits,
+            'created_at': now,
+          });
+        } else {
+          await txn.rawUpdate(
+            'UPDATE sale_pool_allocation_reversals '
+            'SET amount_minor = amount_minor + ?, '
+            'proceeds_minor = proceeds_minor + ?, '
+            'recovery_minor = recovery_minor + ?, '
+            'profit_minor = profit_minor + ?, '
+            'quantity_microunits = quantity_microunits + ? WHERE id = ?',
+            [
+              reversedAmount,
+              reversedProceeds,
+              reversedRecovery,
+              reversedProfit,
+              quantityMicrounits,
+              aggregateRows.first['id'],
+            ],
+          );
+        }
+      }
+
+      if (reversedRecovery > 0 ||
+          reversedProfit > 0 ||
+          restoredPoolQuantity > 0) {
+        await txn.rawUpdate(
+          'UPDATE cost_pools SET '
+          'recovered_minor = MAX(0, recovered_minor - ?), '
+          'profit_minor = MAX(0, profit_minor - ?), '
+          'remaining_quantity_microunits = CASE '
+          'WHEN remaining_quantity_microunits IS NULL THEN NULL '
+          'ELSE remaining_quantity_microunits + ? END WHERE id = ?',
+          [reversedRecovery, reversedProfit, restoredPoolQuantity, poolId],
+        );
+      }
+      totalReversedMinor += reversedAmount;
+    }
+    return totalReversedMinor;
   }
 
   Future<int> reloadCostPoolStockInTransaction({
@@ -521,7 +897,9 @@ class FinanceRepository {
     required String staffName,
     int? staffId,
   }) async {
-    if (qty <= 0) throw StateError('Quantity must be more than zero');
+    if (!qty.isFinite || qty <= 0 || qty > 9000000000000) {
+      throw StateError('Quantity must be more than zero');
+    }
     final pools = await txn.query('cost_pools',
         where: 'id = ?', whereArgs: [poolId], limit: 1);
     if (pools.isEmpty) throw StateError('Cost pool not found');
@@ -529,6 +907,20 @@ class FinanceRepository {
     final status = (pool['status'] as String?) ?? 'open';
     if (status != 'open' && status != 'active') {
       throw StateError('Cost pool is not active');
+    }
+    final int invested = (pool['invested_minor'] as num?)?.toInt() ?? 0;
+    final int recovered = (pool['recovered_minor'] as num?)?.toInt() ?? 0;
+    final int writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+    final int? currentQuantity =
+        (pool['remaining_quantity_microunits'] as num?)?.toInt();
+    if (currentQuantity == null && invested - recovered - writtenOff > 0) {
+      throw StateError(
+        'Set the pool remaining quantity before reloading more stock',
+      );
+    }
+    final int reloadMicrounits = (qty * 1000000).round();
+    if (reloadMicrounits <= 0) {
+      throw StateError('Quantity must be at least one millionth of a unit');
     }
     final productRows = await txn.query('products',
         where: 'id = ?', whereArgs: [productId], limit: 1);
@@ -565,8 +957,13 @@ class FinanceRepository {
       'created_at': now,
     });
     await txn.rawUpdate(
-      'UPDATE cost_pools SET invested_minor = invested_minor + ? WHERE id = ?',
-      [totalCost, poolId],
+      'UPDATE cost_pools SET invested_minor = invested_minor + ?, '
+      'remaining_quantity_microunits = ? WHERE id = ?',
+      [
+        totalCost,
+        (currentQuantity ?? 0) + reloadMicrounits,
+        poolId,
+      ],
     );
     // link product to pool if not already
     await txn.rawUpdate(
@@ -848,6 +1245,7 @@ class FinanceRepository {
     Money? totalCost,
     Money? cost,
     Money? costAmount,
+    double? initialQuantity,
     String paidFrom = 'other',
     String entryType = 'purchase',
     String? description,
@@ -861,12 +1259,25 @@ class FinanceRepository {
       throw StateError('A cost pool is a lot, rolling stock or bale');
     }
     final resolvedCost = initialCost ?? totalCost ?? cost ?? costAmount;
+    final int? initialQuantityMicrounits =
+        initialQuantity == null ? null : (initialQuantity * 1000000).round();
+    if (initialQuantity != null &&
+        (!initialQuantity.isFinite ||
+            initialQuantity <= 0 ||
+            initialQuantity > 9000000000000 ||
+            initialQuantityMicrounits! <= 0)) {
+      throw StateError('Starting quantity must be greater than zero');
+    }
+    if ((resolvedCost?.minorUnits ?? 0) < 0) {
+      throw StateError('A pool cost cannot be negative');
+    }
     final poolId = await txn.insert('cost_pools', {
       'uuid': uuid,
       'name': name.trim(),
       'pool_type': poolType,
       'note': note,
       'units': units,
+      'remaining_quantity_microunits': initialQuantityMicrounits,
       'created_at': DateTime.now().toIso8601String(),
     });
     if (resolvedCost != null && resolvedCost.minorUnits > 0) {
@@ -894,6 +1305,7 @@ class FinanceRepository {
     Money? totalCost,
     Money? cost,
     Money? costAmount,
+    double? initialQuantity,
     String paidFrom = 'other',
     String entryType = 'purchase',
     String? description,
@@ -910,6 +1322,7 @@ class FinanceRepository {
           totalCost: totalCost,
           cost: cost,
           costAmount: costAmount,
+          initialQuantity: initialQuantity,
           paidFrom: paidFrom,
           entryType: entryType,
           description: description,
@@ -999,9 +1412,178 @@ class FinanceRepository {
         ));
   }
 
-  Future<List<Map<String, dynamic>>> getCostPools() async =>
-      (await DatabaseHelper.instance.database)
-          .query('cost_pools', orderBy: 'created_at DESC, id DESC');
+  Future<int> adjustCostPoolInvestmentInTransaction(
+    Transaction txn, {
+    required String uuid,
+    required int poolId,
+    required Money amount,
+    required bool increase,
+    required String paidFrom,
+    required String reason,
+  }) async {
+    if (uuid.trim().isEmpty) throw ArgumentError.value(uuid, 'uuid');
+    if (amount.minorUnits <= 0) {
+      throw StateError('An adjustment must be more than zero');
+    }
+    if (!<String>{'till_cash', 'other', 'credit'}.contains(paidFrom)) {
+      throw StateError('Choose a valid adjustment source');
+    }
+    if (reason.trim().isEmpty) {
+      throw StateError('Explain the cost adjustment');
+    }
+    final rows = await txn.query(
+      'cost_pools',
+      where: "id = ? AND status = 'open'",
+      whereArgs: <Object?>[poolId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw StateError('Cost pool not found or closed');
+    final pool = rows.first;
+    final int invested = (pool['invested_minor'] as num?)?.toInt() ?? 0;
+    final int recovered = (pool['recovered_minor'] as num?)?.toInt() ?? 0;
+    final int writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+    final int remainingQuantity =
+        (pool['remaining_quantity_microunits'] as num?)?.toInt() ?? 0;
+    if (increase && remainingQuantity == 0) {
+      throw StateError(
+        'Add a remaining quantity basis before increasing pool cost',
+      );
+    }
+    if (!increase && amount.minorUnits > invested - recovered - writtenOff) {
+      throw StateError(
+        'The adjustment cannot reduce cost already allocated to sales',
+      );
+    }
+
+    final int direction = increase ? 1 : -1;
+    final int amountMinor = amount.minorUnits;
+    final int entryId = await txn.insert('cost_pool_entries', <String, Object?>{
+      'uuid': uuid,
+      'pool_id': poolId,
+      'entry_type': increase ? 'adjustment_increase' : 'adjustment_decrease',
+      'amount_minor': amountMinor,
+      'paid_from': paidFrom,
+      'description': reason.trim(),
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await txn.rawUpdate(
+      'UPDATE cost_pools SET invested_minor = invested_minor + ? WHERE id = ?',
+      <Object?>[direction * amountMinor, poolId],
+    );
+    await appendFinancialEventInTransaction(
+      txn: txn,
+      eventType: 'cost_pool_entry',
+      sourceType: 'cost_pool_entry',
+      sourceId: entryId,
+      occurredAtUtc: DateTime.now().toUtc().toIso8601String(),
+      cashInMinor: !increase && paidFrom == 'till_cash' ? amountMinor : 0,
+      cashOutMinor: increase && paidFrom == 'till_cash' ? amountMinor : 0,
+      payableDeltaMinor: paidFrom == 'credit' ? direction * amountMinor : 0,
+      metadata: <String, Object?>{
+        'pool_id': poolId,
+        'entry_type': increase ? 'adjustment_increase' : 'adjustment_decrease',
+        'paid_from': paidFrom,
+        'reason': reason.trim(),
+      },
+    );
+    return entryId;
+  }
+
+  Future<int> adjustCostPoolQuantityInTransaction(
+    Transaction txn, {
+    required String uuid,
+    required int poolId,
+    required double quantity,
+    required bool increase,
+    required String reason,
+    required String staffName,
+    int? staffId,
+  }) async {
+    if (uuid.trim().isEmpty) throw ArgumentError.value(uuid, 'uuid');
+    if (!quantity.isFinite || quantity <= 0 || quantity > 9000000000000) {
+      throw StateError('Quantity adjustment must be more than zero');
+    }
+    if (reason.trim().isEmpty) {
+      throw StateError('Explain the quantity adjustment');
+    }
+    final int deltaMicrounits = (quantity * 1000000).round();
+    if (deltaMicrounits <= 0) {
+      throw StateError('Quantity must be at least one millionth of a unit');
+    }
+    final rows = await txn.query(
+      'cost_pools',
+      where: "id = ? AND status = 'open'",
+      whereArgs: <Object?>[poolId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw StateError('Cost pool not found or closed');
+    final pool = rows.first;
+    final int? current =
+        (pool['remaining_quantity_microunits'] as num?)?.toInt();
+    final int currentMicrounits = current ?? 0;
+    if (!increase && (current == null || deltaMicrounits > current)) {
+      throw StateError('Quantity adjustment exceeds the remaining quantity');
+    }
+    final int nextMicrounits =
+        currentMicrounits + (increase ? deltaMicrounits : -deltaMicrounits);
+    final int invested = (pool['invested_minor'] as num?)?.toInt() ?? 0;
+    final int recovered = (pool['recovered_minor'] as num?)?.toInt() ?? 0;
+    final int writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+    final int remainingCost = invested - recovered - writtenOff;
+    final int writtenOffCost = !increase && currentMicrounits > 0
+        ? (deltaMicrounits == currentMicrounits
+            ? remainingCost
+            : DatabaseHelper.roundHalfUp(
+                remainingCost * deltaMicrounits / currentMicrounits,
+              ))
+        : 0;
+    await txn.update(
+      'cost_pools',
+      <String, Object?>{
+        'remaining_quantity_microunits': nextMicrounits,
+        if (writtenOffCost > 0)
+          'written_off_minor': writtenOff + writtenOffCost,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[poolId],
+    );
+    final adjustmentId =
+        await txn.insert('cost_pool_quantity_adjustments', <String, Object?>{
+      'uuid': uuid,
+      'pool_id': poolId,
+      'delta_quantity_microunits':
+          increase ? deltaMicrounits : -deltaMicrounits,
+      'cost_minor': writtenOffCost,
+      'reason': reason.trim(),
+      'staff_id': staffId,
+      'staff_name': staffName.trim().isEmpty ? 'Owner' : staffName.trim(),
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await appendFinancialEventInTransaction(
+      txn: txn,
+      eventType: 'cost_pool_quantity_adjustment',
+      sourceType: 'cost_pool_quantity_adjustment',
+      sourceId: adjustmentId,
+      occurredAtUtc: DateTime.now().toUtc().toIso8601String(),
+      cogsMinor: writtenOffCost,
+      inventoryDeltaMilliunits:
+          ((increase ? deltaMicrounits : -deltaMicrounits) / 1000).round(),
+      metadata: <String, Object?>{
+        'pool_id': poolId,
+        'reason': reason.trim(),
+      },
+    );
+    return adjustmentId;
+  }
+
+  Future<List<Map<String, dynamic>>> getCostPools({
+    bool includeCancelled = false,
+  }) async =>
+      (await DatabaseHelper.instance.database).query(
+        'cost_pools',
+        where: includeCancelled ? null : "status != 'cancelled'",
+        orderBy: 'created_at DESC, id DESC',
+      );
 
   Future<List<Map<String, dynamic>>> getCostPoolEntries(int poolId) async =>
       (await DatabaseHelper.instance.database).query('cost_pool_entries',
@@ -1121,7 +1703,9 @@ class FinanceRepository {
     }
     final String now = (receivedAt ?? DateTime.now()).toIso8601String();
     int totalCost = 0;
-    final List<({StockReceiptLine line, int oldCost, int newCost, int? poLineId})> costs =
+    final List<
+            ({StockReceiptLine line, int oldCost, int newCost, int? poLineId})>
+        costs =
         <({StockReceiptLine line, int oldCost, int newCost, int? poLineId})>[];
     final int receiptId = await txn.insert('stock_receipts', {
       'supplier_id': supplierId,
@@ -1150,8 +1734,8 @@ class FinanceRepository {
     }
     final poRemaining = <int, double>{
       for (final row in poLines)
-        (row['id'] as num).toInt():
-            (row['qty'] as num).toDouble() - ((row['received_qty'] as num?)?.toDouble() ?? 0),
+        (row['id'] as num).toInt(): (row['qty'] as num).toDouble() -
+            ((row['received_qty'] as num?)?.toDouble() ?? 0),
     };
 
     for (final StockReceiptLine line in lines) {
@@ -1185,10 +1769,12 @@ class FinanceRepository {
       }
       int? matchedPoLineId;
       if (purchaseOrderId != null) {
-        final matches = poLines.where(
-            (row) => (row['product_id'] as num).toInt() == line.productId &&
-                (line.purchaseOrderLineId == null || (row['id'] as num).toInt() == line.purchaseOrderLineId) &&
-                (poRemaining[(row['id'] as num).toInt()] ?? 0) > DatabaseHelper.qtyEpsilon);
+        final matches = poLines.where((row) =>
+            (row['product_id'] as num).toInt() == line.productId &&
+            (line.purchaseOrderLineId == null ||
+                (row['id'] as num).toInt() == line.purchaseOrderLineId) &&
+            (poRemaining[(row['id'] as num).toInt()] ?? 0) >
+                DatabaseHelper.qtyEpsilon);
         if (matches.isEmpty) {
           throw StateError('Product is not on the purchase order');
         }
@@ -1214,7 +1800,12 @@ class FinanceRepository {
       }
       final int lineCost = (line.unitCost.minorUnits * line.qty).round();
       totalCost += lineCost;
-      costs.add((line: line, oldCost: oldCost, newCost: newCost, poLineId: matchedPoLineId));
+      costs.add((
+        line: line,
+        oldCost: oldCost,
+        newCost: newCost,
+        poLineId: matchedPoLineId
+      ));
 
       final double balance = await DatabaseHelper.instance
           .productBalanceAfter(txn, line.productId);
@@ -1244,8 +1835,12 @@ class FinanceRepository {
     await txn.update('stock_receipts', {'total_cost_minor': totalCost},
         where: 'id = ?', whereArgs: [receiptId]);
 
-    for (final ({StockReceiptLine line, int oldCost, int newCost, int? poLineId}) cost
-        in costs) {
+    for (final ({
+      StockReceiptLine line,
+      int oldCost,
+      int newCost,
+      int? poLineId
+    }) cost in costs) {
       await txn.insert('stock_receipt_items', {
         'receipt_id': receiptId,
         'product_id': cost.line.productId,

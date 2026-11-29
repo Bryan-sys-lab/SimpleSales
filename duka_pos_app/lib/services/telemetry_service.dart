@@ -109,11 +109,10 @@ class TelemetryService extends ChangeNotifier {
   /// persisted data.
   Future<void> get initialized => _initFuture;
 
-  final Future<void> _initFuture;
+  late final Future<void> _initFuture;
 
-  TelemetryService() : _initFuture = Future<void>.value() {
-    // ignore: unawaited_futures
-    _load();
+  TelemetryService() {
+    _initFuture = _load();
   }
 
   /// The shared preferences instance, loaded lazily on first use.
@@ -208,12 +207,16 @@ class TelemetryService extends ChangeNotifier {
 
   /// Record that the app was opened (a new session began).
   void recordAppOpen({String? route}) {
-    _totalSessions++;
+    // Load persisted counters first so startup cannot overwrite this session.
     // ignore: unawaited_futures
-    _persistInt(_kTotalSessions, _totalSessions);
-    record(name: 'app_open', route: route);
-    // ignore: unawaited_futures
-    syncChurnSnapshot();
+    _initFuture.then((_) {
+      _totalSessions++;
+      // ignore: unawaited_futures
+      _persistInt(_kTotalSessions, _totalSessions);
+      record(name: 'app_open', route: route);
+      // ignore: unawaited_futures
+      syncChurnSnapshot();
+    });
   }
 
   /// Record that the app was closed or backgrounded.
@@ -281,9 +284,9 @@ class TelemetryService extends ChangeNotifier {
     _scheduleRemoteSync();
   }
 
-  void _scheduleRemoteSync() {
+  void _scheduleRemoteSync({Duration delay = const Duration(seconds: 4)}) {
     if (!BuildConfiguration.isConnected || _remoteSyncTimer != null) return;
-    _remoteSyncTimer = Timer(const Duration(seconds: 4), () {
+    _remoteSyncTimer = Timer(delay, () {
       _remoteSyncTimer = null;
       // ignore: unawaited_futures
       _flushRemoteEvents();
@@ -296,8 +299,13 @@ class TelemetryService extends ChangeNotifier {
     }
     _remoteSyncing = true;
     try {
-      if (await IdentityService.accessToken == null ||
-          await WorkspaceService.activeTenantId() == null) {
+      final token = await IdentityService.accessToken;
+      final tenantId = await WorkspaceService.activeTenantId();
+      if (token == null ||
+          token.isEmpty ||
+          tenantId == null ||
+          tenantId.isEmpty) {
+        _scheduleRemoteSync(delay: const Duration(seconds: 30));
         return;
       }
       final prefs = await _prefsFuture;
@@ -378,6 +386,12 @@ class TelemetryService extends ChangeNotifier {
   Future<void> _persistBool(String key, bool value) async {
     final prefs = await _prefsFuture;
     await prefs.setBool(key, value);
+  }
+
+  @override
+  void dispose() {
+    _remoteSyncTimer?.cancel();
+    super.dispose();
   }
 
   /// Recalculate streak and last-active date from the recorded events, and

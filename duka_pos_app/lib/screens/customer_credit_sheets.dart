@@ -24,11 +24,15 @@ import 'package:provider/provider.dart';
 
 import '../services/audit_actor.dart';
 import '../services/app_state.dart';
+import '../services/backend_service.dart';
+import '../services/telemetry_service.dart' show telemetry;
+import '../services/roles.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/typography.dart';
 import '../ui/components/controls.dart';
 import '../ui/components/states.dart';
+import '../ui/dialogs/manager_approval_sheet.dart';
 import 'shift_start_sheet.dart';
 import '../ui/components/status.dart';
 import '../utils/kenya_phone.dart';
@@ -722,7 +726,11 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
       final products = await DatabaseHelper.instance.getProducts();
       if (!mounted) return;
       setState(() => _products = products.where((p) => p.active).toList());
-    } catch (_) {}
+    } catch (error, stack) {
+      debugPrint('Could not load products for customer credit: $error\n$stack');
+      if (!mounted) return;
+      setState(() => _error = 'Products could not be loaded: $error');
+    }
   }
 
   @override
@@ -736,38 +744,147 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
   void _recalc() {
     final product = _selectedProduct;
     if (product == null) return;
-    final double q = double.tryParse(_qty.text.trim()) ?? 1;
+    final double? q = double.tryParse(_qty.text.trim());
+    if (q == null || !q.isFinite || q <= 0) {
+      _amount.clear();
+      setState(() {});
+      return;
+    }
     final Money total = product.sellPrice.times(q);
     _amount.text = total.asMajor.toStringAsFixed(2);
+    setState(() {});
   }
 
   Future<void> _save() async {
-    if (!(_form.currentState?.validate() ?? false)) return;
-    final AppLocalizations l10n = AppLocalizations.of(context);
+    if (_selectedProduct == null &&
+        !(_form.currentState?.validate() ?? false)) {
+      return;
+    }
     final AppState state = context.read<AppState>();
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final double? major = parseMoneyInput(_amount.text.trim());
-      if (major == null || major <= 0) {
-        setState(() {
-          _saving = false;
-          _error = 'Enter a valid amount';
-        });
-        return;
+      final DatabaseHelper db = DatabaseHelper.instance;
+      final int? customerId = widget.customer.id;
+      if (customerId == null) {
+        throw StateError('Save the customer before recording a credit charge');
       }
-      await DatabaseHelper.instance.recordCreditCharge(
-        customerId: widget.customer.id!,
-        amount: Money.fromMajor(major),
-        reference: _note.text.trim().isEmpty ? null : _note.text.trim(),
-        staffId: state.currentStaffId,
-        staffName: state.currentStaffName ?? '',
-      );
+      if (!await db.getCreditEnabled()) {
+        throw StateError('Customer credit is disabled in Settings');
+      }
+      if (!state.isOwnerSession &&
+          (!state.hasPermission(PermissionKey.sellOnCredit) ||
+              !await db.getCreditCashiersAllowed())) {
+        throw StateError('You do not have permission to record credit sales');
+      }
+      final Customer? customer = await db.getCustomerById(customerId);
+      if (customer == null || !customer.active) {
+        throw StateError('That customer is not active');
+      }
+
+      final Product? product = _selectedProduct;
+      late final double productQty;
+      final Money chargeAmount;
+      if (product != null) {
+        final double? qty = double.tryParse(_qty.text.trim());
+        if (qty == null || !qty.isFinite || qty <= 0) {
+          throw StateError('Enter a quantity greater than zero');
+        }
+        if (product.id == null || product.sellPrice.minorUnits <= 0) {
+          throw StateError('Choose a product with a configured selling price');
+        }
+        if (state.shopProfile.requiresItemCostForSale &&
+            product.costPrice.minorUnits <= 0) {
+          throw StateError(
+            l10n.sellItemNeedsCost(product.name),
+          );
+        }
+        productQty = qty;
+        chargeAmount = product.sellPrice.times(qty);
+      } else {
+        final double? major = parseMoneyInput(_amount.text.trim());
+        if (major == null || major <= 0) {
+          throw StateError('Enter a valid amount');
+        }
+        chargeAmount = Money.fromMajor(major);
+      }
+
+      int? creditApprovedBy;
+      final int defaultLimit = await db.getCreditDefaultLimit();
+      final int limit = customer.effectiveLimit(defaultLimit);
+      final int wouldOwe = customer.balanceMinor + chargeAmount.minorUnits;
+      if (wouldOwe > limit) {
+        final String creditLimitMode = await db.getCreditLimitMode();
+        if (!mounted) return;
+        final String purpose = AppLocalizations.of(context).sellCreditOverLimit(
+          customer.name,
+          formatMoney(Money.fromMinor(wouldOwe)),
+        );
+        if (creditLimitMode == 'warn') {
+          final bool allowed =
+              await showCreditLimitWarning(context, purpose: purpose);
+          if (!mounted) return;
+          if (!allowed) {
+            if (mounted) setState(() => _saving = false);
+            return;
+          }
+        } else {
+          final Staff? approver =
+              await showManagerApprovalSheet(context, purpose: purpose);
+          if (!mounted) return;
+          if (approver == null) {
+            setState(() => _saving = false);
+            return;
+          }
+          creditApprovedBy = approver.id;
+        }
+      }
+
+      if (product != null) {
+        await db.recordSale(
+          staffName: state.currentStaffName ?? 'Owner',
+          staffId: state.currentStaffId,
+          items: <SaleItem>[
+            SaleItem(
+              saleId: 0,
+              productId: product.id!,
+              productName: product.name,
+              qty: productQty,
+              unitPrice: product.sellPrice,
+              unitCost: product.costPrice,
+              portion: 'full',
+            ),
+          ],
+          enforceStock: product.trackStock,
+          paymentMethod: 'credit',
+          creditApprovedBy: creditApprovedBy,
+          paymentReference:
+              _note.text.trim().isEmpty ? null : _note.text.trim(),
+          customerId: customerId,
+          requireUnitCost: state.shopProfile.requiresItemCostForSale,
+        );
+        BackendService.syncSalesToBackendInBackground();
+        telemetry.recordSaleRecorded();
+      } else {
+        await db.recordCreditCharge(
+          customerId: customerId,
+          amount: chargeAmount,
+          reference: _note.text.trim().isEmpty ? null : _note.text.trim(),
+          staffId: state.currentStaffId,
+          staffName: state.currentStaffName ?? 'Owner',
+          creditApprovedBy: creditApprovedBy,
+        );
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.customerSavedTitle)),
+        SnackBar(
+          content: Text(_selectedProduct == null
+              ? 'Credit charge recorded'
+              : 'Product added to customer credit'),
+        ),
       );
       Navigator.pop(context, true);
     } on StateError catch (error) {
@@ -781,7 +898,6 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AppLocalizations l10n = AppLocalizations.of(context);
     final AppSpacing spacing = AppSpacing.of(context);
     final AppColors colors = AppColors.of(context);
     final TextTheme type = AppTypography.of(context);
@@ -799,11 +915,13 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(l10n.customerAddPayment, style: type.titleLarge),
+            Text('Add to ${widget.customer.name} credit',
+                style: type.titleLarge),
             SizedBox(height: spacing.md),
             DropdownButtonFormField<Product>(
               initialValue: _selectedProduct,
-              decoration: const InputDecoration(labelText: 'Product (optional)'),
+              decoration:
+                  const InputDecoration(labelText: 'Product to add (optional)'),
               items: _products
                   .map((p) => DropdownMenuItem<Product>(
                         value: p,
@@ -812,7 +930,11 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
                   .toList(),
               onChanged: (p) {
                 setState(() => _selectedProduct = p);
-                _recalc();
+                if (p == null) {
+                  _amount.clear();
+                } else {
+                  _recalc();
+                }
               },
             ),
             SizedBox(height: spacing.md),
@@ -824,14 +946,22 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
               onChanged: (_) => _recalc(),
             ),
             SizedBox(height: spacing.md),
-            TextFormField(
-              controller: _amount,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Amount'),
-              validator: (v) =>
-                  (parseMoneyInput(v?.trim() ?? '') == null) ? 'Invalid' : null,
-            ),
+            if (_selectedProduct == null)
+              TextFormField(
+                controller: _amount,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration:
+                    const InputDecoration(labelText: 'Manual charge amount'),
+                validator: (v) => (parseMoneyInput(v?.trim() ?? '') == null)
+                    ? 'Invalid'
+                    : null,
+              )
+            else
+              InputDecorator(
+                decoration: const InputDecoration(labelText: 'Product total'),
+                child: Text(_amount.text.isEmpty ? '—' : 'KSh ${_amount.text}'),
+              ),
             SizedBox(height: spacing.md),
             TextField(
               controller: _note,

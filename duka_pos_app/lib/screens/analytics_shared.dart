@@ -24,7 +24,8 @@ import 'analytics_tables.dart';
 
 /// The headline figure: the one display-size number on the screen.
 class TakingsHero extends StatelessWidget {
-  const TakingsHero({super.key,
+  const TakingsHero({
+    super.key,
     required this.totals,
     required this.previous,
     required this.range,
@@ -69,11 +70,10 @@ class TakingsHero extends StatelessWidget {
           Text(
             formatMoney(totals.total),
             style: AppTypography.money(
-                  context,
-                  size: 40,
-                  weight: FontWeight.w700,
-                )
-                .copyWith(color: colors.onSurface, height: 1.05),
+              context,
+              size: 40,
+              weight: FontWeight.w700,
+            ).copyWith(color: colors.onSurface, height: 1.05),
           ),
           SizedBox(height: spacing.sm),
           GrowthLine(current: totals, previous: previous, range: range),
@@ -91,7 +91,8 @@ class TakingsHero extends StatelessWidget {
 /// figure — so the comparison survives greyscale, `invertColors` and every
 /// screen reader. A red/green pair alone would fail all three.
 class GrowthLine extends StatelessWidget {
-  const GrowthLine({super.key,
+  const GrowthLine({
+    super.key,
     required this.current,
     required this.previous,
     required this.range,
@@ -190,7 +191,8 @@ class RangeBar extends StatelessWidget {
 
 /// The figures that support the headline, as KPI cards.
 class KpiGrid extends StatelessWidget {
-  const KpiGrid({super.key,
+  const KpiGrid({
+    super.key,
     required this.totals,
     required this.previous,
     required this.days,
@@ -225,16 +227,16 @@ class KpiGrid extends StatelessWidget {
         icon: Icons.trending_up,
       ),
       Kpi(
+        label: l10n.analyticsCogsLabel,
+        value: formatMoney(Money.fromMinor(totals.cogsMinor)),
+        icon: Icons.inventory_2_outlined,
+      ),
+      Kpi(
         label: l10n.analyticsNetProfitLabel,
         value: formatMoney(totals.netProfit),
         caption: '${l10n.analyticsNetProfitCaption} · '
             '${formatMoney(Money.fromMinor(totals.expensesMinor))}',
         icon: Icons.account_balance_outlined,
-      ),
-      Kpi(
-        label: l10n.analyticsCogsLabel,
-        value: formatMoney(Money.fromMinor(totals.cogsMinor)),
-        icon: Icons.inventory_2_outlined,
       ),
       Kpi(
         label: l10n.analyticsMarginLabel,
@@ -260,18 +262,32 @@ class KpiGrid extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final int columns = constraints.maxWidth >= 720 ? 4 : 2;
-        final double width =
-            (constraints.maxWidth - spacing.md * (columns - 1)) / columns;
-        return Wrap(
-          spacing: spacing.md,
-          runSpacing: spacing.md,
+        final int columns = constraints.maxWidth >= 720 ? 3 : 2;
+        return Column(
           children: <Widget>[
-            for (final Kpi kpi in kpis)
-              SizedBox(
-                width: width,
-                child: KpiCard(kpi: kpi),
+            for (int start = 0;
+                start < kpis.length;
+                start += columns) ...<Widget>[
+              if (start > 0) SizedBox(height: spacing.md),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (int column = 0;
+                        column < columns;
+                        column++) ...<Widget>[
+                      if (column > 0) SizedBox(width: spacing.md),
+                      if (start + column < kpis.length)
+                        Expanded(
+                          child: KpiCard(kpi: kpis[start + column]),
+                        )
+                      else
+                        const Spacer(),
+                    ],
+                  ],
+                ),
               ),
+            ],
           ],
         );
       },
@@ -325,8 +341,6 @@ class KpiCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   kpi.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: type.labelMedium?.copyWith(
                     color: colors.onSurfaceMuted,
                   ),
@@ -337,7 +351,6 @@ class KpiCard extends StatelessWidget {
           SizedBox(height: spacing.sm),
           Text(
             kpi.value,
-            maxLines: 2,
             style: AppTypography.money(context, size: 22)
                 .copyWith(color: colors.onSurface, height: 1.1),
           ),
@@ -345,8 +358,6 @@ class KpiCard extends StatelessWidget {
             SizedBox(height: spacing.xs),
             Text(
               caption,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: type.labelSmall?.copyWith(color: colors.onSurfaceMuted),
             ),
           ],
@@ -646,7 +657,8 @@ class SlowMoversCard extends StatelessWidget {
 
 /// Load failure view with a retry action.
 class AnalyticsError extends StatelessWidget {
-  const AnalyticsError({super.key, required this.message, required this.onRetry});
+  const AnalyticsError(
+      {super.key, required this.message, required this.onRetry});
 
   final String message;
   final Future<void> Function() onRetry;
@@ -686,7 +698,7 @@ class AnalyticsError extends StatelessWidget {
             const SizedBox(height: 8),
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child:             TextButton(
+              child: TextButton(
                 onPressed: () => onRetry(),
                 child: Text(AppLocalizations.of(context).actionTryAgain),
               ),
@@ -756,7 +768,8 @@ List<Widget> standardAnalyticsSections({
     SizedBox(height: spacingLg),
     reveal(PaymentMixCard(rows: shown.payments, totals: shown.totals)),
     SizedBox(height: spacingLg),
-    reveal(StockSection(outOfStock: shown.outOfStock, lowStock: shown.lowStock)),
+    reveal(
+        StockSection(outOfStock: shown.outOfStock, lowStock: shown.lowStock)),
     SizedBox(height: spacingLg),
     reveal(VatSummaryCard(totals: shown.totals)),
     SizedBox(height: spacingLg),

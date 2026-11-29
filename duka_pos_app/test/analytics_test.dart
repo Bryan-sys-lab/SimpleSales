@@ -226,6 +226,22 @@ void main() {
       () async {
     final pricedId = await addProduct(name: 'Priced', costMinor: 1000);
     final missingId = await addProduct(name: 'Missing cost', costMinor: 0);
+    final poolId = await db.createCostPool(
+      uuid: 'pool-cost-coverage',
+      name: 'Cost coverage pool',
+      poolType: 'lot',
+      initialCost: Money.fromMajor(10),
+    );
+    final pooledId = await db.upsertProduct(Product(
+      name: 'Price-only pooled item',
+      category: 'General',
+      costPrice: Money.zero,
+      sellPrice: Money.fromMajor(5),
+      stockQty: 0,
+      reorderLevel: 0,
+      costPoolId: poolId,
+      updatedAt: DateTime.now().toIso8601String(),
+    ));
     final rows = <ProductSalesRow>[
       ProductSalesRow(
         productId: pricedId,
@@ -241,12 +257,19 @@ void main() {
         revenueMinor: 3000,
         profitMinor: 3000,
       ),
+      ProductSalesRow(
+        productId: pooledId,
+        productName: 'Price-only pooled item',
+        units: 1,
+        revenueMinor: 500,
+        profitMinor: 0,
+      ),
     ];
     final coverage = costCoverageFor(rows, await db.getProducts());
 
-    expect(coverage.totalRevenueMinor, 10000);
-    expect(coverage.coveredRevenueMinor, 7000);
-    expect(coverage.percentage, closeTo(70, 0.001));
+    expect(coverage.totalRevenueMinor, 10500);
+    expect(coverage.coveredRevenueMinor, 7500);
+    expect(coverage.percentage, closeTo(71.428, 0.001));
     expect(coverage.missingCostProductNames, ['Missing cost']);
   });
 

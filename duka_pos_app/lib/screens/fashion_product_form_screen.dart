@@ -8,6 +8,7 @@ import '../db/database_helper.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/models.dart';
 import '../services/barcode/barcode_service.dart';
+import '../services/backend_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/typography.dart';
@@ -275,6 +276,9 @@ class _FashionProductFormScreenState extends State<FashionProductFormScreen> {
         }
       }
 
+      if (savedProductId != null) {
+        BackendService.syncProductToBackendInBackground(savedProductId!);
+      }
       if (!mounted) return;
       context.pop(true);
     } catch (e) {

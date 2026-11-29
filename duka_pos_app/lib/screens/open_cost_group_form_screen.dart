@@ -41,13 +41,7 @@ class _OpenCostGroupFormScreenState extends State<OpenCostGroupFormScreen> {
     if (existing != null) {
       _nameController.text = (existing['name'] as String?) ?? '';
       _noteController.text = (existing['note'] as String?) ?? '';
-      final cost = existing['invested_minor'];
-      if (cost is num) {
-        _costController.text = (cost / 100).toStringAsFixed(2);
-      }
       _poolType = (existing['pool_type'] as String?) ?? 'lot';
-      _entryType = (existing['entry_type'] as String?) ?? 'purchase';
-      _paidFrom = (existing['paid_from'] as String?) ?? 'other';
       _units = existing['units'] as String?;
     }
   }
@@ -76,10 +70,6 @@ class _OpenCostGroupFormScreenState extends State<OpenCostGroupFormScreen> {
           note: _noteController.text.trim(),
           poolType: _poolType,
           units: _units,
-          initialCost: cost,
-          entryType: _entryType,
-          paidFrom: _paidFrom,
-          description: _noteController.text.trim(),
         );
       } else {
         await _db.createCostPool(
@@ -155,73 +145,61 @@ class _OpenCostGroupFormScreenState extends State<OpenCostGroupFormScreen> {
                 onChanged: (v) => setState(() => _poolType = v ?? 'lot'),
               ),
               SizedBox(height: spacing.md),
-              DropdownButtonFormField<String?>(
-                initialValue: _units,
-                decoration: const InputDecoration(
-                  labelText: 'Units (optional)',
-                  helperText: 'e.g. kg, litre, bale, piece, each',
-                ),
-                items: const <String?>[
-                  null,
-                  'kg',
-                  'litre',
-                  'bale',
-                  'piece',
-                  'each',
-                ]
-                    .map((t) => DropdownMenuItem<String?>(
-                          value: t,
-                          child: Text(t ?? 'None'),
-                        ))
-                    .toList(),
-                onChanged: (v) => setState(() => _units = v),
-              ),
-              SizedBox(height: spacing.md),
               TextFormField(
                 controller: _noteController,
                 decoration: const InputDecoration(labelText: 'Note (optional)'),
               ),
-              SizedBox(height: spacing.md),
-              TextFormField(
-                controller: _costController,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration:
-                    const InputDecoration(labelText: 'Initial cost (optional)'),
-                validator: (v) {
-                  final String t = v?.trim() ?? '';
-                  if (t.isEmpty) return null;
-                  return parseMoneyInput(t) == null
-                      ? 'Enter a valid amount'
-                      : null;
-                },
-              ),
-              SizedBox(height: spacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: _entryType,
-                decoration: const InputDecoration(labelText: 'Entry type'),
-                items: const <String>[
-                  'purchase',
-                  'transport',
-                  'packaging',
-                  'sorting',
-                  'other'
-                ]
-                    .map((t) =>
-                        DropdownMenuItem<String>(value: t, child: Text(t)))
-                    .toList(),
-                onChanged: (v) => setState(() => _entryType = v ?? 'purchase'),
-              ),
-              SizedBox(height: spacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: _paidFrom,
-                decoration: const InputDecoration(labelText: 'Paid from'),
-                items: const <String>['other', 'till_cash', 'credit']
-                    .map((t) =>
-                        DropdownMenuItem<String>(value: t, child: Text(t)))
-                    .toList(),
-                onChanged: (v) => setState(() => _paidFrom = v ?? 'other'),
-              ),
+              if (widget.existing == null) ...<Widget>[
+                SizedBox(height: spacing.md),
+                TextFormField(
+                  controller: _costController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                      labelText: 'Initial cost (optional)'),
+                  validator: (v) {
+                    final String t = v?.trim() ?? '';
+                    if (t.isEmpty) return null;
+                    return parseMoneyInput(t) == null
+                        ? 'Enter a valid amount'
+                        : null;
+                  },
+                ),
+                SizedBox(height: spacing.md),
+                DropdownButtonFormField<String>(
+                  initialValue: _entryType,
+                  decoration: const InputDecoration(labelText: 'Entry type'),
+                  items: const <String>[
+                    'purchase',
+                    'transport',
+                    'packaging',
+                    'sorting',
+                    'other'
+                  ]
+                      .map((t) =>
+                          DropdownMenuItem<String>(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) =>
+                      setState(() => _entryType = v ?? 'purchase'),
+                ),
+                SizedBox(height: spacing.md),
+                DropdownButtonFormField<String>(
+                  initialValue: _paidFrom,
+                  decoration: const InputDecoration(labelText: 'Paid from'),
+                  items: const <String>['other', 'till_cash', 'credit']
+                      .map((t) =>
+                          DropdownMenuItem<String>(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _paidFrom = v ?? 'other'),
+                ),
+              ] else ...<Widget>[
+                SizedBox(height: spacing.md),
+                Text(
+                  'Recorded costs are preserved in the movement history and '
+                  'cannot be changed from this form.',
+                  style: AppTypography.of(context).bodySmall,
+                ),
+              ],
               SizedBox(height: spacing.xl),
               FilledButton(
                 onPressed: _saving ? null : _save,

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../services/failure_recorder.dart';
 import '../services/barcode/scan_input_service.dart';
+import '../services/telemetry_service.dart';
 
 import '../screens/analytics_screen.dart';
 import '../screens/account_recovery_screen.dart';
@@ -733,6 +734,7 @@ class _BreadcrumbObserver extends NavigatorObserver {
   void didPush(Route<void> route, Route<void>? previousRoute) {
     final String location = _locationOf(route);
     _recorder.jot('navigated $location');
+    telemetry.recordScreenView(location);
     // Also set the context: a failure recorded a moment later should say WHERE
     // it happened, and without this the route column of the log was always null
     // because nothing else knew the current route.
@@ -743,6 +745,7 @@ class _BreadcrumbObserver extends NavigatorObserver {
   void didPop(Route<void> route, Route<void>? previousRoute) {
     final String location = _locationOf(previousRoute);
     _recorder.jot('back to $location');
+    telemetry.recordScreenView(location);
     _recorder.context.route = location;
   }
 

@@ -1021,6 +1021,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Add a unit cost to this item before selling it through its linked cost pool.';
 
   @override
+  String sellItemNeedsCost(Object item) {
+    return 'Add a cost to $item before selling it in this profile.';
+  }
+
+  @override
   String sellTileCostPoolBalance(Object amount) {
     return 'Cost group available: $amount';
   }
@@ -1909,6 +1914,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supportFileRequestAction => 'File request';
+
+  @override
+  String get supportUploadDisclosure =>
+      'When connected, submitting a new ticket or request sends its title and description to authorized SimpleSales administrators. Entries saved before this update stay on this phone.';
+
+  @override
+  String get supportUploadPending =>
+      'Your submissions are saved on this phone and are waiting to reach administrators.';
+
+  @override
+  String get supportUploadFailed =>
+      'Could not send submissions. They remain saved on this phone.';
+
+  @override
+  String get supportUploadRetry => 'Retry upload';
+
+  @override
+  String get supportUploadInProgress => 'Sending…';
 
   @override
   String get supportDescriptionLabel => 'Description';
@@ -4111,6 +4134,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String sellCreditOverLimitAsk(Object name, Object total) {
     return '$name would owe $total.';
   }
+
+  @override
+  String get sellCreditLimitWarningTitle => 'Customer is over the credit limit';
 
   @override
   String get customerAddInlineAction => 'Add a new customer';
@@ -6404,6 +6430,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openCostGroupsRecovered => 'Recovered';
+
+  @override
+  String get openCostGroupsProfit => 'Profit';
+
+  @override
+  String get openCostGroupsWrittenOff => 'Written off';
 
   @override
   String get openCostGroupsRemaining => 'Remaining';

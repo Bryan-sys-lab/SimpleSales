@@ -178,15 +178,15 @@ void main() {
       expect(returns.single.total, Money.fromMajor(200));
     });
 
-    test('a return reverses only the pool recovery actually allocated', () async {
+    test('a return reverses only the pool recovery actually allocated',
+        () async {
       final int poolId = await DatabaseHelper.instance.createCostPool(
         uuid: 'return-partial-pool-allocation',
         name: 'Partially funded pool',
         poolType: 'lot',
         initialCost: Money.fromMinor(200),
       );
-      final int productId =
-          await DatabaseHelper.instance.upsertProduct(Product(
+      final int productId = await DatabaseHelper.instance.upsertProduct(Product(
         name: 'Pooled return item',
         category: 'General',
         costPrice: Money.fromMinor(200),
@@ -214,15 +214,27 @@ void main() {
       final db = await DatabaseHelper.instance.database;
       await db.update(
         'sale_pool_allocations',
-        <String, Object?>{'amount_minor': 100},
+        <String, Object?>{
+          'amount_minor': 100,
+          'recovery_minor': 100,
+          'profit_minor': 0,
+        },
         where: 'sale_id = ?',
         whereArgs: <Object?>[sale.id],
       );
       await db.update(
         'cost_pools',
-        <String, Object?>{'recovered_minor': 100},
+        <String, Object?>{
+          'recovered_minor': 100,
+          'profit_minor': 0,
+        },
         where: 'id = ?',
         whereArgs: <Object?>[poolId],
+      );
+      await db.delete(
+        'sale_pool_allocation_lines',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[sale.id],
       );
       await openShift();
 
@@ -242,8 +254,201 @@ void main() {
         whereArgs: <Object?>[returnId],
       );
       expect(reversals.single['amount_minor'], 100);
-      expect((await DatabaseHelper.instance.getCostPools()).single['recovered_minor'],
+      expect(
+          (await DatabaseHelper.instance.getCostPools())
+              .single['recovered_minor'],
           0);
+    });
+
+    test('a partial restocked return restores only its pool cost allocation',
+        () async {
+      final int poolId = await DatabaseHelper.instance.createCostPool(
+        uuid: 'return-quantity-cost-pool',
+        name: 'Measured cost pool',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(5),
+        initialQuantity: 2,
+      );
+      final int productId = await DatabaseHelper.instance.upsertProduct(Product(
+        name: 'Measured pool item',
+        category: 'General',
+        costPrice: Money.zero,
+        sellPrice: Money.fromMajor(5),
+        stockQty: 0,
+        reorderLevel: 0,
+        costPoolId: poolId,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+      await DatabaseHelper.instance.recordSale(
+        staffName: 'Amina',
+        staffId: 7,
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Measured pool item',
+            qty: 2,
+            unitPrice: Money.fromMajor(5),
+            unitCost: Money.zero,
+          ),
+        ],
+      );
+      final Sale sale = (await DatabaseHelper.instance.getSales()).single;
+      final saleEvent =
+          (await DatabaseHelper.instance.getFinancialEvents()).singleWhere(
+        (event) => event.eventType == 'sale' && event.sourceId == sale.id,
+      );
+      expect(saleEvent.cogsMinor, 500);
+      expect(
+          (await DatabaseHelper.instance.getCostPools())
+              .single['recovered_minor'],
+          500);
+      expect(
+          (await DatabaseHelper.instance.getCostPools()).single['profit_minor'],
+          500);
+      final allocationLine =
+          (await (await DatabaseHelper.instance.database).query(
+        'sale_pool_allocation_lines',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[sale.id],
+      ))
+              .single;
+      expect(allocationLine['amount_minor'], 500);
+      expect(allocationLine['proceeds_minor'], 1000);
+      expect(allocationLine['recovery_minor'], 500);
+      expect(allocationLine['profit_minor'], 500);
+      await openShift();
+
+      final int returnId = await DatabaseHelper.instance.recordReturn(
+        sale: sale,
+        lines: <ReturnLineDraft>[
+          ReturnLineDraft(saleItemId: sale.items.single.id!, qty: 1),
+        ],
+        reason: 'One unit returned',
+        refundMethod: 'mpesa',
+        staffName: 'Amina',
+        staffId: 7,
+      );
+
+      final pool = (await DatabaseHelper.instance.getCostPools()).single;
+      expect(pool['recovered_minor'], 250);
+      expect(pool['profit_minor'], 250);
+      expect(pool['remaining_quantity_microunits'], 2000000);
+      final reversals = await (await DatabaseHelper.instance.database).query(
+        'sale_pool_allocation_line_reversals',
+        where: 'return_id = ?',
+        whereArgs: <Object?>[returnId],
+      );
+      expect(reversals.single['amount_minor'], 250);
+      expect(reversals.single['proceeds_minor'], 500);
+      expect(reversals.single['recovery_minor'], 250);
+      expect(reversals.single['profit_minor'], 250);
+      expect(reversals.single['quantity_microunits'], 1000000);
+      expect(reversals.single['pool_quantity_microunits'], 0);
+    });
+
+    test('pool proceeds reverse on refunds even when goods are not restocked',
+        () async {
+      final int poolId = await DatabaseHelper.instance.createCostPool(
+        uuid: 'return-unrestocked-pool',
+        name: 'Unrestocked return pool',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(4),
+      );
+      final int productId = await DatabaseHelper.instance.upsertProduct(
+        Product(
+          name: 'Pooled item',
+          category: 'General',
+          costPrice: Money.fromMajor(2),
+          sellPrice: Money.fromMajor(5),
+          stockQty: 2,
+          reorderLevel: 0,
+          costPoolId: poolId,
+          updatedAt: DateTime.now().toIso8601String(),
+        ),
+      );
+      await DatabaseHelper.instance.recordSale(
+        staffName: 'Amina',
+        staffId: 7,
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Pooled item',
+            qty: 2,
+            unitPrice: Money.fromMajor(5),
+            unitCost: Money.fromMajor(2),
+          ),
+        ],
+      );
+      final Sale sale = (await DatabaseHelper.instance.getSales()).single;
+      await openShift();
+
+      final int writeOffReturnId =
+          await DatabaseHelper.instance.recordReturn(
+        sale: sale,
+        lines: <ReturnLineDraft>[
+          ReturnLineDraft(
+            saleItemId: sale.items.single.id!,
+            qty: 1,
+            restock: false,
+            restockReason: 'Damaged',
+          ),
+        ],
+        reason: 'Damaged item',
+        staffName: 'Amina',
+        staffId: 7,
+      );
+
+      var pool = (await DatabaseHelper.instance.getCostPools()).single;
+      expect(pool['recovered_minor'], 200);
+      expect(pool['profit_minor'], 300);
+      final db = await DatabaseHelper.instance.database;
+      var reversal = (await db.query(
+        'sale_pool_allocation_line_reversals',
+        where: 'return_id = ?',
+        whereArgs: <Object?>[writeOffReturnId],
+      ))
+          .single;
+      expect(reversal['amount_minor'], 0);
+      expect(reversal['proceeds_minor'], 500);
+      expect(reversal['recovery_minor'], 200);
+      expect(reversal['profit_minor'], 300);
+      expect(reversal['restocked_quantity_microunits'], 0);
+      final aggregateReversal = (await db.query(
+        'sale_pool_allocation_reversals',
+        where: 'return_id = ?',
+        whereArgs: <Object?>[writeOffReturnId],
+      ))
+          .single;
+      expect(aggregateReversal['amount_minor'], 0);
+      expect(aggregateReversal['proceeds_minor'], 500);
+
+      final int restockedReturnId = await DatabaseHelper.instance.recordReturn(
+        sale: sale,
+        lines: <ReturnLineDraft>[
+          ReturnLineDraft(saleItemId: sale.items.single.id!, qty: 1),
+        ],
+        reason: 'Good item',
+        refundMethod: 'mpesa',
+        staffName: 'Amina',
+        staffId: 7,
+      );
+
+      pool = (await DatabaseHelper.instance.getCostPools()).single;
+      expect(pool['recovered_minor'], 0);
+      expect(pool['profit_minor'], 0);
+      reversal = (await db.query(
+        'sale_pool_allocation_line_reversals',
+        where: 'return_id = ?',
+        whereArgs: <Object?>[restockedReturnId],
+      ))
+          .single;
+      expect(reversal['amount_minor'], 200);
+      expect(reversal['proceeds_minor'], 500);
+      expect(reversal['recovery_minor'], 200);
+      expect(reversal['profit_minor'], 300);
+      expect(reversal['restocked_quantity_microunits'], 1000000);
     });
 
     test('a part of a line refunds that part', () async {

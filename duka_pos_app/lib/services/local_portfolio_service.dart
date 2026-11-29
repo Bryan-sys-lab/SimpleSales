@@ -81,7 +81,10 @@ class LocalPortfolioService {
         FROM sales
         WHERE created_at >= ? AND created_at <= ?
         ''',
-        <Object?>[from.toLocal().toIso8601String(), to.toLocal().toIso8601String()],
+        <Object?>[
+          from.toLocal().toIso8601String(),
+          to.toLocal().toIso8601String()
+        ],
       );
       if (rows.isEmpty) return null;
       Map<String, Object?> row = rows.first;
@@ -102,7 +105,10 @@ class LocalPortfolioService {
           FROM sale_returns r
           WHERE r.created_at >= ? AND r.created_at <= ?
           ''',
-          <Object?>[from.toLocal().toIso8601String(), to.toLocal().toIso8601String()],
+          <Object?>[
+            from.toLocal().toIso8601String(),
+            to.toLocal().toIso8601String()
+          ],
         );
         if (refunds.isNotEmpty) {
           row = <String, Object?>{
@@ -176,7 +182,11 @@ class LocalPortfolioService {
                  ))
             ), 0)
             + COALESCE((
-              SELECT SUM(MAX(0, cp.invested_minor - cp.recovered_minor))
+              SELECT SUM(MAX(
+                0,
+                cp.invested_minor - cp.recovered_minor -
+                  COALESCE(cp.written_off_minor, 0)
+              ))
                 FROM cost_pools cp
                WHERE EXISTS (
                  SELECT 1 FROM products p
@@ -199,7 +209,10 @@ class LocalPortfolioService {
         ORDER BY count DESC
         LIMIT 1
         ''',
-        <Object?>[from.toLocal().toIso8601String(), to.toLocal().toIso8601String()],
+        <Object?>[
+          from.toLocal().toIso8601String(),
+          to.toLocal().toIso8601String()
+        ],
       );
       String? topPaymentMethod;
       if (tenders.isNotEmpty) {
@@ -239,7 +252,10 @@ class LocalPortfolioService {
         FROM shifts
         WHERE status = 'closed' AND start_time >= ? AND start_time <= ?
         ''',
-        <Object?>[from.toLocal().toIso8601String(), to.toLocal().toIso8601String()],
+        <Object?>[
+          from.toLocal().toIso8601String(),
+          to.toLocal().toIso8601String()
+        ],
       );
       // Open shifts are counted NOW, not in the window: a drawer that is open
       // is open whether it was opened this morning or last week, and hiding it

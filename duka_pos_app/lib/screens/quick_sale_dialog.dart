@@ -12,6 +12,8 @@ import '../profile/shop_profile.dart';
 import '../services/app_state.dart';
 import '../services/roles.dart';
 import '../services/receipt_actions_service.dart';
+import '../services/backend_service.dart';
+import '../services/telemetry_service.dart' show telemetry;
 import '../ui/dialogs/manager_approval_sheet.dart';
 import '../ui/components/success_view.dart';
 import '../theme/app_spacing.dart';
@@ -247,6 +249,19 @@ Future<int?> showQuickSaleDialog({
   }
   final product =
       productId == null ? null : products.firstWhere((p) => p.id == productId);
+  if (product != null &&
+      profile.requiresItemCostForSale &&
+      product.costPrice.minorUnits <= 0) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              AppLocalizations.of(context).sellItemNeedsCost(product.name)),
+        ),
+      );
+    }
+    return null;
+  }
   final unitPrice = product?.priceFor(SalePortion.full);
   if (product != null && unitPrice!.minorUnits <= 0 && enteredAmount == null) {
     if (context.mounted) {
@@ -286,16 +301,30 @@ Future<int?> showQuickSaleDialog({
           Money.fromMajor(enteredAmount ?? unitPrice!.times(qty).asMajor)
               .minorUnits;
       final limit = customer.effectiveLimit(await db.getCreditDefaultLimit());
-      if (customer.balanceMinor + chargeMinor > limit &&
-          await db.getCreditLimitMode() != 'warn') {
+      if (customer.balanceMinor + chargeMinor > limit) {
         if (!context.mounted) return null;
-        final approver = await showManagerApprovalSheet(
-          context,
-          purpose:
-              'This sale would take ${customer.name} past their credit limit',
+        final purpose = AppLocalizations.of(context).sellCreditOverLimit(
+          customer.name,
+          formatMoney(
+            Money.fromMinor(customer.balanceMinor + chargeMinor),
+          ),
         );
-        if (approver == null) return null;
-        creditApprovedBy = approver.id;
+        final creditLimitMode = await db.getCreditLimitMode();
+        if (!context.mounted) return null;
+        if (creditLimitMode == 'warn') {
+          final allowed =
+              await showCreditLimitWarning(context, purpose: purpose);
+          if (!context.mounted || !allowed) {
+            return null;
+          }
+        } else {
+          final approver = await showManagerApprovalSheet(
+            context,
+            purpose: purpose,
+          );
+          if (!context.mounted || approver == null) return null;
+          creditApprovedBy = approver.id;
+        }
       }
     }
     if (product == null) {
@@ -313,6 +342,8 @@ Future<int?> showQuickSaleDialog({
         customerDraft: method == 'credit' ? customerDraft : null,
         creditApprovedBy: creditApprovedBy,
       );
+      BackendService.syncSalesToBackendInBackground();
+      telemetry.recordSaleRecorded();
       committedSaleId = saleId;
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -348,7 +379,10 @@ Future<int?> showQuickSaleDialog({
       customerDraft: method == 'credit' ? customerDraft : null,
       creditApprovedBy: creditApprovedBy,
       costPoolId: costPoolId,
+      requireUnitCost: profile.requiresItemCostForSale,
     );
+    BackendService.syncSalesToBackendInBackground();
+    telemetry.recordSaleRecorded();
     committedSaleId = saleId;
     if (context.mounted) {
       final committed = await db.getSaleById(saleId);

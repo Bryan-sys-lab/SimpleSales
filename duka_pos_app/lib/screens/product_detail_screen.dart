@@ -78,7 +78,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         if (pool != null) {
           final invested = (pool['invested_minor'] as num?)?.toInt() ?? 0;
           final recovered = (pool['recovered_minor'] as num?)?.toInt() ?? 0;
-          final remaining = invested - recovered;
+          final writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+          final remaining = invested - recovered - writtenOff;
           linkedCostGroupBalanceMinor = remaining > 0 ? remaining : 0;
         }
       }
@@ -160,25 +161,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
     final Money stockValue = product.stockValue;
 
-    final bool tracksStock = product.trackStock &&
+    final bool poolBacked = product.costPoolId != null;
+    final bool tracksStock = !poolBacked &&
+        product.trackStock &&
         product.itemKind != 'service' &&
         product.itemKind != 'fee';
-    final double costGroupUnits = _linkedCostGroupBalanceMinor == null ||
-            product.costPrice.minorUnits <= 0
-        ? 0
-        : _linkedCostGroupBalanceMinor! / product.costPrice.minorUnits;
-    final bool usesPoolQuantity =
-        product.costPoolId != null && product.stockQty <= 0;
-    final double trackedQuantity =
-        usesPoolQuantity ? costGroupUnits : product.stockQty;
-    final double availableTrackedQuantity =
-        usesPoolQuantity ? costGroupUnits : product.availableStockQty;
-    final bool isOut = tracksStock && trackedQuantity <= 0;
+    final bool isOut = tracksStock && product.stockQty <= 0;
     final bool isLow = tracksStock &&
         !isOut &&
-        availableTrackedQuantity <= product.reorderLevel;
+        product.availableStockQty <= product.reorderLevel;
 
-    final StatusTone tone = !tracksStock
+    final StatusTone tone = poolBacked || !tracksStock
         ? StatusTone.neutral
         : isOut
             ? StatusTone.danger
@@ -243,13 +236,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         SizedBox(height: spacing.sm),
                         StatusChip(
                           tone: tone,
-                          text: !tracksStock
-                              ? l10n.inventoryStockNotTracked
-                              : isOut
-                                  ? l10n.inventoryOutOfStock
-                                  : isLow
-                                      ? l10n.inventoryLowStock
-                                      : l10n.inventoryInStock,
+                          text: poolBacked
+                              ? 'Pool-backed'
+                              : !tracksStock
+                                  ? l10n.inventoryStockNotTracked
+                                  : isOut
+                                      ? l10n.inventoryOutOfStock
+                                      : isLow
+                                          ? l10n.inventoryLowStock
+                                          : l10n.inventoryInStock,
                           dense: true,
                         ),
                       ],
@@ -272,10 +267,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     SizedBox(
                       width: tileWidth,
                       child: _DukaStatCard(
-                        label: l10n.inventoryAvailableStock,
-                        value: tracksStock
-                            ? _stockCountLabel(product.availableStockQty)
-                            : l10n.inventoryStockNotTracked,
+                        label: poolBacked
+                            ? l10n.inventoryLinkedCostGroupBalance
+                            : l10n.inventoryAvailableStock,
+                        value: poolBacked
+                            ? formatMoney(Money.fromMinor(
+                                _linkedCostGroupBalanceMinor ?? 0))
+                            : tracksStock
+                                ? _stockCountLabel(product.availableStockQty)
+                                : l10n.inventoryStockNotTracked,
                         unit: tracksStock ? product.unit.suffix : null,
                         icon: Icons.warehouse_outlined,
                       ),
@@ -292,26 +292,19 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       width: tileWidth,
                       child: _DukaStatCard(
                         label: l10n.inventoryCostPrice,
-                        value: formatMoney(product.costPrice),
+                        value: poolBacked && product.costPrice.isZero
+                            ? 'Pool-backed'
+                            : formatMoney(product.costPrice),
                         icon: Icons.shopping_cart_outlined,
                       ),
                     ),
-                    SizedBox(
-                      width: tileWidth,
-                      child: _DukaStatCard(
-                        label: l10n.inventoryStockValue,
-                        value: formatMoney(stockValue),
-                        icon: Icons.account_balance_wallet_outlined,
-                      ),
-                    ),
-                    if (_linkedCostGroupBalanceMinor != null)
+                    if (!poolBacked)
                       SizedBox(
                         width: tileWidth,
                         child: _DukaStatCard(
-                          label: l10n.inventoryLinkedCostGroupBalance,
-                          value: formatMoney(Money.fromMinor(
-                              _linkedCostGroupBalanceMinor!)),
-                          icon: Icons.inventory_2_outlined,
+                          label: l10n.inventoryStockValue,
+                          value: formatMoney(stockValue),
+                          icon: Icons.account_balance_wallet_outlined,
                         ),
                       ),
                   ],

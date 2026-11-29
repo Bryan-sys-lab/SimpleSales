@@ -110,6 +110,8 @@ void main() {
     await tester.pumpApp(home: const OpenCostGroupFormScreen());
     await tester.pump();
 
+    expect(find.text('Starting sellable quantity'), findsNothing);
+    expect(find.text('Units (optional)'), findsNothing);
     final lastField = find.byType(TextFormField).last;
     await tester.ensureVisible(lastField);
     await tester.tap(lastField);

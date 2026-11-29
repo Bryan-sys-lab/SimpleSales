@@ -79,6 +79,30 @@ void main() {
     expect(find.text('0 each'), findsNothing);
   });
 
+  testWidgets('pool-backed items are not reported as out of stock',
+      (tester) async {
+    tester.useDevice(Device.small);
+    await tester.pumpApp(
+      home: ProductDetailScreen(
+        product: Product(
+          name: 'Bulk item',
+          category: 'General',
+          costPrice: Money.zero,
+          sellPrice: Money.fromMajor(5),
+          stockQty: 0,
+          costPoolId: 7,
+          reorderLevel: 0,
+          updatedAt: '2026-03-01T10:00:00.000',
+        ),
+      ),
+    );
+
+    expect(find.text('Pool-backed'), findsNWidgets(2));
+    expect(find.text(l10n.inventoryOutOfStock), findsNothing);
+    expect(find.text(l10n.inventoryAvailableStock), findsNothing);
+    expect(find.text(l10n.inventoryLinkedCostGroupBalance), findsOneWidget);
+  });
+
   for (final Device device in <Device>[Device.compact, Device.small]) {
     for (final double scale in <double>[1.0, 2.0]) {
       for (final Brightness brightness in <Brightness>[

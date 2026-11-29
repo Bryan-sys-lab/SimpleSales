@@ -13,6 +13,7 @@ import '../ui/components/controls.dart';
 import '../ui/components/status.dart';
 import '../ui/components/surface.dart';
 import '../ui/layout/page.dart';
+import '../utils/crypto_utils.dart';
 import '../utils/money.dart';
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -20,17 +21,6 @@ import '../services/roles.dart';
 import '../widgets/backup_reminder_banner.dart';
 
 const double _openCostGroupDetailMaxWidth = 900;
-
-typedef CostPoolStockReloader = Future<int> Function({
-  required int poolId,
-  required int productId,
-  required double qty,
-  required Money unitCost,
-  required String paidFrom,
-  String? supplierRef,
-  required String staffName,
-  int? staffId,
-});
 
 /// One cost group's detail: info, investment, allocations, remaining balance,
 /// movement history.
@@ -41,14 +31,12 @@ class OpenCostGroupDetailScreen extends StatefulWidget {
     this.loadPools,
     this.loadProducts,
     this.loadEntries,
-    this.reloadStock,
   });
 
   final int poolId;
   final Future<List<Map<String, dynamic>>> Function()? loadPools;
   final Future<List<Product>> Function()? loadProducts;
   final Future<List<Map<String, dynamic>>> Function(int poolId)? loadEntries;
-  final CostPoolStockReloader? reloadStock;
 
   @override
   State<OpenCostGroupDetailScreen> createState() =>
@@ -61,7 +49,7 @@ class _OpenCostGroupDetailScreenState extends State<OpenCostGroupDetailScreen> {
   List<Product> _products = const [];
   bool _loading = true;
   bool _loadError = false;
-  bool _reloadingStock = false;
+  bool _adjusting = false;
 
   DatabaseHelper get _db => DatabaseHelper.instance;
 
@@ -71,13 +59,13 @@ class _OpenCostGroupDetailScreenState extends State<OpenCostGroupDetailScreen> {
     _load();
   }
 
-Future<void> _delete() async {
+  Future<void> _delete() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete cost group?'),
-        content: const Text(
-            'Linked items will be detached and remain as products.'),
+        content:
+            const Text('Linked items will be detached and remain as products.'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -100,6 +88,58 @@ Future<void> _delete() async {
           SnackBar(content: Text('Could not delete: $e')),
         );
       }
+    }
+  }
+
+  bool _canManagePoolCosts() {
+    final session = context.read<AppState>();
+    return session.isOwnerSession ||
+        (session.hasPermission(PermissionKey.receiveStock) &&
+            session.hasPermission(PermissionKey.viewCost));
+  }
+
+  Future<void> _adjustInvestment({bool increaseOnly = false}) async {
+    if (!_canManagePoolCosts()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You do not have permission to adjust pool costs'),
+        ),
+      );
+      return;
+    }
+    final input = await showDialog<_PoolAdjustmentInput>(
+      context: context,
+      builder: (_) => _PoolAdjustmentDialog(increaseOnly: increaseOnly),
+    );
+    if (!mounted || input == null) return;
+    setState(() => _adjusting = true);
+    try {
+      await _db.adjustCostPoolInvestment(
+        uuid: generateUuid(),
+        poolId: widget.poolId,
+        amount: Money.fromMajor(input.amount),
+        increase: increaseOnly || input.increase,
+        paidFrom: input.paidFrom,
+        reason: input.reason,
+      );
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(increaseOnly
+              ? 'Cost added to the pool'
+              : 'Pool cost adjustment recorded'),
+        ),
+      );
+    } catch (error, stack) {
+      debugPrint('Could not adjust cost-pool investment: $error\n$stack');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not adjust pool cost: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _adjusting = false);
     }
   }
 
@@ -136,95 +176,10 @@ Future<void> _delete() async {
     }
   }
 
-  Future<void> _reloadStock() async {
-    final session = context.read<AppState>();
-    final canManage = session.isOwnerSession ||
-        (session.hasPermission(PermissionKey.receiveStock) &&
-            session.hasPermission(PermissionKey.viewCost));
-    if (!canManage) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('You do not have permission to reload stock')),
-      );
-      return;
-    }
-    final List<Product> products;
-    try {
-      products = (await (widget.loadProducts?.call() ?? _db.getProducts()))
-          .where((Product item) => item.costPoolId == widget.poolId)
-          .toList();
-    } catch (error, stack) {
-      debugPrint(
-          'Could not load products for cost-pool reload: $error\n$stack');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context).openCostGroupDetailLoadFailed,
-            ),
-          ),
-        );
-      }
-      return;
-    }
-    if (!mounted) return;
-    if (products.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.of(context).openCostGroupDetailNoProductsForReload,
-          ),
-        ),
-      );
-      return;
-    }
-    final input = await showDialog<_ReloadStockInput>(
-      context: context,
-      builder: (_) => _ReloadStockDialog(products: products),
-    );
-    if (!mounted || input == null) return;
-    final staff = context.read<AppState>();
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _reloadingStock = true);
-    try {
-      final reloadStock = widget.reloadStock ?? _db.reloadCostPoolStock;
-      await reloadStock(
-        poolId: widget.poolId,
-        productId: input.product.id!,
-        qty: input.quantity,
-        unitCost: Money.fromMajor(input.unitCost),
-        paidFrom: input.paidFrom,
-        supplierRef: input.supplierRef,
-        staffName: staff.currentStaffName ?? staff.owner?.name ?? 'Owner',
-        staffId: staff.currentStaffId,
-      );
-      if (mounted) {
-        await _load();
-        if (!mounted) return;
-        messenger.showSnackBar(SnackBar(
-          content: Text(_loadError
-              ? AppLocalizations.of(context).openCostGroupDetailReloadFailed
-              : AppLocalizations.of(context).openCostGroupDetailReloaded),
-        ));
-      }
-    } catch (error, stack) {
-      debugPrint('Could not reload cost-group stock: $error\n$stack');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context).openCostGroupDetailReloadFailed,
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _reloadingStock = false);
-    }
-  }
-
   int _investedMinor() => (_pool?['invested_minor'] as num?)?.toInt() ?? 0;
   int _recoveredMinor() => (_pool?['recovered_minor'] as num?)?.toInt() ?? 0;
+  int _profitMinor() => (_pool?['profit_minor'] as num?)?.toInt() ?? 0;
+  int _writtenOffMinor() => (_pool?['written_off_minor'] as num?)?.toInt() ?? 0;
 
   @override
   Widget build(BuildContext context) {
@@ -281,9 +236,12 @@ Future<void> _delete() async {
 
     final invested = Money.fromMinor(_investedMinor());
     final recovered = Money.fromMinor(_recoveredMinor());
+    final profit = Money.fromMinor(_profitMinor());
+    final writtenOff = Money.fromMinor(_writtenOffMinor());
     final remaining = Money.fromMinor(
-      invested.minorUnits - recovered.minorUnits,
-    );
+        (invested.minorUnits - recovered.minorUnits - writtenOff.minorUnits)
+            .clamp(0, 0x7fffffffffffffff)
+            .toInt());
 
     return Scaffold(
       body: RefreshIndicator(
@@ -297,40 +255,56 @@ Future<void> _delete() async {
             children: <Widget>[
               BackupReminderBanner(onBackupNow: () => performBackup(context)),
               SizedBox(height: spacing.section),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          _pool!['name'] as String,
-                          style: AppTypography.of(context).headlineSmall,
-                        ),
-                        SizedBox(height: spacing.xs),
-                        Text(
-                          _pool!['note'] as String? ??
-                              l10n.openCostGroupDetailNoNote,
-                          style: AppTypography.of(context)
-                              .bodyMedium
-                              ?.copyWith(color: colors.onSurfaceMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  StatusChip(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final details = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        _pool!['name'] as String,
+                        style: AppTypography.of(context).headlineSmall,
+                      ),
+                      SizedBox(height: spacing.xs),
+                      Text(
+                        _pool!['note'] as String? ??
+                            l10n.openCostGroupDetailNoNote,
+                        style: AppTypography.of(context)
+                            .bodyMedium
+                            ?.copyWith(color: colors.onSurfaceMuted),
+                      ),
+                    ],
+                  );
+                  final status = StatusChip(
                     tone: remaining.minorUnits > 0
                         ? StatusTone.neutral
                         : StatusTone.success,
                     text: remaining.minorUnits > 0
                         ? l10n.openCostGroupDetailHasRemaining
                         : l10n.openCostGroupDetailFullyAllocated,
-                  ),
-                ],
+                  );
+                  if (constraints.maxWidth < 400) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        details,
+                        SizedBox(height: spacing.xs),
+                        status,
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(child: details),
+                      status,
+                    ],
+                  );
+                },
               ),
               SizedBox(height: spacing.sm),
-              Row(
+              Wrap(
+                spacing: spacing.xs,
+                runSpacing: spacing.xs,
                 children: <Widget>[
                   TextButton.icon(
                     onPressed: () => context.push(
@@ -345,19 +319,19 @@ Future<void> _delete() async {
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('Delete'),
                   ),
+                  TextButton.icon(
+                    onPressed: _adjusting ? null : _adjustInvestment,
+                    icon: const Icon(Icons.edit_note_outlined),
+                    label: const Text('Adjust cost'),
+                  ),
                 ],
               ),
               FilledButton.icon(
-                onPressed:
-                    _products.isEmpty || _reloadingStock ? null : _reloadStock,
-                icon: _reloadingStock
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.add_box_outlined),
-                label: const Text('Reload stock'),
+                onPressed: _adjusting
+                    ? null
+                    : () => _adjustInvestment(increaseOnly: true),
+                icon: const Icon(Icons.add_box_outlined),
+                label: const Text('Add cost to pool'),
               ),
               SizedBox(height: spacing.lg),
               _DetailSection(
@@ -370,6 +344,14 @@ Future<void> _delete() async {
                   _DetailRow(
                     label: l10n.openCostGroupDetailAllocated,
                     value: formatMoney(recovered),
+                  ),
+                  _DetailRow(
+                    label: l10n.openCostGroupsProfit,
+                    value: formatMoney(profit),
+                  ),
+                  _DetailRow(
+                    label: l10n.openCostGroupsWrittenOff,
+                    value: formatMoney(writtenOff),
                   ),
                   _DetailRow(
                     label: l10n.openCostGroupDetailRemaining,
@@ -412,8 +394,13 @@ Future<void> _delete() async {
                       _MovementRow(
                         label: entry['description'] as String? ??
                             l10n.openCostGroupDetailEntry,
-                        amount: Money.fromMinor(
-                          (entry['amount_minor'] as num?)?.toInt() ?? 0,
+                        amountText: formatMoney(
+                          Money.fromMinor(
+                            (entry['entry_type'] == 'adjustment_decrease'
+                                    ? -1
+                                    : 1) *
+                                ((entry['amount_minor'] as num?)?.toInt() ?? 0),
+                          ),
                         ),
                         when: entry['created_at'] as String? ?? '',
                       ),
@@ -426,145 +413,6 @@ Future<void> _delete() async {
       ),
     );
   }
-}
-
-class _ReloadStockInput {
-  const _ReloadStockInput({
-    required this.product,
-    required this.quantity,
-    required this.unitCost,
-    required this.paidFrom,
-    required this.supplierRef,
-  });
-
-  final Product product;
-  final double quantity;
-  final double unitCost;
-  final String paidFrom;
-  final String? supplierRef;
-}
-
-class _ReloadStockDialog extends StatefulWidget {
-  const _ReloadStockDialog({required this.products});
-
-  final List<Product> products;
-
-  @override
-  State<_ReloadStockDialog> createState() => _ReloadStockDialogState();
-}
-
-class _ReloadStockDialogState extends State<_ReloadStockDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _quantity = TextEditingController();
-  final _unitCost = TextEditingController();
-  final _supplierRef = TextEditingController();
-  late Product? _product = widget.products.firstOrNull;
-  String _paidFrom = 'other';
-
-  @override
-  void dispose() {
-    _quantity.dispose();
-    _unitCost.dispose();
-    _supplierRef.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    Navigator.pop(
-      context,
-      _ReloadStockInput(
-        product: _product!,
-        quantity: double.parse(_quantity.text.trim()),
-        unitCost: parseMoneyInput(_unitCost.text.trim())!,
-        paidFrom: _paidFrom,
-        supplierRef:
-            _supplierRef.text.trim().isEmpty ? null : _supplierRef.text.trim(),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Reload stock'),
-        content: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: FormFieldGroup(
-              children: <Widget>[
-                DropdownButtonFormField<Product>(
-                  initialValue: _product,
-                  decoration: const InputDecoration(labelText: 'Stock item'),
-                  items: <DropdownMenuItem<Product>>[
-                    for (final item in widget.products)
-                      DropdownMenuItem<Product>(
-                        value: item,
-                        child: Text(item.name),
-                      ),
-                  ],
-                  validator: (value) =>
-                      value?.id == null ? 'Select a stock item.' : null,
-                  onChanged: (value) => setState(() => _product = value),
-                ),
-                TextFormField(
-                  controller: _quantity,
-                  decoration: const InputDecoration(labelText: 'Quantity'),
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  validator: (value) {
-                    final parsed = double.tryParse(value?.trim() ?? '');
-                    return parsed == null || !parsed.isFinite || parsed <= 0
-                        ? 'Enter a quantity greater than zero.'
-                        : null;
-                  },
-                ),
-                TextFormField(
-                  controller: _unitCost,
-                  decoration:
-                      const InputDecoration(labelText: 'Unit cost (KES)'),
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  validator: (value) {
-                    final parsed = parseMoneyInput(value?.trim() ?? '');
-                    return parsed == null || !parsed.isFinite || parsed < 0
-                        ? 'Enter a valid unit cost.'
-                        : null;
-                  },
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: _paidFrom,
-                  decoration:
-                      const InputDecoration(labelText: 'Payment source'),
-                  items: const <DropdownMenuItem<String>>[
-                    DropdownMenuItem(
-                        value: 'till_cash', child: Text('Till cash')),
-                    DropdownMenuItem(
-                        value: 'credit', child: Text('Supplier credit')),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => _paidFrom = value ?? 'other'),
-                ),
-                TextField(
-                  controller: _supplierRef,
-                  decoration:
-                      const InputDecoration(labelText: 'Supplier reference'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizations.of(context).cancel),
-          ),
-          FilledButton(
-            onPressed: _save,
-            child: Text(AppLocalizations.of(context).save),
-          ),
-        ],
-      );
 }
 
 class _PoolProductRow extends StatelessWidget {
@@ -707,12 +555,12 @@ class _DetailRow extends StatelessWidget {
 class _MovementRow extends StatelessWidget {
   const _MovementRow({
     required this.label,
-    required this.amount,
+    required this.amountText,
     required this.when,
   });
 
   final String label;
-  final Money amount;
+  final String amountText;
   final String when;
 
   @override
@@ -743,11 +591,139 @@ class _MovementRow extends StatelessWidget {
             ),
           ),
           Text(
-            formatMoney(amount),
+            amountText,
             style: type.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PoolAdjustmentInput {
+  const _PoolAdjustmentInput({
+    required this.amount,
+    required this.increase,
+    required this.paidFrom,
+    required this.reason,
+  });
+
+  final double amount;
+  final bool increase;
+  final String paidFrom;
+  final String reason;
+}
+
+class _PoolAdjustmentDialog extends StatefulWidget {
+  const _PoolAdjustmentDialog({this.increaseOnly = false});
+
+  final bool increaseOnly;
+
+  @override
+  State<_PoolAdjustmentDialog> createState() => _PoolAdjustmentDialogState();
+}
+
+class _PoolAdjustmentDialogState extends State<_PoolAdjustmentDialog> {
+  final _amountController = TextEditingController();
+  final _reasonController = TextEditingController();
+  bool _increase = true;
+  String _paidFrom = 'other';
+  String? _error;
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final amountText = _amountController.text.trim();
+    final double? amount = parseMoneyInput(amountText);
+    if (amount == null || !amount.isFinite || amount <= 0) {
+      setState(() => _error = 'Enter an amount greater than zero');
+      return;
+    }
+    final reason = _reasonController.text.trim();
+    if (reason.isEmpty) {
+      setState(() => _error = 'Enter a reason for the adjustment');
+      return;
+    }
+    Navigator.of(context).pop(
+      _PoolAdjustmentInput(
+        amount: amount,
+        increase: _increase,
+        paidFrom: _paidFrom,
+        reason: reason,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.increaseOnly ? 'Add cost to pool' : 'Adjust cost'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (!widget.increaseOnly)
+            DropdownButtonFormField<bool>(
+              initialValue: _increase,
+              decoration: const InputDecoration(labelText: 'Adjustment'),
+              items: const <DropdownMenuItem<bool>>[
+                DropdownMenuItem(value: true, child: Text('Increase')),
+                DropdownMenuItem(value: false, child: Text('Decrease')),
+              ],
+              onChanged: (value) => setState(() => _increase = value ?? true),
+            ),
+          TextField(
+            controller: _amountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Amount'),
+          ),
+          DropdownButtonFormField<String>(
+            initialValue: _paidFrom,
+            decoration: InputDecoration(
+              labelText: widget.increaseOnly
+                  ? 'Payment source'
+                  : 'Payment / refund source',
+              helperText:
+                  'Cash moves in/out of the drawer; credit adjusts the payable; other records no cash movement.',
+            ),
+            items: const <DropdownMenuItem<String>>[
+              DropdownMenuItem(value: 'till_cash', child: Text('Till cash')),
+              DropdownMenuItem(value: 'credit', child: Text('Supplier credit')),
+              DropdownMenuItem(value: 'other', child: Text('Other')),
+            ],
+            onChanged: (value) => setState(() => _paidFrom = value ?? 'other'),
+          ),
+          TextField(
+            controller: _reasonController,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Reason',
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: Text(widget.increaseOnly ? 'Add cost' : 'Record adjustment'),
+        ),
+      ],
     );
   }
 }

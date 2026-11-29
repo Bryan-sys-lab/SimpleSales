@@ -195,9 +195,8 @@ class FashionDashboardScreen extends StatelessWidget {
     ];
     final Widget kpiGrid = DashboardKpiGrid(items: kpis);
 
-    final Widget reserves = _FashionReservesOverview(
+    final Widget reserves = FashionReservesCard(
       onOpenReserves: () => context.push(Routes.laybys),
-      canManageStock: canManageStock,
     );
 
     final Widget quickActions = _FashionDashboardQuickActions(
@@ -479,25 +478,21 @@ class _VariantRow extends StatelessWidget {
   }
 }
 
-/// Fashion reserves overview: open reserves, awaiting payment, ready for collection.
-class _FashionReservesOverview extends StatefulWidget {
-  const _FashionReservesOverview({
+/// Fashion reserves overview: balance and the status of open reserves.
+class FashionReservesCard extends StatefulWidget {
+  const FashionReservesCard({
     required this.onOpenReserves,
-    required this.canManageStock,
+    super.key,
   });
 
   final VoidCallback onOpenReserves;
-  final bool canManageStock;
 
   @override
-  State<_FashionReservesOverview> createState() =>
-      _FashionReservesOverviewState();
+  State<FashionReservesCard> createState() => _FashionReservesCardState();
 }
 
-class _FashionReservesOverviewState extends State<_FashionReservesOverview>
-    with
-        LiveRefresh<_FashionReservesOverview>,
-        SessionRefresh<_FashionReservesOverview> {
+class _FashionReservesCardState extends State<FashionReservesCard>
+    with LiveRefresh<FashionReservesCard>, SessionRefresh<FashionReservesCard> {
   int _openCount = 0;
   int _awaitingCount = 0;
   int _readyCount = 0;
@@ -563,106 +558,147 @@ class _FashionReservesOverviewState extends State<_FashionReservesOverview>
   Widget build(BuildContext context) {
     final AppSpacing spacing = AppSpacing.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
-
-    final Color topAccent = AppColors.of(context).accent;
+    final AppColors colors = AppColors.of(context);
     return DashboardPanel(
       title: l10n.fashionDashboardReserves,
-      topAccent: topAccent,
+      topAccent: colors.accent,
       trailing: ActionChip(
         avatar: const Icon(Icons.arrow_outward, size: 16),
         onPressed: widget.onOpenReserves,
         label: Text(l10n.fashionDashboardViewAll),
       ),
       padChild: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _ReservesMetric(
-            label: l10n.fashionDashboardReservesOpen,
-            value: '$_openCount',
-            tone: StatusTone.warning,
-            icon: Icons.schedule_outlined,
-          ),
-          SizedBox(height: spacing.sm),
-          _ReservesMetric(
-            label: l10n.fashionDashboardReservesAwaitingPayment,
-            value: '$_awaitingCount',
-            tone: StatusTone.warning,
-            icon: Icons.payment_outlined,
-          ),
-          SizedBox(height: spacing.sm),
-          _ReservesMetric(
-            label: l10n.fashionDashboardReservesReady,
-            value: '$_readyCount',
-            tone: StatusTone.success,
-            icon: Icons.check_circle_outlined,
-          ),
-          SizedBox(height: spacing.sm),
-          _ReservesMetric(
-            label: l10n.dashboardLaybyBalance,
-            value: formatMoney(Money.fromMinor(_laybyBalanceMinor)),
-            tone: StatusTone.warning,
-            icon: Icons.account_balance_wallet_outlined,
-          ),
-        ],
+      child: Padding(
+        padding: PageGutter.card(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              padding: EdgeInsets.all(spacing.md),
+              decoration: BoxDecoration(
+                color: colors.surfaceSunken,
+                borderRadius: AppShapes.of(context).controlRadius,
+              ),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    padding: EdgeInsets.all(spacing.sm),
+                    decoration: BoxDecoration(
+                      color: colors.accentContainer,
+                      borderRadius: AppShapes.of(context).controlRadius,
+                    ),
+                    child: Icon(
+                      Icons.account_balance_wallet_outlined,
+                      color: colors.onAccentContainer,
+                      size: 22,
+                    ),
+                  ),
+                  SizedBox(width: spacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          l10n.dashboardLaybyBalance,
+                          style: AppTypography.of(context)
+                              .labelMedium
+                              ?.copyWith(color: colors.onSurfaceMuted),
+                        ),
+                        SizedBox(height: spacing.xxs),
+                        Text(
+                          formatMoney(Money.fromMinor(_laybyBalanceMinor)),
+                          style: AppTypography.money(
+                            context,
+                            size: 26,
+                            weight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: spacing.md),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(
+                    child: _ReservesStatusMetric(
+                      label: l10n.fashionDashboardReservesOpen,
+                      value: '$_openCount',
+                      tone: StatusTone.warning,
+                    ),
+                  ),
+                  VerticalDivider(width: spacing.lg, color: colors.outline),
+                  Expanded(
+                    child: _ReservesStatusMetric(
+                      label: l10n.fashionDashboardReservesAwaitingPayment,
+                      value: '$_awaitingCount',
+                      tone: StatusTone.warning,
+                    ),
+                  ),
+                  VerticalDivider(width: spacing.lg, color: colors.outline),
+                  Expanded(
+                    child: _ReservesStatusMetric(
+                      label: l10n.fashionDashboardReservesReady,
+                      value: '$_readyCount',
+                      tone: StatusTone.success,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _ReservesMetric extends StatelessWidget {
-  const _ReservesMetric({
+class _ReservesStatusMetric extends StatelessWidget {
+  const _ReservesStatusMetric({
     required this.label,
     required this.value,
     required this.tone,
-    required this.icon,
   });
 
   final String label;
   final String value;
   final StatusTone tone;
-  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
-    final AppSpacing spacing = AppSpacing.of(context);
     final AppColors colors = AppColors.of(context);
+    final AppSpacing spacing = AppSpacing.of(context);
     final type = AppTypography.of(context);
 
-    return Row(
-      children: <Widget>[
-        Container(
-          padding: EdgeInsets.all(spacing.xs),
-          decoration: BoxDecoration(
-            color: tone.container(colors),
-            borderRadius: AppShapes.of(context).controlRadius,
-          ),
-          child: Icon(
-            icon,
-            size: 18,
-            color: tone.onContainer(colors),
-          ),
+    return Semantics(
+      container: true,
+      label: '$label: $value',
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              value,
+              style: AppTypography.money(
+                context,
+                size: 22,
+                weight: FontWeight.w800,
+              ).copyWith(color: tone.color(colors)),
+            ),
+            SizedBox(height: spacing.xxs),
+            Text(
+              label,
+              style: type.labelSmall?.copyWith(color: colors.onSurfaceMuted),
+            ),
+          ],
         ),
-        SizedBox(width: spacing.md),
-        Expanded(
-          child: Text(
-            label,
-            style: type.bodyMedium,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const Spacer(),
-        Text(
-          value,
-          style: AppTypography.money(
-            context,
-            size: 20,
-            weight: FontWeight.w800,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

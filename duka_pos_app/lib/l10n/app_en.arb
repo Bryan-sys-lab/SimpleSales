@@ -280,6 +280,12 @@
   "sellSaleNotRecordedNothingCharged": "Couldn't record the sale. No payment was sent. Check stock and try again.",
   "sellCostPoolUnavailable": "Sale not recorded. The linked cost pool does not have enough remaining cost. Check its balance, then try again.",
   "sellCostPoolNeedsUnitCost": "Add a unit cost to this item before selling it through its linked cost pool.",
+  "sellItemNeedsCost": "Add a cost to {item} before selling it in this profile.",
+  "@sellItemNeedsCost": {
+    "placeholders": {
+      "item": {}
+    }
+  },
   "sellTileCostPoolBalance": "Cost group available: {amount}",
   "sellTileStockAndCostPool": "{quantity} in stock · cost group {amount}",
   "sellSaleTotalLabel": "Sale total: {amount}",
@@ -539,6 +545,11 @@
   "supportFileRequestLabel": "What would you like?",
   "supportRequestHint": "Describe the feature — what it should do, and when you would use it.",
   "supportFileRequestAction": "File request",
+  "supportUploadDisclosure": "When connected, submitting a new ticket or request sends its title and description to authorized SimpleSales administrators. Entries saved before this update stay on this phone.",
+  "supportUploadPending": "Your submissions are saved on this phone and are waiting to reach administrators.",
+  "supportUploadFailed": "Could not send submissions. They remain saved on this phone.",
+  "supportUploadRetry": "Retry upload",
+  "supportUploadInProgress": "Sending…",
   "supportDescriptionLabel": "Description",
   "supportDescriptionHint": "More detail helps us fix it faster.",
   "settingsCashMethod": "Cash",
@@ -1250,6 +1261,7 @@
   "sellCreditPickCustomer": "Who takes this on account?",
   "sellCreditOverLimit": "{name} would owe {total}.",
   "sellCreditOverLimitAsk": "{name} would owe {total}.",
+  "sellCreditLimitWarningTitle": "Customer is over the credit limit",
   "customerAddInlineAction": "Add a new customer",
   "customerSavedTitle": "Customer saved",
   "customerAddedMessage": "The customer is on the list.",
@@ -1886,6 +1898,8 @@
   "openCostGroupsNewGroup": "New cost group",
   "openCostGroupsInvested": "Invested",
   "openCostGroupsRecovered": "Recovered",
+  "openCostGroupsProfit": "Profit",
+  "openCostGroupsWrittenOff": "Written off",
   "openCostGroupsRemaining": "Remaining",
   "openCostGroupsHasRemaining": "Unallocated",
   "openCostGroupsFullyAllocated": "Fully allocated",

@@ -903,7 +903,9 @@ class _InventoryScreenState extends State<InventoryScreen>
         InventoryFilter.counted => p.unit == ProductUnit.each,
         InventoryFilter.measured =>
           p.unit == ProductUnit.kilogram || p.unit == ProductUnit.litre,
-        InventoryFilter.low => p.stockQty > 0 && p.stockQty <= p.reorderLevel,
+        InventoryFilter.low => p.costPoolId == null &&
+            p.stockQty > 0 &&
+            p.stockQty <= p.reorderLevel,
         InventoryFilter.out => p.isOutOfStock,
       };
       return matchesQuery && matchesFilter;
@@ -3473,7 +3475,7 @@ class ProductEditorState extends State<ProductEditor> {
       // report — keep selling at the old price until the next auto-sync, which
       // is up to six hours away. Best effort: a failed push is retried by the
       // next bulk sync, and must not turn a local save into an error.
-      unawaited(_pushProductInBackground(product));
+      BackendService.syncProductToBackendInBackground(productId);
     } on StateError catch (error) {
       // A staged barcode clash names itself, because it is the owner's code that
       // is already spoken for and the message has to say by whom.
@@ -3483,19 +3485,6 @@ class ProductEditorState extends State<ProductEditor> {
         setState(
             () => _error = AppLocalizations.of(context).inventorySaveFailed);
       }
-    }
-  }
-
-  static Future<void> _pushProductInBackground(Product saved) async {
-    try {
-      if (saved.id == null) return;
-      // `saved` already carries the id (checked above) and any remote_id that
-      // was assigned during the save — re-reading the whole catalogue to find
-      // the same row is a full-table scan on every product save.
-      await BackendService.syncProductToBackend(saved);
-    } catch (_) {
-      // Offline, unlinked or the backend rejected it: the bulk auto-sync path
-      // will pick the change up. Never block the local save on the network.
     }
   }
 

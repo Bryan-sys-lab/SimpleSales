@@ -11,6 +11,7 @@ import 'receive_stock_sheet.dart';
 import '../profile/shop_profile.dart';
 import '../routing/routes.dart';
 import '../services/app_state.dart';
+import '../services/backend_service.dart';
 import '../services/roles.dart';
 import '../theme/app_spacing.dart';
 import '../utils/money.dart';
@@ -248,7 +249,8 @@ class OpenDashboardScreen extends StatelessWidget {
       unit: ProductUnit.parse(result['unit'] as String?),
       updatedAt: DateTime.now().toIso8601String(),
     );
-    await DatabaseHelper.instance.upsertProduct(product);
+    final productId = await DatabaseHelper.instance.upsertProduct(product);
+    BackendService.syncProductToBackendInBackground(productId);
     if (!context.mounted) return;
     await onRefresh();
     if (!context.mounted) return;
@@ -316,6 +318,8 @@ class _OpenCostSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final invested = Money.fromMinor(data.openCostInvestedMinor);
     final recovered = Money.fromMinor(data.openCostRecoveredMinor);
+    final profit = Money.fromMinor(data.openCostProfitMinor);
+    final writtenOff = Money.fromMinor(data.openCostWrittenOffMinor);
     return DashboardPanel(
       title: 'Cost of Goods',
       trailing: ActionChip(
@@ -330,7 +334,14 @@ class _OpenCostSummary extends StatelessWidget {
           Text('${data.openCostPoolCount} open pools'),
           Text('Invested ${formatMoney(invested)}'),
           Text('Recovered ${formatMoney(recovered)}'),
-          Text('Remaining ${formatMoney(invested - recovered)}'),
+          Text(
+            '${AppLocalizations.of(context).openCostGroupsProfit} '
+            '${formatMoney(profit)}',
+          ),
+          Text(
+            '${AppLocalizations.of(context).openCostGroupsRemaining} '
+            '${formatMoney(Money.fromMinor((invested.minorUnits - recovered.minorUnits - writtenOff.minorUnits).clamp(0, 0x7fffffffffffffff).toInt()))}',
+          ),
         ],
       ),
     );

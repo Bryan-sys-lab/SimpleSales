@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:duka_pos/services/backend_service.dart';
 import 'package:duka_pos/models/models.dart';
 import 'package:duka_pos/utils/money.dart';
@@ -12,6 +13,23 @@ void main() {
   group('Backend Service Tests', () {
     test('Backend URL is configured', () {
       expect(BackendService.backendUrl, isNotEmpty);
+    });
+
+    test('commercial contribution upload fails without an active tenant',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await expectLater(
+        BackendService.submitCommercialContributionBatch(
+          <String, dynamic>{},
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('active backend tenant'),
+          ),
+        ),
+      );
     });
 
     test('external presigned storage origins are not treated as API calls', () {

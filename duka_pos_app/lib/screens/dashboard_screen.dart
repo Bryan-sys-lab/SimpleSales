@@ -252,10 +252,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           : await db.creditSummary();
 
       if (!_current(serial, session, appState,
-          workspace: workspace,
-          profile: profile,
-          staff: staff,
-          role: role)) {
+          workspace: workspace, profile: profile, staff: staff, role: role)) {
         return;
       }
       if (products.isEmpty && !totalsAll.hasSales) {
@@ -265,10 +262,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         // Re-checked: the greeting below reads the session again, and the read
         // that follows it is enough time for an idle sign-out to land.
         if (!_current(serial, session, appState,
-            workspace: workspace,
-            profile: profile,
-            staff: staff,
-            role: role)) {
+            workspace: workspace, profile: profile, staff: staff, role: role)) {
           return;
         }
         final String scopeLabel = _scopeLabel(l10n, ownOnly: ownOnly);
@@ -304,10 +298,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (shift == null) return;
         final Money expected = await db.expectedTillBalance(shift);
         if (!_current(serial, session, appState,
-            workspace: workspace,
-            profile: profile,
-            staff: staff,
-            role: role)) {
+            workspace: workspace, profile: profile, staff: staff, role: role)) {
           return;
         }
         final DashboardReady? ready = _state as DashboardReady?;
@@ -376,15 +367,21 @@ class _DashboardScreenState extends State<DashboardScreen>
         0,
         (sum, pool) => sum + ((pool['recovered_minor'] as num?)?.toInt() ?? 0),
       );
+      final int poolProfit = pools.fold<int>(
+        0,
+        (sum, pool) => sum + ((pool['profit_minor'] as num?)?.toInt() ?? 0),
+      );
+      final int poolWrittenOff = pools.fold<int>(
+        0,
+        (sum, pool) =>
+            sum + ((pool['written_off_minor'] as num?)?.toInt() ?? 0),
+      );
 
       // Every session read from here on — the scope label and the greeting —
       // is behind the guard, so a sign-out that landed during the batch above
       // cannot flavour the figures it finally leaves on screen.
       if (!_current(serial, session, appState,
-          workspace: workspace,
-          profile: profile,
-          staff: staff,
-          role: role)) {
+          workspace: workspace, profile: profile, staff: staff, role: role)) {
         return;
       }
       final String scopeLabel =
@@ -417,18 +414,17 @@ class _DashboardScreenState extends State<DashboardScreen>
               .length,
           openCostInvestedMinor: poolInvested,
           openCostRecoveredMinor: poolRecovered,
+          openCostProfitMinor: poolProfit,
+          openCostWrittenOffMinor: poolWrittenOff,
         );
       });
 
       if (shift == null) return;
       final Money expected = await db.expectedTillBalance(shift);
       if (!_current(serial, session, appState,
-          workspace: workspace,
-          profile: profile,
-          staff: staff,
-            role: role)) {
-          return;
-        }
+          workspace: workspace, profile: profile, staff: staff, role: role)) {
+        return;
+      }
       final DashboardReady? ready = _state as DashboardReady?;
       if (ready == null || ready.openShift?.id != shift.id) return;
       setState(() => _state = DashboardReady(
@@ -453,13 +449,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             openCostPoolCount: ready.openCostPoolCount,
             openCostInvestedMinor: ready.openCostInvestedMinor,
             openCostRecoveredMinor: ready.openCostRecoveredMinor,
+            openCostProfitMinor: ready.openCostProfitMinor,
+            openCostWrittenOffMinor: ready.openCostWrittenOffMinor,
           ));
     } catch (_) {
       if (!_current(serial, session, appState,
-          workspace: workspace,
-          profile: profile,
-          staff: staff,
-          role: role)) {
+          workspace: workspace, profile: profile, staff: staff, role: role)) {
         return;
       }
       setState(() {

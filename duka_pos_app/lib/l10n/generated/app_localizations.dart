@@ -1780,6 +1780,12 @@ abstract class AppLocalizations {
   /// **'Add a unit cost to this item before selling it through its linked cost pool.'**
   String get sellCostPoolNeedsUnitCost;
 
+  /// No description provided for @sellItemNeedsCost.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a cost to {item} before selling it in this profile.'**
+  String sellItemNeedsCost(Object item);
+
   /// No description provided for @sellTileCostPoolBalance.
   ///
   /// In en, this message translates to:
@@ -3273,6 +3279,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'File request'**
   String get supportFileRequestAction;
+
+  /// No description provided for @supportUploadDisclosure.
+  ///
+  /// In en, this message translates to:
+  /// **'When connected, submitting a new ticket or request sends its title and description to authorized SimpleSales administrators. Entries saved before this update stay on this phone.'**
+  String get supportUploadDisclosure;
+
+  /// No description provided for @supportUploadPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Your submissions are saved on this phone and are waiting to reach administrators.'**
+  String get supportUploadPending;
+
+  /// No description provided for @supportUploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send submissions. They remain saved on this phone.'**
+  String get supportUploadFailed;
+
+  /// No description provided for @supportUploadRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry upload'**
+  String get supportUploadRetry;
+
+  /// No description provided for @supportUploadInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get supportUploadInProgress;
 
   /// No description provided for @supportDescriptionLabel.
   ///
@@ -6805,6 +6841,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{name} would owe {total}.'**
   String sellCreditOverLimitAsk(Object name, Object total);
+
+  /// No description provided for @sellCreditLimitWarningTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer is over the credit limit'**
+  String get sellCreditLimitWarningTitle;
 
   /// No description provided for @customerAddInlineAction.
   ///
@@ -10565,6 +10607,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Recovered'**
   String get openCostGroupsRecovered;
+
+  /// No description provided for @openCostGroupsProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Profit'**
+  String get openCostGroupsProfit;
+
+  /// No description provided for @openCostGroupsWrittenOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Written off'**
+  String get openCostGroupsWrittenOff;
 
   /// No description provided for @openCostGroupsRemaining.
   ///

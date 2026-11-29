@@ -207,7 +207,8 @@ int inventoryStockValueMinor({
     if (pool == null) continue;
     final invested = (pool['invested_minor'] as num?)?.toInt() ?? 0;
     final recovered = (pool['recovered_minor'] as num?)?.toInt() ?? 0;
-    totalMinor += math.max(0, invested - recovered);
+    final writtenOff = (pool['written_off_minor'] as num?)?.toInt() ?? 0;
+    totalMinor += math.max(0, invested - recovered - writtenOff);
   }
   return totalMinor;
 }
@@ -366,8 +367,9 @@ class DrinkTankLevel {
 
   Money get costInvested => Money.fromMinor(costInvestedMinor);
 
-  double get fillPercent =>
-      capacityLitres <= 0 ? 0 : (litresRemaining / capacityLitres).clamp(0.0, 1.0);
+  double get fillPercent => capacityLitres <= 0
+      ? 0
+      : (litresRemaining / capacityLitres).clamp(0.0, 1.0);
 }
 
 CostCoverage costCoverageFor(
@@ -382,12 +384,15 @@ CostCoverage costCoverageFor(
   var covered = 0;
   for (final row in sales) {
     total += row.revenueMinor;
-    if ((byId[row.productId]?.costPrice.minorUnits ?? 0) > 0) {
+    final Product? product = byId[row.productId];
+    if (product != null &&
+        (product.costPoolId != null || product.costPrice.minorUnits > 0)) {
       covered += row.revenueMinor;
     }
   }
   final missing = products
-      .where((product) => product.costPrice.minorUnits <= 0)
+      .where((product) =>
+          product.costPoolId == null && product.costPrice.minorUnits <= 0)
       .toList()
     ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   return CostCoverage(

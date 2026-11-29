@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
-import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -15,7 +13,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../db/database_helper.dart';
 import '../profile/shop_profile.dart';
 import '../profile/business_context_editor.dart';
-import '../profile/commercial_consent.dart';
 import '../services/backend_service.dart';
 import '../services/identity_service.dart';
 import '../profile/profile_navigation.dart';
@@ -2205,6 +2202,9 @@ class _SettingsScreenState extends State<SettingsScreen>
           },
         ),
       );
+      if (result.products > 0) {
+        BackendService.syncProductsToBackendInBackground();
+      }
       if (!mounted) return;
       if (!mounted) return;
       final refused = result.refusedBarcodes;
@@ -2484,115 +2484,13 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
   }
 
-  Future<void> _editCommercialConsent() async {
-    final active =
-        await DatabaseHelper.instance.getActiveCommercialConsentGrant();
-    if (!mounted) return;
-    final selected = <String>{...active?.scopes ?? const <String>[]};
-    final consent = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Commercial market intelligence'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'This is optional and separate from owner backup, telemetry, '
-                    'checkout and normal POS operation. Choose only the scopes '
-                    'you understand. Direct customer, supplier, staff, owner '
-                    'identity and receipt data are excluded.',
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Recipients may include approved research bodies, NGOs, '
-                    'manufacturers and distributors. They receive licensed '
-                    'aggregates, subject to partner agreements and suppression.',
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Collection is currently disabled by policy. Saving a grant '
-                    'records your choice for testing and evidence, but does not '
-                    'enable production upload.',
-                  ),
-                  const SizedBox(height: 12),
-                  for (final scope in CommercialConsentGrant.allowedScopes)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: selected.contains(scope),
-                      title: Text(scope.replaceAll('_', ' ')),
-                      onChanged: (checked) => setDialogState(() {
-                        if (checked == true) {
-                          selected.add(scope);
-                        } else {
-                          selected.remove(scope);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop('cancel'),
-              child: const Text('Cancel'),
-            ),
-            if (active != null)
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop('withdraw'),
-                child: const Text('Withdraw all'),
-              ),
-            FilledButton(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => Navigator.of(dialogContext).pop('save'),
-              child: const Text('Save grant'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (consent == null || consent == 'cancel' || !mounted) return;
+  Future<void> _stopCommercialDataSharing() async {
     try {
-      if (consent == 'withdraw') {
-        await BackendService.withdrawCommercialConsentGrant();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Commercial consent withdrawn.')),
-          );
-        }
-        return;
-      }
-      final package = await PackageInfo.fromPlatform();
-      final notice = 'SimpleSales commercial market intelligence '
-          'purpose; approved aggregate scopes; recipient classes; '
-          'suppression; retention; withdrawal.';
-      final grant = CommercialConsentGrant(
-        grantUuid: CommercialConsentGrant.createGrantUuid(),
-        status: 'active',
-        scopes: selected.toList()..sort(),
-        noticeVersion: 'commercial-notice-v1-draft',
-        noticeDigest:
-            'sha256:${sha256.convert(utf8.encode(notice)).toString()}',
-        schemaVersion: 'commercial-contribution-v1',
-        dictionaryVersion: 'duka-pos-data-dictionary-v2',
-        appVersion: '${package.version}+${package.buildNumber}',
-        captureMethod: 'in_app_affirmative',
-        authorityEvidence: 'owner',
-        effectiveAtUtc: DateTime.now().toUtc().toIso8601String(),
-      );
-      await DatabaseHelper.instance.saveCommercialConsentGrant(grant);
-      await BackendService.syncCommercialConsentGrant(grant);
+      await BackendService.withdrawCommercialConsentGrant();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
-              'Consent grant recorded. Commercial collection remains disabled.',
-            ),
+            content: Text('Commercial data sharing has been stopped.'),
           ),
         );
       }
@@ -2600,7 +2498,10 @@ class _SettingsScreenState extends State<SettingsScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('Could not update commercial consent: $error')),
+            content: Text(
+              'Sharing is stopped on this device; the server update will retry: $error',
+            ),
+          ),
         );
       }
     }
@@ -2896,7 +2797,8 @@ class _SettingsScreenState extends State<SettingsScreen>
       onManageShops: _manageShops,
       onChangeBusinessProfile: ownerSession ? _changeBusinessProfile : null,
       onEditBusinessContext: ownerSession ? _editBusinessContext : null,
-      onEditCommercialConsent: ownerSession ? _editCommercialConsent : null,
+      onStopCommercialDataSharing:
+          ownerSession ? _stopCommercialDataSharing : null,
       onOpenPortfolio: () => context.push(Routes.portfolio),
       onOpenActivity: () => context.push(Routes.activity),
       onOpenIncomingPayments: () => context.push(Routes.incomingPayments),
@@ -3090,7 +2992,7 @@ class SettingsPanel extends StatelessWidget {
     required this.onManageShops,
     this.onChangeBusinessProfile,
     this.onEditBusinessContext,
-    this.onEditCommercialConsent,
+    this.onStopCommercialDataSharing,
     required this.onOpenPortfolio,
     required this.onOpenActivity,
   });
@@ -3206,7 +3108,7 @@ class SettingsPanel extends StatelessWidget {
   final Future<void> Function() onManageShops;
   final Future<void> Function()? onChangeBusinessProfile;
   final Future<void> Function()? onEditBusinessContext;
-  final Future<void> Function()? onEditCommercialConsent;
+  final Future<void> Function()? onStopCommercialDataSharing;
   final VoidCallback onOpenPortfolio;
   final VoidCallback onOpenActivity;
 
@@ -3245,7 +3147,7 @@ class SettingsPanel extends StatelessWidget {
           onManage: onManageShops,
           onChangeProfile: onChangeBusinessProfile,
           onEditBusinessContext: onEditBusinessContext,
-          onEditCommercialConsent: onEditCommercialConsent,
+          onStopCommercialDataSharing: onStopCommercialDataSharing,
           onOpenPortfolio: onOpenPortfolio,
           onOpenActivity: onOpenActivity,
         ),
@@ -4232,7 +4134,7 @@ class _ShopsPanel extends StatelessWidget {
     required this.onManage,
     this.onChangeProfile,
     this.onEditBusinessContext,
-    this.onEditCommercialConsent,
+    this.onStopCommercialDataSharing,
     required this.onOpenPortfolio,
     required this.onOpenActivity,
   });
@@ -4241,7 +4143,7 @@ class _ShopsPanel extends StatelessWidget {
   final Future<void> Function() onManage;
   final Future<void> Function()? onChangeProfile;
   final Future<void> Function()? onEditBusinessContext;
-  final Future<void> Function()? onEditCommercialConsent;
+  final Future<void> Function()? onStopCommercialDataSharing;
   final VoidCallback onOpenPortfolio;
   final VoidCallback onOpenActivity;
 
@@ -4287,12 +4189,12 @@ class _ShopsPanel extends StatelessWidget {
               subtitle: 'Activity and optional shop details',
               onTap: () => onEditBusinessContext!(),
             ),
-          if (onEditCommercialConsent != null)
+          if (onStopCommercialDataSharing != null)
             SettingsNavRow(
               icon: Icons.verified_user_outlined,
-              title: 'Market intelligence consent',
-              subtitle: 'Optional scopes; currently disabled',
-              onTap: () => onEditCommercialConsent!(),
+              title: 'Stop commercial data sharing',
+              subtitle: 'Stops future uploads and withdraws queued batches',
+              onTap: () => onStopCommercialDataSharing!(),
             ),
           SettingsNavRow(
             icon: Icons.add_business_outlined,

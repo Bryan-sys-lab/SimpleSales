@@ -842,6 +842,25 @@ class BackendService {
     );
   }
 
+  /// Uploads support items explicitly submitted by a shop user.
+  ///
+  /// The client IDs make retries idempotent; the backend derives tenant scope
+  /// from the authenticated session and returns the IDs it accepted.
+  static Future<Set<String>> postSupportItems(
+      List<Map<String, dynamic>> items) async {
+    if (items.isEmpty) return <String>{};
+    await ensureInitialized();
+    final response = await _dio.post<Map<String, dynamic>>(
+      '$backendUrl/telemetry/support',
+      data: <String, dynamic>{'items': items},
+    );
+    final acceptedIds = response.data?['acceptedIds'];
+    if (acceptedIds is! List) {
+      throw StateError('Support upload response omitted accepted item IDs');
+    }
+    return acceptedIds.whereType<String>().toSet();
+  }
+
   static Future<void> ensureInitialized() async {
     if (_initialized) return;
 
@@ -2629,30 +2648,79 @@ class BackendService {
     await ensureInitialized();
     if (await tenantId == null) return;
     grant.validate();
-    await _dio.put('$backendUrl/tenant/commercial-consent', data: {
+    final response =
+        await _dio.put('$backendUrl/tenant/commercial-consent', data: {
       'scopes': grant.scopes,
       'noticeVersion': grant.noticeVersion,
       'noticeDigest': grant.noticeDigest,
-      'termsVersion': null,
+      'termsVersion': CommercialConsentGrant.currentTermsPrivacyVersion,
       'schemaVersion': grant.schemaVersion,
       'dictionaryVersion': grant.dictionaryVersion,
       'appVersion': grant.appVersion,
       'captureMethod': grant.captureMethod,
       'authorityEvidence': grant.authorityEvidence,
     });
+    final responseData = response.data as Map<String, dynamic>? ?? const {};
+    final serverGrant = responseData['grant'];
+    if (serverGrant is Map<String, dynamic>) {
+      final effectiveAt = serverGrant['effectiveAt'] as String?;
+      if (effectiveAt != null) {
+        await DatabaseHelper.instance.setCommercialConsentGrantEffectiveAt(
+          grant.grantUuid,
+          DateTime.parse(effectiveAt).toUtc().toIso8601String(),
+        );
+      }
+    }
+    await DatabaseHelper.instance
+        .markCommercialConsentGrantSynced(grant.grantUuid);
+  }
+
+  static Future<bool> retryPendingCommercialConsentGrant() async {
+    await ensureInitialized();
+    if (await tenantId == null) return false;
+    final grant =
+        await DatabaseHelper.instance.getPendingCommercialConsentGrant();
+    if (grant == null) return false;
+    await syncCommercialConsentGrant(grant);
+    return true;
   }
 
   static Future<void> withdrawCommercialConsentGrant() async {
     await ensureInitialized();
+    final withdrawnAtUtc =
+        await DatabaseHelper.instance.withdrawCommercialConsentGrants();
     if (await tenantId == null) return;
-    await DatabaseHelper.instance.withdrawCommercialConsentGrants();
-    await _dio.post('$backendUrl/tenant/commercial-consent/withdraw');
+    await _dio.post(
+      '$backendUrl/tenant/commercial-consent/withdraw',
+      data: {'withdrawnAtUtc': withdrawnAtUtc},
+    );
+    await DatabaseHelper.instance
+        .markCommercialConsentWithdrawalsSynced(withdrawnAtUtc);
+  }
+
+  static Future<bool> retryPendingCommercialConsentWithdrawal() async {
+    await ensureInitialized();
+    if (await tenantId == null) return false;
+    final withdrawnAtUtc =
+        await DatabaseHelper.instance.getPendingCommercialConsentWithdrawal();
+    if (withdrawnAtUtc == null) return false;
+    await _dio.post(
+      '$backendUrl/tenant/commercial-consent/withdraw',
+      data: {'withdrawnAtUtc': withdrawnAtUtc},
+    );
+    await DatabaseHelper.instance
+        .markCommercialConsentWithdrawalsSynced(withdrawnAtUtc);
+    return true;
   }
 
   static Future<void> submitCommercialContributionBatch(
       Map<String, dynamic> batch) async {
     await ensureInitialized();
-    if (await tenantId == null) return;
+    if (await tenantId == null) {
+      throw StateError(
+        'Commercial contribution upload requires an active backend tenant.',
+      );
+    }
     await _dio.post(
       '$backendUrl/tenant/commercial-contributions/batches',
       data: batch,
@@ -2971,11 +3039,10 @@ class BackendService {
     if (product.id == null) return;
     // The same scope check the bulk syncs carry.
     //
-    // This path is the single-row one, taken on EVERY product save
-    // (`inventory_screen._pushProductInBackground`), so it was the busiest
+    // This single-row path runs after every product save, so it was the busiest
     // unguarded write in the app: a price edited after a relink posted a
-    // `remote_id` minted under the previous tenant, and its `catch (_)` in the
-    // caller swallowed the result, so the cross-tenant write was silent.
+    // `remote_id` minted under the previous tenant, and the caller swallowed
+    // the result, so the cross-tenant write was silent.
     await _assertRowsInScope();
     final deviceId = await _syncDeviceId();
     final verifiedGtins = await DatabaseHelper.instance
@@ -3002,6 +3069,41 @@ class BackendService {
       if (remoteId is String && remoteId.isNotEmpty) {
         await DatabaseHelper.instance.setProductRemoteId(product.id!, remoteId);
       }
+    }
+  }
+
+  /// Pushes one locally saved product, and its variants, without blocking the
+  /// local save. The row is re-read by its generated local ID so newly-created
+  /// products always carry the ID assigned by SQLite.
+  static void syncProductToBackendInBackground(int productId) {
+    unawaited(_syncProductToBackendBestEffort(productId));
+  }
+
+  static Future<void> _syncProductToBackendBestEffort(int productId) async {
+    try {
+      final product = await DatabaseHelper.instance.getProductById(productId);
+      if (product == null) return;
+      await syncProductToBackend(product);
+      await syncVariantsToBackend(productId: productId);
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Best-effort product sync failed: $error\n$stackTrace',
+      );
+    }
+  }
+
+  /// Starts a full catalogue upload after an import has committed locally.
+  static void syncProductsToBackendInBackground() {
+    unawaited(_syncProductsToBackendBestEffort());
+  }
+
+  static Future<void> _syncProductsToBackendBestEffort() async {
+    try {
+      await syncProductsToBackend();
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Best-effort catalogue sync failed: $error\n$stackTrace',
+      );
     }
   }
 
@@ -3082,18 +3184,30 @@ class BackendService {
   /// Variants are the per-size/colour rows under a parent product. Without this
   /// domain, another till cannot browse or sell the current Fashion variant
   /// catalogue even though parent products sync fine.
-  static Future<void> syncVariantsToBackend() async {
+  static Future<void> syncVariantsToBackend({int? productId}) async {
     await ensureInitialized();
     final tid = await tenantId;
     if (tid == null) return;
 
-    await _assertRowsInScope();
-
-    final variants = await DatabaseHelper.instance.getAllVariants();
+    final variants = productId == null
+        ? await DatabaseHelper.instance.getAllVariants()
+        : await DatabaseHelper.instance
+            .getVariants(productId, activeOnly: false);
     if (variants.isEmpty) return;
 
+    await _assertRowsInScope();
+
     final deviceId = await _syncDeviceId();
-    final productRemoteIds = await _productRemoteIds();
+    final Map<int, String> productRemoteIds;
+    if (productId == null) {
+      productRemoteIds = await _productRemoteIds();
+    } else {
+      final product = await DatabaseHelper.instance.getProductById(productId);
+      final remoteId = product?.remoteId;
+      productRemoteIds = remoteId == null
+          ? <int, String>{}
+          : <int, String>{productId: remoteId};
+    }
     final uploadable = variantsReadyForSync(variants, productRemoteIds);
     // Product sync establishes the parent IDs first. Keep variants pending
     // when that catalogue write has not completed instead of posting a local
@@ -3181,7 +3295,8 @@ class BackendService {
     if (tid == null) return;
     await _assertRowsInScope();
 
-    final pools = await DatabaseHelper.instance.getCostPools();
+    final pools =
+        await DatabaseHelper.instance.getCostPools(includeCancelled: true);
     if (pools.isEmpty) return;
 
     final deviceId = await _syncDeviceId();
@@ -3196,6 +3311,9 @@ class BackendService {
           'poolType': costPoolTypeForSync(p['pool_type'] as String? ?? 'lot'),
           'investedMinor': p['invested_minor'],
           'recoveredMinor': p['recovered_minor'],
+          'profitMinor': p['profit_minor'],
+          'writtenOffMinor': p['written_off_minor'],
+          'remainingQuantityMicrounits': p['remaining_quantity_microunits'],
           'status': p['status'],
           'createdAt': p['created_at'],
           'syncKey': '$deviceId:pool:${p['id']}',
@@ -3384,12 +3502,29 @@ class BackendService {
           await DatabaseHelper.instance.getSalePaymentsForSales(
         sales.where((s) => s.id != null).map((s) => s.id!).toList(),
       );
+      final poolAllocationRows =
+          await DatabaseHelper.instance.getSalePoolAllocationLinesForSales(
+        sales.where((s) => s.id != null).map((s) => s.id!).toList(),
+      );
+      final poolAllocationRowsBySale = <int, List<Map<String, dynamic>>>{};
+      for (final row in poolAllocationRows) {
+        final saleId = (row['sale_id'] as num).toInt();
+        (poolAllocationRowsBySale[saleId] ??= <Map<String, dynamic>>[])
+            .add(row);
+      }
       final payloads = <Map<String, dynamic>>[];
       for (final Sale sale in sales) {
         final tenders = sale.id == null
             ? const <SalePayment>[]
             : (paymentsBySale[sale.id!] ?? const <SalePayment>[]);
-        payloads.add(_salePayload(sale, remotes, deviceId, tenders));
+        final poolAllocations = sale.id == null
+            ? const <Map<String, dynamic>>[]
+            : _poolAllocationsPayload(
+                poolAllocationRowsBySale[sale.id!] ??
+                    const <Map<String, dynamic>>[],
+              );
+        payloads.add(
+            _salePayload(sale, remotes, deviceId, tenders, poolAllocations));
       }
       final response = await _dio.post('$backendUrl/sales/sync', data: {
         'sales': payloads,
@@ -3424,6 +3559,23 @@ class BackendService {
         debugPrint('Sales held for stock review: ${conflicts.length}');
       }
       if (confirmed.isEmpty || sales.length < 500) return;
+    }
+  }
+
+  /// Starts an upload after a sale has been committed locally.
+  ///
+  /// The local ledger remains authoritative for checkout; failures leave the
+  /// sale queued for the normal sync cycle and are logged for diagnosis.
+  static void syncSalesToBackendInBackground() {
+    unawaited(_syncSalesToBackendBestEffort());
+  }
+
+  static Future<void> _syncSalesToBackendBestEffort() async {
+    try {
+      await syncSalesToBackend();
+    } catch (error, stackTrace) {
+      debugPrint(
+          'Sales upload deferred until the next sync: $error\n$stackTrace');
     }
   }
 
@@ -3766,6 +3918,7 @@ class BackendService {
     Map<int, String> productRemoteIds,
     String deviceId,
     List<SalePayment> tenders,
+    List<Map<String, dynamic>> poolAllocations,
   ) =>
       {
         'localId': sale.id,
@@ -3782,6 +3935,7 @@ class BackendService {
         'amountTendered': sale.amountTendered.minorUnits,
         'changeGiven': sale.changeGiven.minorUnits,
         'createdAt': sale.createdAt,
+        if (poolAllocations.isNotEmpty) 'poolAllocations': poolAllocations,
         if (tenders.isNotEmpty)
           'tenders': tenders
               .map((SalePayment tender) => <String, dynamic>{
@@ -3816,6 +3970,45 @@ class BackendService {
                 })
             .toList(),
       };
+
+  static List<Map<String, dynamic>> _poolAllocationsPayload(
+    List<Map<String, dynamic>> rows,
+  ) {
+    final byPool = <String, List<Map<String, dynamic>>>{};
+    for (final row in rows) {
+      final poolUuid = row['pool_uuid'] as String;
+      (byPool[poolUuid] ??= <Map<String, dynamic>>[]).add(row);
+    }
+
+    return byPool.entries.map((entry) {
+      final lines = entry.value.map((row) {
+        int value(String key) => (row[key] as num?)?.toInt() ?? 0;
+        return <String, dynamic>{
+          if (row['sale_item_local_id'] is num)
+            'saleItemLocalId': value('sale_item_local_id'),
+          'amountMinor': value('amount_minor'),
+          'proceedsMinor': value('proceeds_minor'),
+          'recoveryMinor': value('recovery_minor'),
+          'profitMinor': value('profit_minor'),
+          'quantityMicrounits': value('quantity_microunits'),
+          'poolQuantityMicrounits': value('pool_quantity_microunits'),
+        };
+      }).toList();
+      int total(String key) => lines.fold<int>(
+            0,
+            (sum, line) => sum + (line[key] as int),
+          );
+      return <String, dynamic>{
+        'poolUuid': entry.key,
+        'amountMinor': total('amountMinor'),
+        'proceedsMinor': total('proceedsMinor'),
+        'recoveryMinor': total('recoveryMinor'),
+        'profitMinor': total('profitMinor'),
+        'quantityMicrounits': total('quantityMicrounits'),
+        'lineAllocations': lines,
+      };
+    }).toList();
+  }
 
   /// Pushes the till's drawers to the server.
   ///
@@ -4122,6 +4315,10 @@ class BackendService {
           continue;
         }
         try {
+          final poolReversals = entry.id == null
+              ? const <Map<String, dynamic>>[]
+              : await DatabaseHelper.instance
+                  .getCostPoolAllocationReversalsForReturn(entry.id!);
           final response = await _dio.post('$backendUrl/returns', data: {
             'localId': entry.id,
             'deviceId': deviceId,
@@ -4143,6 +4340,22 @@ class BackendService {
                       'reference': allocation.reference,
                     })
                 .toList(),
+            if (poolReversals.isNotEmpty)
+              'poolReversals': poolReversals
+                  .map((reversal) => <String, dynamic>{
+                        'poolUuid': reversal['pool_uuid'],
+                        'amountMinor':
+                            (reversal['amount_minor'] as num).toInt(),
+                        'proceedsMinor':
+                            (reversal['proceeds_minor'] as num).toInt(),
+                        'recoveryMinor':
+                            (reversal['recovery_minor'] as num).toInt(),
+                        'profitMinor':
+                            (reversal['profit_minor'] as num).toInt(),
+                        'quantityMicrounits':
+                            (reversal['quantity_microunits'] as num).toInt(),
+                      })
+                  .toList(),
             'items': entry.items
                 .map((SaleReturnItem item) => <String, dynamic>{
                       // Product row ids belong to this phone. The server and

@@ -287,6 +287,50 @@ class DatabaseHelper {
     );
   }
 
+  Future<int> adjustCostPoolInvestment({
+    required String uuid,
+    required int poolId,
+    required Money amount,
+    required bool increase,
+    required String paidFrom,
+    required String reason,
+  }) async {
+    final db = await database;
+    return db.transaction<int>((txn) =>
+        FinanceRepository.instance.adjustCostPoolInvestmentInTransaction(
+          txn,
+          uuid: uuid,
+          poolId: poolId,
+          amount: amount,
+          increase: increase,
+          paidFrom: paidFrom,
+          reason: reason,
+        ));
+  }
+
+  Future<int> adjustCostPoolQuantity({
+    required String uuid,
+    required int poolId,
+    required double quantity,
+    required bool increase,
+    required String reason,
+    required String staffName,
+    int? staffId,
+  }) async {
+    final db = await database;
+    return db.transaction<int>(
+        (txn) => FinanceRepository.instance.adjustCostPoolQuantityInTransaction(
+              txn,
+              uuid: uuid,
+              poolId: poolId,
+              quantity: quantity,
+              increase: increase,
+              reason: reason,
+              staffName: staffName,
+              staffId: staffId,
+            ));
+  }
+
   /// The file path a workspace's database lives at, computed using
   /// [DatabaseConfig.databaseFileName] (SHA-256) so filenames are
   /// collision-resistant — the same scheme [DatabaseManager] uses.
@@ -952,6 +996,118 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     if (oldVersion < 92) {
       await _createCommercialConsentGrantTable(db);
     }
+    if (oldVersion < 93) {
+      await _addColumnIfMissing(
+        db,
+        'cost_pools',
+        'remaining_quantity_microunits',
+        'INTEGER',
+      );
+      await _addColumnIfMissing(
+        db,
+        'sale_pool_allocations',
+        'quantity_microunits',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        'sale_pool_allocation_reversals',
+        'quantity_microunits',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _createCostPoolAccountingTables(db);
+    }
+    if (oldVersion < 94) {
+      await _addColumnIfMissing(
+        db,
+        'cost_pools',
+        'profit_minor',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        'cost_pools',
+        'written_off_minor',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      final costPoolColumns = await _columnsOf(db, 'cost_pools');
+      if (costPoolColumns.containsAll(<String>{
+        'written_off_minor',
+        'recovered_minor',
+      })) {
+        await db.execute('''
+          UPDATE cost_pools
+          SET written_off_minor = COALESCE((
+                SELECT SUM(cost_minor)
+                FROM cost_pool_quantity_adjustments
+                WHERE pool_id = cost_pools.id
+              ), 0),
+              recovered_minor = MAX(0, recovered_minor - COALESCE((
+                SELECT SUM(cost_minor)
+                FROM cost_pool_quantity_adjustments
+                WHERE pool_id = cost_pools.id
+              ), 0))
+        ''');
+      }
+      for (final table in <String>[
+        'sale_pool_allocations',
+        'sale_pool_allocation_reversals',
+        'sale_pool_allocation_lines',
+        'sale_pool_allocation_line_reversals',
+      ]) {
+        final columns = await _columnsOf(db, table);
+        if (columns.isEmpty) continue;
+        await _addColumnIfMissing(
+          db,
+          table,
+          'proceeds_minor',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await _addColumnIfMissing(
+          db,
+          table,
+          'recovery_minor',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        await _addColumnIfMissing(
+          db,
+          table,
+          'profit_minor',
+          'INTEGER NOT NULL DEFAULT 0',
+        );
+        if (columns.contains('amount_minor')) {
+          await db.execute(
+            'UPDATE $table SET recovery_minor = amount_minor '
+            'WHERE recovery_minor = 0 AND amount_minor > 0',
+          );
+        }
+        await db.execute(
+          'UPDATE $table SET proceeds_minor = recovery_minor + profit_minor '
+          'WHERE proceeds_minor = 0 AND '
+          '(recovery_minor > 0 OR profit_minor > 0)',
+        );
+      }
+    }
+    if (oldVersion < 95) {
+      await _addColumnIfMissing(
+        db,
+        'sale_pool_allocation_reversals',
+        'created_at',
+        "TEXT NOT NULL DEFAULT ''",
+      );
+      await _addColumnIfMissing(
+        db,
+        'sale_pool_allocation_line_reversals',
+        'restocked_quantity_microunits',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'UPDATE sale_pool_allocation_line_reversals '
+        'SET restocked_quantity_microunits = quantity_microunits '
+        'WHERE restocked_quantity_microunits = 0',
+      );
+      await _rebuildCostPoolAllocationReversals(db);
+    }
   }
 
   Future<void> _migrateCostPoolRecoveryReversals(Database db) async {
@@ -961,11 +1117,105 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       pool_id INTEGER NOT NULL,
       sale_id INTEGER NOT NULL,
       return_id INTEGER NOT NULL,
-      amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
       created_at TEXT NOT NULL,
       UNIQUE (pool_id, return_id),
       FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
     )''');
+  }
+
+  Future<void> _rebuildCostPoolAllocationReversals(Database db) async {
+    await db.execute(
+      'ALTER TABLE sale_pool_allocation_reversals '
+      'RENAME TO sale_pool_allocation_reversals_v94',
+    );
+    await db.execute('''CREATE TABLE sale_pool_allocation_reversals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pool_id INTEGER NOT NULL,
+      sale_id INTEGER NOT NULL,
+      return_id INTEGER NOT NULL,
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE (pool_id, return_id),
+      FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
+    )''');
+    await db.execute('''
+      INSERT INTO sale_pool_allocation_reversals (
+        id, pool_id, sale_id, return_id, amount_minor, proceeds_minor,
+        recovery_minor, profit_minor, quantity_microunits, created_at
+      )
+      SELECT id, pool_id, sale_id, return_id, amount_minor, proceeds_minor,
+        recovery_minor, profit_minor, quantity_microunits,
+        COALESCE(created_at, '')
+      FROM sale_pool_allocation_reversals_v94
+    ''');
+    await db.execute('DROP TABLE sale_pool_allocation_reversals_v94');
+  }
+
+  Future<void> _createCostPoolAccountingTables(DatabaseExecutor db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS sale_pool_allocation_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pool_id INTEGER NOT NULL,
+      sale_id INTEGER NOT NULL,
+      sale_item_id INTEGER NOT NULL,
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL CHECK (quantity_microunits > 0),
+      pool_quantity_microunits INTEGER NOT NULL
+        CHECK (pool_quantity_microunits >= 0),
+      created_at TEXT NOT NULL,
+      UNIQUE (pool_id, sale_item_id),
+      FOREIGN KEY (pool_id) REFERENCES cost_pools (id),
+      FOREIGN KEY (sale_id) REFERENCES sales (id),
+      FOREIGN KEY (sale_item_id) REFERENCES sale_items (id)
+    )''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS
+        sale_pool_allocation_line_reversals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      allocation_line_id INTEGER NOT NULL,
+      return_id INTEGER NOT NULL,
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL CHECK (quantity_microunits > 0),
+      restocked_quantity_microunits INTEGER NOT NULL DEFAULT 0
+        CHECK (restocked_quantity_microunits >= 0),
+      pool_quantity_microunits INTEGER NOT NULL
+        CHECK (pool_quantity_microunits >= 0),
+      created_at TEXT NOT NULL,
+      UNIQUE (allocation_line_id, return_id),
+      FOREIGN KEY (allocation_line_id)
+        REFERENCES sale_pool_allocation_lines (id)
+    )''');
+    await db
+        .execute('''CREATE TABLE IF NOT EXISTS cost_pool_quantity_adjustments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      pool_id INTEGER NOT NULL,
+      delta_quantity_microunits INTEGER NOT NULL
+        CHECK (delta_quantity_microunits != 0),
+      cost_minor INTEGER NOT NULL DEFAULT 0 CHECK (cost_minor >= 0),
+      reason TEXT NOT NULL,
+      staff_id INTEGER,
+      staff_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
+    )''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pool_allocation_lines_item '
+      'ON sale_pool_allocation_lines (sale_item_id, pool_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pool_quantity_adjustments_pool '
+      'ON cost_pool_quantity_adjustments (pool_id, created_at, id)',
+    );
   }
 
   Future<void> _migrateAnalyticsIndexes(Database db) async {
@@ -3213,6 +3463,9 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       pool_type TEXT NOT NULL CHECK (pool_type IN ('lot', 'rolling_stock', 'bale')),
       invested_minor INTEGER NOT NULL DEFAULT 0,
       recovered_minor INTEGER NOT NULL DEFAULT 0,
+      profit_minor INTEGER NOT NULL DEFAULT 0,
+      written_off_minor INTEGER NOT NULL DEFAULT 0,
+      remaining_quantity_microunits INTEGER,
       status TEXT NOT NULL DEFAULT 'open',
       note TEXT,
       units TEXT,
@@ -3235,6 +3488,10 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       pool_id INTEGER NOT NULL,
       sale_id INTEGER NOT NULL,
       amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE (pool_id, sale_id),
       FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
@@ -3245,7 +3502,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       pool_id INTEGER NOT NULL,
       sale_id INTEGER NOT NULL,
       return_id INTEGER NOT NULL,
-      amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+      amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+      proceeds_minor INTEGER NOT NULL DEFAULT 0 CHECK (proceeds_minor >= 0),
+      recovery_minor INTEGER NOT NULL DEFAULT 0 CHECK (recovery_minor >= 0),
+      profit_minor INTEGER NOT NULL DEFAULT 0 CHECK (profit_minor >= 0),
+      quantity_microunits INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE (pool_id, return_id),
       FOREIGN KEY (pool_id) REFERENCES cost_pools (id)
@@ -3255,6 +3516,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     await db
         .execute('CREATE INDEX IF NOT EXISTS idx_sale_pool_allocations_sale '
             'ON sale_pool_allocations (sale_id, created_at)');
+    await _createCostPoolAccountingTables(db);
   }
 
   /// Appends one normalized financial fact and chains it to the previous fact.
@@ -3360,6 +3622,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
 
   Future<int> creditDefaultLimitFromExecutor(DatabaseExecutor executor) =>
       _creditDefaultLimitFromExecutor(executor);
+
+  Future<String> creditLimitModeFromExecutor(DatabaseExecutor executor) async =>
+      await _settingFromExecutor(executor, settingCreditLimitMode) == 'warn'
+          ? 'warn'
+          : 'block';
 
   static double portionFactor(SaleItem item, double containerMl) =>
       _portionFactor(item, containerMl);
@@ -5453,6 +5720,43 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     return result;
   }
 
+  Future<List<Map<String, dynamic>>> getSalePoolAllocationLinesForSales(
+      List<int> saleIds) async {
+    if (saleIds.isEmpty) return <Map<String, dynamic>>[];
+    final placeholders = List.filled(saleIds.length, '?').join(',');
+    return (await database).rawQuery('''
+      SELECT line.sale_id,
+             line.sale_item_id AS sale_item_local_id,
+             pool.uuid AS pool_uuid,
+             line.amount_minor,
+             line.proceeds_minor,
+             line.recovery_minor,
+             line.profit_minor,
+             line.quantity_microunits,
+             line.pool_quantity_microunits
+      FROM sale_pool_allocation_lines AS line
+      JOIN cost_pools AS pool ON pool.id = line.pool_id
+      WHERE line.sale_id IN ($placeholders)
+      ORDER BY line.sale_id, pool.uuid, line.id
+    ''', saleIds);
+  }
+
+  Future<List<Map<String, dynamic>>> getCostPoolAllocationReversalsForReturn(
+      int returnId) async {
+    return (await database).rawQuery('''
+      SELECT pool.uuid AS pool_uuid,
+             reversal.amount_minor,
+             reversal.proceeds_minor,
+             reversal.recovery_minor,
+             reversal.profit_minor,
+             reversal.quantity_microunits
+      FROM sale_pool_allocation_reversals AS reversal
+      JOIN cost_pools AS pool ON pool.id = reversal.pool_id
+      WHERE reversal.return_id = ?
+      ORDER BY pool.uuid, reversal.id
+    ''', <Object?>[returnId]);
+  }
+
   /// Every product whose count disagrees with its ledger.
   ///
   /// The check the owner can run. An empty list is the answer a healthy
@@ -5986,7 +6290,84 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     return rows.isEmpty ? null : CommercialConsentGrant.fromRow(rows.first);
   }
 
-  Future<void> withdrawCommercialConsentGrants() async {
+  Future<CommercialConsentGrant?> getLatestCommercialConsentGrant() async {
+    final rows = await (await database).query(
+      'commercial_consent_grants',
+      orderBy: 'created_at_utc DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : CommercialConsentGrant.fromRow(rows.first);
+  }
+
+  Future<CommercialConsentGrant?> getPendingCommercialConsentGrant() async {
+    final rows = await (await database).query(
+      'commercial_consent_grants',
+      where: 'status = ? AND processing_state = ? AND notice_version = ?',
+      whereArgs: [
+        'active',
+        'awaiting_backend',
+        CommercialConsentGrant.currentNoticeVersion,
+      ],
+      orderBy: 'effective_at_utc DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : CommercialConsentGrant.fromRow(rows.first);
+  }
+
+  Future<void> markCommercialConsentGrantSynced(String grantUuid) async {
+    await (await database).update(
+      'commercial_consent_grants',
+      {
+        'processing_state': 'synced',
+        'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'grant_uuid = ? AND status = ?',
+      whereArgs: [grantUuid, 'active'],
+    );
+  }
+
+  Future<void> setCommercialConsentGrantEffectiveAt(
+    String grantUuid,
+    String effectiveAtUtc,
+  ) async {
+    await (await database).update(
+      'commercial_consent_grants',
+      {
+        'effective_at_utc': effectiveAtUtc,
+        'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'grant_uuid = ? AND status = ?',
+      whereArgs: [grantUuid, 'active'],
+    );
+  }
+
+  Future<String?> getPendingCommercialConsentWithdrawal() async {
+    final rows = await (await database).query(
+      'commercial_consent_grants',
+      columns: ['withdrawn_at_utc'],
+      where: 'status = ? AND processing_state = ?',
+      whereArgs: ['withdrawn', 'purge_queued_unsubmitted'],
+      orderBy: 'withdrawn_at_utc ASC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['withdrawn_at_utc'] as String?;
+  }
+
+  Future<void> markCommercialConsentWithdrawalsSynced(
+    String withdrawnAtUtc,
+  ) async {
+    await (await database).update(
+      'commercial_consent_grants',
+      {
+        'processing_state': 'withdrawn_synced',
+        'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: "status = ? AND processing_state = ? AND withdrawn_at_utc <= ?",
+      whereArgs: ['withdrawn', 'purge_queued_unsubmitted', withdrawnAtUtc],
+    );
+  }
+
+  Future<String> withdrawCommercialConsentGrants() async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
@@ -6006,6 +6387,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         where: "status = 'queued'",
       );
     });
+    return now;
   }
 
   Future<List<NotificationPreference>> getNotificationPreferences(
@@ -6695,7 +7077,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   /// (default) refuses the sale until a manager approves it; `warn` lets the
   /// cashier through once they have seen the warning.
   Future<String> getCreditLimitMode() async =>
-      (await getSetting(settingCreditLimitMode)) == 'warn' ? 'warn' : 'block';
+      creditLimitModeFromExecutor(await database);
 
   Future<void> setCreditLimitMode(String mode) =>
       setSetting(settingCreditLimitMode, mode == 'warn' ? 'warn' : 'block');
@@ -8455,6 +8837,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     int? laybyId,
     int? shiftId,
     int? costPoolId,
+    bool requireUnitCost = false,
     DatabaseExecutor? existingTransaction,
   }) async {
     if (existingTransaction != null) {
@@ -8467,6 +8850,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
           '');
       final defaultLimitMinor =
           await _creditDefaultLimitFromExecutor(existingTransaction);
+      final creditLimitMode =
+          await creditLimitModeFromExecutor(existingTransaction);
       return SalesRepository.instance.recordSaleInTransaction(
         existingTransaction as Transaction,
         staffName: staffName,
@@ -8487,11 +8872,13 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         laybyId: laybyId,
         shiftId: shiftId,
         costPoolId: costPoolId,
+        requireUnitCost: requireUnitCost,
         tillCode: tillCode,
         vatRatePercent: vatRatePercent,
         taxRuleId: taxRuleId ?? '',
         taxRuleVersion: taxRuleVersion ?? 0,
         defaultLimitMinor: defaultLimitMinor,
+        creditLimitMode: creditLimitMode,
       );
     }
     return SalesRepository.instance.recordSale(
@@ -8513,6 +8900,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       laybyId: laybyId,
       shiftId: shiftId,
       costPoolId: costPoolId,
+      requireUnitCost: requireUnitCost,
     );
   }
 
@@ -8785,19 +9173,14 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     ];
   }
 
-  /// Repays some or all of a customer's debt.
-  ///
-  /// The payment is a NEGATIVE ledger entry (money going down as owed), is
-  /// allocated against the open charges oldest first, and — when taken in
-  /// cash — belongs to the shift that is open NOW, because the money sits in
-  /// THAT drawer. A cash repayment without an open shift is refused, exactly
-  /// like a cash refund.
-Future<int> recordCreditCharge({
+  /// Records a manual charge to a customer's account.
+  Future<int> recordCreditCharge({
     required int customerId,
     required Money amount,
     String? reference,
     int? staffId,
     String? staffName,
+    int? creditApprovedBy,
   }) async {
     return CustomerRepository.instance.recordCreditCharge(
       customerId: customerId,
@@ -8805,6 +9188,7 @@ Future<int> recordCreditCharge({
       reference: reference,
       staffId: staffId,
       staffName: staffName,
+      creditApprovedBy: creditApprovedBy,
     );
   }
 
@@ -12718,6 +13102,7 @@ $untilClause
     Money? totalCost,
     Money? cost,
     Money? costAmount,
+    double? initialQuantity,
     String paidFrom = 'other',
     String entryType = 'purchase',
     String? description,
@@ -12732,6 +13117,7 @@ $untilClause
       totalCost: totalCost,
       cost: cost,
       costAmount: costAmount,
+      initialQuantity: initialQuantity,
       paidFrom: paidFrom,
       entryType: entryType,
       description: description,
@@ -12740,8 +13126,14 @@ $untilClause
 
   /// Open-profile records are read through the database boundary so the
   /// profile tools do not become a second source of truth.
-  Future<List<Map<String, dynamic>>> getCostPools() async =>
-      (await database).query('cost_pools', orderBy: 'created_at DESC, id DESC');
+  Future<List<Map<String, dynamic>>> getCostPools({
+    bool includeCancelled = false,
+  }) async =>
+      (await database).query(
+        'cost_pools',
+        where: includeCancelled ? null : "status != 'cancelled'",
+        orderBy: 'created_at DESC, id DESC',
+      );
 
   Future<void> mergeRemoteCostPool(Map<String, dynamic> remote) async {
     final uuid = remote['uuid'] as String?;
@@ -12753,6 +13145,10 @@ $untilClause
       'pool_type': remote['poolType'] as String? ?? 'lot',
       'invested_minor': (remote['investedMinor'] as num?)?.toInt() ?? 0,
       'recovered_minor': (remote['recoveredMinor'] as num?)?.toInt() ?? 0,
+      'profit_minor': (remote['profitMinor'] as num?)?.toInt() ?? 0,
+      'written_off_minor': (remote['writtenOffMinor'] as num?)?.toInt() ?? 0,
+      'remaining_quantity_microunits':
+          (remote['remainingQuantityMicrounits'] as num?)?.toInt(),
       'status': remote['status'] as String? ?? 'open',
       'created_at':
           remote['createdAt'] as String? ?? DateTime.now().toIso8601String(),
@@ -12776,16 +13172,21 @@ $untilClause
           whereArgs: [poolId],
           orderBy: 'created_at DESC, id DESC');
 
+  Future<List<Map<String, dynamic>>> getCostPoolQuantityAdjustments(
+          int poolId) async =>
+      (await database).query(
+        'cost_pool_quantity_adjustments',
+        where: 'pool_id = ?',
+        whereArgs: <Object?>[poolId],
+        orderBy: 'created_at DESC, id DESC',
+      );
+
   Future<void> updateCostPool({
     required int id,
     String? name,
     String? note,
     String? poolType,
     String? units,
-    Money? initialCost,
-    String? entryType,
-    String? paidFrom,
-    String? description,
   }) async {
     final values = <String, Object?>{};
     if (name != null && name.trim().isNotEmpty) values['name'] = name.trim();
@@ -12796,18 +13197,6 @@ $untilClause
     if (units != null) {
       values['units'] = units.trim().isEmpty ? null : units.trim();
     }
-    if (initialCost != null) {
-      values['invested_minor'] = initialCost.minorUnits.round();
-    }
-    if (entryType != null && entryType.trim().isNotEmpty) {
-      values['entry_type'] = entryType.trim();
-    }
-    if (paidFrom != null && paidFrom.trim().isNotEmpty) {
-      values['paid_from'] = paidFrom.trim();
-    }
-    if (description != null) {
-      values['description'] = description.trim().isEmpty ? null : description.trim();
-    }
     if (values.isEmpty) return;
     await (await database)
         .update('cost_pools', values, where: 'id = ?', whereArgs: [id]);
@@ -12816,11 +13205,21 @@ $untilClause
   Future<void> deleteCostPool(int id) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.update('products', <String, Object?>{'cost_pool_id': null},
-          where: 'cost_pool_id = ?', whereArgs: <Object?>[id]);
-      await txn.delete('cost_pool_entries',
-          where: 'pool_id = ?', whereArgs: <Object?>[id]);
-      await txn.delete('cost_pools', where: 'id = ?', whereArgs: <Object?>[id]);
+      await txn.update(
+          'products',
+          <String, Object?>{
+            'cost_pool_id': null,
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'cost_pool_id = ?',
+          whereArgs: <Object?>[id]);
+      final changed = await txn.update(
+        'cost_pools',
+        <String, Object?>{'status': 'cancelled'},
+        where: "id = ? AND status != 'cancelled'",
+        whereArgs: <Object?>[id],
+      );
+      if (changed == 0) throw StateError('Cost group not found');
     });
   }
 

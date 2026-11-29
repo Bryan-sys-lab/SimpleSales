@@ -475,13 +475,15 @@ class ProfileProductForms {
                           keyboardType:
                               TextInputType.numberWithOptions(decimal: true),
                         ),
-                        SizedBox(height: 12),
+                      ],
+                      if (pools.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 12),
                         DropdownButtonFormField<int?>(
                           initialValue: selectedPoolId,
                           decoration: const InputDecoration(
                             labelText: 'Link to cost group (optional)',
                             helperText:
-                                'Leave unlinked for items with no cost group',
+                                'Pooled items need a selling price, not a unit cost or stock count',
                           ),
                           items: <DropdownMenuItem<int?>>[
                             const DropdownMenuItem<int?>(

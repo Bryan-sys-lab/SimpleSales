@@ -102,13 +102,7 @@ class ProductTileData {
       return l10n.sellTileStockCount(stockText(product.stockQty));
     }
     final String balance = formatMoney(Money.fromMinor(poolBalance));
-    if (product.stockQty <= 0) {
-      return l10n.sellTileCostPoolBalance(balance);
-    }
-    return l10n.sellTileStockAndCostPool(
-      balance,
-      stockText(product.stockQty),
-    );
+    return l10n.sellTileCostPoolBalance(balance);
   }
 
   /// A stock count, as a cashier reads it.

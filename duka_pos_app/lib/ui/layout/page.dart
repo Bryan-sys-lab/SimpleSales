@@ -38,11 +38,10 @@ class AdaptivePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final AppSpacing spacing = AppSpacing.of(context);
     final double cap = maxContentWidth ?? double.infinity;
 
     Widget content = Padding(
-      padding: padding ?? EdgeInsets.all(spacing.md),
+      padding: padding ?? PageGutter.of(context),
       child: child,
     );
 
@@ -100,7 +99,7 @@ class SectionedPage extends StatelessWidget {
       // 1600px monitor is unreadable in a way that looks fine at a glance.
       maxContentWidth: maxContentWidth ?? spacing.readableMaxWidth,
       scrollable: true,
-      padding: padding ?? EdgeInsets.all(spacing.md),
+      padding: padding ?? PageGutter.of(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -192,32 +191,18 @@ class AdaptiveGrid extends StatelessWidget {
   }
 }
 
-/// The page's edge gutter, and the padding inside a card on the page.
+/// The page's vertical rhythm and the padding inside a card on the page.
 ///
-/// WHY THIS IS A FUNCTION OF THE WINDOW
-///
-/// The depth of a page is built from three things stacked on each other: the
-/// page's own padding, the card's border, and the card's padding. At 16 + 1 +
-/// 16 that is 33dp before a single word is written — a tenth of a 360dp
-/// screen, spent on nothing, and it is the same tenth on every screen in the
-/// app because every screen hard-codes 16.
-///
-/// A phone has no room to spare, so a phone gets a smaller gutter and a
-/// smaller card padding, and the text lands about 21dp from the edge. A
-/// tablet keeps the roomy one, because on a tablet the room is there to be
-/// used and a cramped card reads as a mistake.
-///
-/// It is a FUNCTION of the window rather than a flag, so a resized desktop
-/// window and a split-screen tablet both get the answer their width implies.
+/// Page content stays edge-to-edge so cards can use the full screen width.
 class PageGutter {
   const PageGutter._();
 
-  /// The padding between the window edge and the page's content.
+  /// The page's vertical breathing room while keeping content full-width.
   static EdgeInsets of(BuildContext context) {
     final AppSpacing tokens = AppSpacing.of(context);
     return windowSizeClassOf(context).isCompact
-        ? EdgeInsets.all(tokens.mobilePageGutter)
-        : EdgeInsets.all(tokens.largePageGutter);
+        ? EdgeInsets.symmetric(vertical: tokens.mobilePageGutter)
+        : EdgeInsets.symmetric(vertical: tokens.largePageGutter);
   }
 
   /// The padding inside a card that sits on the page.

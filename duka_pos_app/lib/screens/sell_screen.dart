@@ -20,6 +20,7 @@ import '../utils/crypto_utils.dart';
 import '../utils/error_utils.dart';
 import '../services/audit_actor.dart';
 import '../services/backend_service.dart';
+import '../services/telemetry_service.dart' show telemetry;
 import '../services/receipt_actions_service.dart';
 import '../services/session_refresh_mixin.dart';
 import '../services/live_channel_service.dart';
@@ -229,7 +230,8 @@ class _SellScreenState extends State<SellScreen>
     final poolBalances = <int, int>{
       for (final pool in poolRows)
         (pool['id'] as num).toInt(): ((pool['invested_minor'] as num).toInt() -
-                (pool['recovered_minor'] as num).toInt())
+                (pool['recovered_minor'] as num).toInt() -
+                ((pool['written_off_minor'] as num?)?.toInt() ?? 0))
             .clamp(0, 0x7fffffffffffffff)
             .toInt(),
     };
@@ -480,6 +482,8 @@ class _SellScreenState extends State<SellScreen>
         paymentMethod: 'mpesa',
         paymentReference: reference,
       );
+      BackendService.syncSalesToBackendInBackground();
+      telemetry.recordSaleRecorded();
       // A reconciled payment is a sale the till never saw happen — the money
       // arrived from the provider, not from a cart on screen. That is precisely
       // the sale an audit log exists to explain.
@@ -738,27 +742,36 @@ class _SellScreenState extends State<SellScreen>
   }
 
   int _costInCartForPool(int poolId) => _cart
-      .where((CartItem item) => item.product.costPoolId == poolId)
-      .fold<int>(
-        0,
-        (int sum, CartItem item) =>
-            sum + item.unitCost.times(item.qty).minorUnits,
-      );
+          .where((CartItem item) => item.product.costPoolId == poolId)
+          .fold<int>(0, (int allocated, CartItem item) {
+        return allocated + item.total.minorUnits;
+      });
+
+  int _costForCartLine(int index) {
+    final CartItem line = _cart[index];
+    final int? poolId = line.product.costPoolId;
+    if (poolId == null) return line.unitCost.times(line.qty).minorUnits;
+
+    int remaining = (_costPoolRemainingMinor[poolId] ?? 0)
+        .clamp(0, 0x7fffffffffffffff)
+        .toInt();
+    for (int i = 0; i < index; i++) {
+      final CartItem previous = _cart[i];
+      if (previous.product.costPoolId != poolId) continue;
+      final int proceeds = previous.total.minorUnits;
+      remaining -= proceeds < remaining ? proceeds : remaining;
+    }
+
+    final int itemCost = line.unitCost.times(line.qty).minorUnits;
+    if (itemCost > 0) return itemCost;
+    return line.total.minorUnits < remaining
+        ? line.total.minorUnits
+        : remaining;
+  }
 
   double _availableUnitsFor(Product product) {
-    final int? poolId = product.costPoolId;
-    if (poolId == null) return product.stockQty - _cartUnitsFor(product);
-    final int unitCostMinor = product.costPrice.minorUnits;
-    if (unitCostMinor <= 0) return 0;
-    final int remainingPoolMinor =
-        (_costPoolRemainingMinor[poolId] ?? 0) - _costInCartForPool(poolId);
-    final double poolBackedUnits =
-        (remainingPoolMinor > 0 ? remainingPoolMinor : 0) / unitCostMinor;
-    if (!product.trackStock || product.stockQty <= 0) {
-      return poolBackedUnits;
-    }
-    final double countedStock = product.stockQty - _cartUnitsFor(product);
-    return countedStock < poolBackedUnits ? countedStock : poolBackedUnits;
+    if (product.costPoolId != null) return double.infinity;
+    return product.stockQty - _cartUnitsFor(product);
   }
 
   Future<void> _addToCart(Product product) async {
@@ -780,18 +793,6 @@ class _SellScreenState extends State<SellScreen>
         product.sellsWhole ||
         product.halfPrice != null ||
         product.quarterPrice != null;
-    if (product.costPoolId != null &&
-        !sellsAsVariants &&
-        product.costPrice.isZero) {
-      _say(l10n.sellCostPoolNeedsUnitCost);
-      return;
-    }
-    if (product.costPoolId != null &&
-        !sellsAsVariants &&
-        _availableUnitsFor(product) <= 0) {
-      _say(l10n.sellCostPoolUnavailable);
-      return;
-    }
     if (!hasSomethingToSell) {
       _portionSheetOpen = false;
       _say(l10n.sellNoPriceSetYet);
@@ -882,7 +883,7 @@ class _SellScreenState extends State<SellScreen>
       // its variants for a variant product, so checking it here would let two
       // orders of Dark go through while Regular is the only one in stock.
       final available = variant.stockQty - _cartUnitsForVariant(variant);
-      if (available < qty) {
+      if (current.costPoolId == null && available < qty) {
         _say(available <= 0
             ? AppLocalizations.of(context).sellAllVariantInCart(variant.name)
             : AppLocalizations.of(context).sellNoVariantLeft(variant.name));
@@ -944,7 +945,7 @@ class _SellScreenState extends State<SellScreen>
           ? 0.0
           : (servingMl / current.bottleMl).clamp(0.0, 1.0);
       final available = _availableUnitsFor(current);
-      if (available < needed) {
+      if (current.costPoolId == null && available < needed) {
         _say(current.costPoolId != null
             ? AppLocalizations.of(context).sellCostPoolUnavailable
             : AppLocalizations.of(context).sellNotEnoughForShot(current.name));
@@ -970,7 +971,7 @@ class _SellScreenState extends State<SellScreen>
       return;
     }
     final needed = current.fractionFor(portion);
-    if (_availableUnitsFor(current) < needed) {
+    if (current.costPoolId == null && _availableUnitsFor(current) < needed) {
       _say(current.costPoolId != null
           ? AppLocalizations.of(context).sellCostPoolUnavailable
           : AppLocalizations.of(context).sellNotEnoughLeft(current.name));
@@ -1169,9 +1170,8 @@ class _SellScreenState extends State<SellScreen>
     }
     final stockFailure = productUnits.entries.any((entry) {
           final product = _products.firstWhere((p) => p.id == entry.key);
-          final usesPoolWithoutCount =
-              product.costPoolId != null && product.stockQty <= 0;
-          return !usesPoolWithoutCount && entry.value > product.stockQty + 1e-9;
+          if (product.costPoolId != null) return false;
+          return entry.value > product.stockQty + 1e-9;
         }) ||
         variantUnits.entries.any((entry) {
           final variant = _variants.byId(entry.key);
@@ -1548,12 +1548,30 @@ class _SellScreenState extends State<SellScreen>
     });
   }
 
+  bool _validateItemCosts(AppState state) {
+    if (!state.shopProfile.requiresItemCostForSale) return true;
+    for (final line in _cart) {
+      if (line.unitCost.minorUnits <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).sellItemNeedsCost(line.product.name),
+            ),
+          ),
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _checkoutOffline() async {
     if (_cart.isEmpty || _processingPayment) return;
 
     // Credit, read BEFORE the dialog opens: a sheet that queries the
     // database while painting itself does I/O mid-build.
     final AppState dialogState = context.read<AppState>();
+    if (!_validateItemCosts(dialogState)) return;
     final DatabaseHelper dialogDb = DatabaseHelper.instance;
     final bool creditEnabled = await dialogDb.getCreditEnabled();
     final bool cashiersAllowed = await dialogDb.getCreditCashiersAllowed();
@@ -1917,6 +1935,8 @@ class _SellScreenState extends State<SellScreen>
     if (_cart.isEmpty || _processingPayment) return;
 
     final state = context.read<AppState>();
+    if (!_validateItemCosts(state)) return;
+    final requireUnitCost = state.shopProfile.requiresItemCostForSale;
 
     // Resolved once, before the sale is written, so the queue decision and the
     // post-sale flush cannot disagree about whether this sale owes KRA a
@@ -1971,11 +1991,22 @@ class _SellScreenState extends State<SellScreen>
             // No answer is NOT an approval; the sale stops here.
             final Staff? approver =
                 await showManagerApprovalSheet(context, purpose: purpose);
+            if (!mounted) return;
             if (approver == null) {
-              if (mounted) setState(() => _processingPayment = false);
+              setState(() => _processingPayment = false);
               return;
             }
             creditApprovedBy = approver.id;
+          } else {
+            final bool allowed = await showCreditLimitWarning(
+              context,
+              purpose: purpose,
+            );
+            if (!mounted) return;
+            if (!allowed) {
+              setState(() => _processingPayment = false);
+              return;
+            }
           }
         }
       }
@@ -2005,6 +2036,7 @@ class _SellScreenState extends State<SellScreen>
         orderDiscountReasonId: _orderDiscountReasonId,
         tenders: tenders,
         shiftId: openShift?.id,
+        requireUnitCost: requireUnitCost,
       );
       committedSaleId = saleId;
       if (mounted) {
@@ -2300,6 +2332,8 @@ class _SellScreenState extends State<SellScreen>
   /// sale, so a reprint cannot drift from the original — and neither can a print
   /// failure touch the sale, which is already committed by the time this runs.
   Future<void> _afterSale(int saleId, {required bool etimsEnabled}) async {
+    BackendService.syncSalesToBackendInBackground();
+    telemetry.recordSaleRecorded();
     if (etimsEnabled) {
       // Issue this sale's receipt before printing, so the customer's paper
       // carries KRA's number. A failure leaves the sale queued and prints an
@@ -2364,7 +2398,10 @@ class _SellScreenState extends State<SellScreen>
     return result;
   }
 
-  Future<void> _recordUnverifiedMpesa({required String phoneNumber}) async {
+  Future<void> _recordUnverifiedMpesa({
+    required String phoneNumber,
+    required bool requireUnitCost,
+  }) async {
     final state = context.read<AppState>();
     final items = _cart.map(_saleItemFor).toList();
     final openShift = await DatabaseHelper.instance.getAnyOpenShift();
@@ -2380,6 +2417,7 @@ class _SellScreenState extends State<SellScreen>
         paymentVerified: false,
         staffId: state.currentStaffId,
         shiftId: openShift?.id,
+        requireUnitCost: requireUnitCost,
       );
       // An unconfirmed sale is the one most likely to be disputed later, so
       // its attribution matters more, not less.
@@ -2422,6 +2460,8 @@ class _SellScreenState extends State<SellScreen>
     // round-trip, and `context` must not be touched once the screen could have
     // been popped.
     final state = context.read<AppState>();
+    if (!_validateItemCosts(state)) return;
+    final requireUnitCost = state.shopProfile.requiresItemCostForSale;
     final configuredChannelType = (await DatabaseHelper.instance.getSetting(
       DatabaseHelper.settingMpesaChannelType,
     ))
@@ -2537,7 +2577,10 @@ class _SellScreenState extends State<SellScreen>
       // and never to pretend the push succeeded.
       final linked = await BackendService.isBackendLinked;
       if (!linked) {
-        await _recordUnverifiedMpesa(phoneNumber: result['phone'] ?? '');
+        await _recordUnverifiedMpesa(
+          phoneNumber: result['phone'] ?? '',
+          requireUnitCost: requireUnitCost,
+        );
         return;
       }
 
@@ -2743,6 +2786,7 @@ class _SellScreenState extends State<SellScreen>
               discountApprovedBy: _discountApprovedBy,
               orderDiscountReasonId: _orderDiscountReasonId,
               shiftId: openShift?.id,
+              requireUnitCost: requireUnitCost,
             );
             await recordActionAudit(
               state,
@@ -3218,8 +3262,8 @@ class _SellScreenState extends State<SellScreen>
           onIncrease: () => _updateQty(i, 1),
           onRemove: () => _removeFromCart(i),
           onEdit: () => _editCartLine(i),
-          profitLabel: formatMoney(Money.fromMinor(_cart[i].total.minorUnits -
-              _cart[i].unitCost.times(_cart[i].qty).minorUnits)),
+          profitLabel: formatMoney(
+              Money.fromMinor(_cart[i].total.minorUnits - _costForCartLine(i))),
         ),
     ];
   }

@@ -238,7 +238,7 @@ jobs:
           APK_CDN_HOST: ${{ secrets.APK_CDN_HOST }}
           WHATSAPP_CONTACT_NUMBER: ${{ secrets.WHATSAPP_CONTACT_NUMBER }}
           WHATSAPP_SECONDARY_CONTACT_NUMBER: ${{ secrets.WHATSAPP_SECONDARY_CONTACT_NUMBER }}
-          DEPLOYMENT_MODE: ${{ vars.DEPLOYMENT_MODE || 'local_only' }}
+          DEPLOYMENT_MODE: ${{ vars.DEPLOYMENT_MODE || 'connected' }}
         run: |
           set -euo pipefail
 
@@ -264,9 +264,13 @@ jobs:
               echo "offline_only=false" >> "$GITHUB_OUTPUT"
               echo "Connected release configured against ${BACKEND_URL}."
               ;;
-            local_only|*)
+            local_only)
               echo "offline_only=true" >> "$GITHUB_OUTPUT"
               echo "Local-only build: no backend URL required. Connected features (M-Pesa, sync, KRA receipts) are disabled at the point of use."
+              ;;
+            *)
+              echo "::error::Unsupported DEPLOYMENT_MODE: ${DEPLOYMENT_MODE}. Use connected or local_only."
+              exit 1
               ;;
           esac
 
@@ -288,6 +292,7 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           BACKEND_URL: ${{ secrets.BACKEND_URL }}
           APK_CDN_HOST: ${{ secrets.APK_CDN_HOST }}
+          DEPLOYMENT_MODE: ${{ vars.DEPLOYMENT_MODE || 'connected' }}
           WHATSAPP_CONTACT_NUMBER: ${{ secrets.WHATSAPP_CONTACT_NUMBER }}
           WHATSAPP_SECONDARY_CONTACT_NUMBER: ${{ secrets.WHATSAPP_SECONDARY_CONTACT_NUMBER }}
         run: |
@@ -320,7 +325,7 @@ jobs:
           add_define SENTRY_DSN "$SENTRY_DSN"
           add_define BACKEND_URL "$BACKEND_URL"
           add_define APK_CDN_HOST "$APK_CDN_HOST"
-          add_define DEPLOYMENT_MODE "${DEPLOYMENT_MODE:-local_only}"
+          add_define DEPLOYMENT_MODE "$DEPLOYMENT_MODE"
           add_define WHATSAPP_CONTACT_NUMBER "$WHATSAPP_CONTACT_NUMBER"
           add_define WHATSAPP_SECONDARY_CONTACT_NUMBER "$WHATSAPP_SECONDARY_CONTACT_NUMBER"
 

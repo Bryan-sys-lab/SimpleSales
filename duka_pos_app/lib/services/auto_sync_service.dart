@@ -14,20 +14,13 @@ import 'owner_business_sync_service.dart';
 import 'workspace_service.dart';
 import 'auto_backup_worker.dart';
 
-/// Best-effort, opt-in online sync. Offline work never waits for this timer
-/// and mobile OS background execution is not assumed; a retry occurs while
-/// the app is open and whenever it is started again.
+/// Best-effort, opt-in sync. Database work stays on the app isolate; if the
+/// process is stopped, overdue work is resumed the next time the app opens.
 ///
 /// The local backup is written *before* any network step, and each step is
 /// wrapped in its own `try` so a network failure never skips the local copy.
 /// Automatic backups use their own `duka-autobackup` prefix so rotation can
 /// never delete a manual encrypted export the owner has not shared yet.
-///
-/// Real scheduling should move to WorkManager so the cycle fires even when the
-/// app process is not alive; the timer below is the in-process fallback. Last
-/// success, last attempt and next-due timestamps are persisted so that a
-/// process killed between cycles can pick up on the next launch rather than
-/// drifting its schedule.
 class AutoSyncService {
   static const _enabledKey = 'automatic_backup_sync_enabled';
   static const _jitterSeedKey = 'automatic_backup_sync_jitter_seed';
@@ -45,59 +38,34 @@ class AutoSyncService {
   static bool _running = false;
   static Future<void>? _workManagerInitialization;
 
-  /// WorkManager task name for the six-hour automatic backup cycle.
-  static const _workManagerTask = 'autoBackup';
+  static const _workManagerUniqueName = 'auto_backup';
 
-  /// Registers a six-hourly periodic WorkManager request so backups fire even
-  /// after Android kills or suspends the app process. Safe to call repeatedly;
-  /// re-registering replaces the previous request.
-  static Future<void> registerWorkManager() async {
-    _workManagerInitialization ??=
-        Workmanager().initialize(autoBackupDispatcher);
-    try {
-      await _workManagerInitialization;
-    } catch (_) {
-      _workManagerInitialization = null;
-      rethrow;
-    }
-    await Workmanager().registerPeriodicTask(
-      'auto_backup',
-      _workManagerTask,
-      frequency: const Duration(hours: 6),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
-      constraints: Constraints(
-        networkType: NetworkType.connected,
-      ),
-    );
-  }
-
-  /// Cancels the WorkManager periodic backup task. Called when automatic
-  /// backups are disabled so a dead task does not sit in the queue.
+  /// Cancels the periodic task registered by older releases.
   static Future<void> cancelWorkManager() async {
     try {
       _workManagerInitialization ??=
           Workmanager().initialize(autoBackupDispatcher);
       await _workManagerInitialization;
-      await Workmanager().cancelByUniqueName('auto_backup');
+      await Workmanager().cancelByUniqueName(_workManagerUniqueName);
     } on Object catch (error, stack) {
       await failureRecorder.record(
         kind: CrashKind.warning,
         message: 'Automatic backup scheduling could not be cancelled: $error',
         stack: stack.toString(),
-        operation: 'cancelling automatic backup schedule',
+        operation: 'cancelling legacy automatic backup worker',
       );
     }
   }
 
-  static Future<void> _registerWorkManagerBestEffort() async {
+  static Future<void> _cancelWorkManagerBestEffort() async {
     try {
-      await registerWorkManager();
+      await cancelWorkManager();
     } on Object catch (error, stack) {
       await failureRecorder.record(
         kind: CrashKind.warning,
-        message: 'Automatic backup scheduling failed: $error',
+        message: 'Automatic backup worker cleanup failed: $error',
         stack: stack.toString(),
-        operation: 'registering automatic backup schedule',
+        operation: 'cancelling legacy automatic backup worker',
       );
     }
   }
@@ -154,6 +122,9 @@ class AutoSyncService {
       seed.abs() % (_jitterWindow.inSeconds + 1);
 
   static Future<void> start() async {
+    // Older releases scheduled database work in a headless isolate. Remove
+    // that persisted job before doing any more local work.
+    await _cancelWorkManagerBestEffort();
     if (!await enabled) return;
     // On launch, if a backup is overdue (process was killed or the till was
     // closed past its due time), run once immediately rather than waiting for
@@ -165,9 +136,6 @@ class AutoSyncService {
       unawaited(runNow());
     }
     _schedule();
-    // WorkManager initialization can wait on Android services. It is
-    // supplementary to the in-process timer and must not hold the boot gate.
-    unawaited(_registerWorkManagerBestEffort());
     // Re-opening a till is a sync opportunity, but every till in a shop often
     // opens at the same time. A small per-process jitter prevents a fleet of
     // tills returning after an outage from stampeding the API together.
@@ -180,7 +148,7 @@ class AutoSyncService {
     await prefs.setBool(key, value);
     if (value) {
       _schedule();
-      unawaited(_registerWorkManagerBestEffort());
+      await _cancelWorkManagerBestEffort();
       await runNow();
     } else {
       _timer?.cancel();

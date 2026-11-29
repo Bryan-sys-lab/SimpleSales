@@ -60,6 +60,8 @@ final class DashboardReady extends DashboardState {
     this.openCostPoolCount = 0,
     this.openCostInvestedMinor = 0,
     this.openCostRecoveredMinor = 0,
+    this.openCostProfitMinor = 0,
+    this.openCostWrittenOffMinor = 0,
   });
 
   final DailyTotals totals;
@@ -89,6 +91,8 @@ final class DashboardReady extends DashboardState {
   final int openCostPoolCount;
   final int openCostInvestedMinor;
   final int openCostRecoveredMinor;
+  final int openCostProfitMinor;
+  final int openCostWrittenOffMinor;
 }
 
 List<Widget> spaced(List<Widget?> children, double gap) {
@@ -775,9 +779,9 @@ class DashboardBusinessHeader extends StatelessWidget {
                   Text(
                     profile.displayName.toUpperCase(),
                     style: AppTypography.of(context).labelSmall?.copyWith(
-                        color: colors.onAccentContainer,
-                        fontWeight: FontWeight.w700,
-                      ),
+                          color: colors.onAccentContainer,
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
                 ],
               ),

@@ -27,6 +27,8 @@ void main() {
 
     test('shop profile defaults to duka and persists per shop', () async {
       expect(await db.getShopProfile(), ShopProfile.duka);
+      expect(ShopProfile.open.requiresItemCostForSale, isFalse);
+      expect(ShopProfile.duka.requiresItemCostForSale, isTrue);
 
       for (final profile in ShopProfile.values) {
         await db.setShopProfile(profile);
@@ -457,7 +459,7 @@ void main() {
       expect(prodB.stockQty, equals(2));
     });
 
-    test('linked sale recovers true cost once, not gross revenue', () async {
+    test('pool records proceeds separately from item COGS', () async {
       final productId = await db.upsertProduct(Product(
         name: 'Pooled stock',
         category: 'General',
@@ -495,6 +497,9 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocationRows.single['amount_minor'], 200);
+      expect(allocationRows.single['proceeds_minor'], 500);
+      expect(allocationRows.single['recovery_minor'], 400);
+      expect(allocationRows.single['profit_minor'], 100);
       final events = await db.getFinancialEvents();
       expect(
         events
@@ -507,7 +512,8 @@ void main() {
       expect(events.where((event) => event.eventType == 'cost_pool_allocation'),
           isEmpty);
       final pool = (await db.getCostPools()).single;
-      expect(pool['recovered_minor'], 200);
+      expect(pool['recovered_minor'], 400);
+      expect(pool['profit_minor'], 100);
     });
 
     test('linked cost pool backs sales when no unit count is recorded',
@@ -549,35 +555,48 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocations.single['amount_minor'], 200);
+      expect(allocations.single['proceeds_minor'], 500);
+      expect(allocations.single['recovery_minor'], 200);
+      expect(allocations.single['profit_minor'], 300);
       final saleEvent = (await db.getFinancialEvents()).singleWhere(
         (event) => event.eventType == 'sale' && event.sourceId == saleId,
       );
       expect(saleEvent.cogsMinor, 200);
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 200);
+      expect(pool['profit_minor'], 300);
       expect((await db.getProductById(productId))!.stockQty, 0);
 
-      await expectLater(
-        db.recordSale(
-          staffName: 'Owner',
-          items: <SaleItem>[
-            SaleItem(
-              saleId: 0,
-              productId: productId,
-              productName: 'Pool-backed stock',
-              qty: 1,
-              unitPrice: Money.fromMinor(500),
-              unitCost: Money.fromMinor(200),
-            ),
-          ],
-        ),
-        throwsA(isA<StateError>()),
+      final secondSaleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Pool-backed stock',
+            qty: 1,
+            unitPrice: Money.fromMinor(500),
+            unitCost: Money.fromMinor(200),
+          ),
+        ],
       );
-      expect((await db.getSales()).length, 1);
+      expect((await db.getSales()).length, 2);
+      final secondAllocation = (await (await db.database).query(
+        'sale_pool_allocations',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[secondSaleId],
+      ))
+          .single;
+      expect(secondAllocation['amount_minor'], 200);
+      expect(secondAllocation['proceeds_minor'], 500);
+      expect(secondAllocation['recovery_minor'], 0);
+      expect(secondAllocation['profit_minor'], 500);
+      final finalPool = (await db.getCostPools()).single;
+      expect(finalPool['recovered_minor'], 200);
+      expect(finalPool['profit_minor'], 800);
     });
 
-    test('linked products still require physical stock when a count exists',
-        () async {
+    test('pool-linked products bypass ordinary item stock counts', () async {
       final poolId = await db.createCostPool(
         uuid: 'pool-with-counted-stock',
         name: 'Pool with counted stock',
@@ -594,34 +613,92 @@ void main() {
         costPoolId: poolId,
         updatedAt: DateTime.now().toIso8601String(),
       ));
-      await expectLater(
-        db.recordSale(
-          staffName: 'Owner',
-          items: <SaleItem>[
-            SaleItem(
-              saleId: 0,
-              productId: productId,
-              productName: 'Counted linked stock',
-              qty: 2,
-              unitPrice: Money.fromMinor(500),
-              unitCost: Money.fromMajor(2),
-            ),
-          ],
-        ),
-        throwsA(isA<StateError>()),
+      final saleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Counted linked stock',
+            qty: 2,
+            unitPrice: Money.fromMinor(500),
+            unitCost: Money.fromMajor(2),
+          ),
+        ],
       );
-      expect(await db.getSales(), isEmpty);
+      expect(await db.getSales(), hasLength(1));
+      expect((await db.getProductById(productId))!.stockQty, 1);
+      final allocations = await (await db.database).query(
+        'sale_pool_allocations',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[saleId],
+      );
+      expect(allocations.single['amount_minor'], 400);
     });
 
-    test('a linked cost pool requires unit cost to track sales', () async {
+    test('pool-backed sales consume money without consuming pool quantity',
+        () async {
       final poolId = await db.createCostPool(
         uuid: 'pool-requires-unit-cost',
         name: 'Pool requires unit cost',
         poolType: 'lot',
         initialCost: Money.fromMajor(10),
+        initialQuantity: 1,
       );
       final productId = await db.upsertProduct(Product(
         name: 'Uncosted pool-backed item',
+        category: 'General',
+        costPrice: Money.zero,
+        sellPrice: Money.fromMajor(3),
+        stockQty: 0,
+        reorderLevel: 0,
+        costPoolId: poolId,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+
+      final saleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Uncosted pool-backed item',
+            qty: 2,
+            unitPrice: Money.fromMajor(3),
+            unitCost: Money.zero,
+          ),
+        ],
+      );
+      expect(await db.getSales(), hasLength(1));
+      final allocations = await (await db.database).query(
+        'sale_pool_allocations',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[saleId],
+      );
+      expect(allocations.single['amount_minor'], 600);
+      expect(allocations.single['proceeds_minor'], 600);
+      expect(allocations.single['recovery_minor'], 600);
+      expect(allocations.single['profit_minor'], 0);
+      expect(allocations.single['quantity_microunits'], 0);
+      final saleEvent = (await db.getFinancialEvents()).singleWhere(
+        (event) => event.eventType == 'sale' && event.sourceId == saleId,
+      );
+      expect(saleEvent.cogsMinor, 600);
+      final pool = (await db.getCostPools()).single;
+      expect(pool['recovered_minor'], 600);
+      expect(pool['remaining_quantity_microunits'], 1000000);
+    });
+
+    test('price-only pool sale works when its quantity basis is unknown',
+        () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-missing-quantity',
+        name: 'Pool missing quantity',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(10),
+      );
+      final productId = await db.upsertProduct(Product(
+        name: 'Unmeasured stock',
         category: 'General',
         costPrice: Money.zero,
         sellPrice: Money.fromMajor(5),
@@ -631,23 +708,261 @@ void main() {
         updatedAt: DateTime.now().toIso8601String(),
       ));
 
-      await expectLater(
-        db.recordSale(
+      final saleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Unmeasured stock',
+            qty: 1,
+            unitPrice: Money.fromMajor(5),
+            unitCost: Money.zero,
+          ),
+        ],
+      );
+      expect(await db.getSales(), hasLength(1));
+      final allocation = (await (await db.database).query(
+        'sale_pool_allocations',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[saleId],
+      ))
+          .single;
+      expect(allocation['amount_minor'], 500);
+      expect(allocation['proceeds_minor'], 500);
+      expect(allocation['recovery_minor'], 500);
+      expect((await db.getCostPools()).single['remaining_quantity_microunits'],
+          isNull);
+    });
+
+    test('sales after investment recovery are recorded as pool profit',
+        () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-sales-after-recovery',
+        name: 'Fully recovered pool',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(1),
+      );
+      final productId = await db.upsertProduct(Product(
+        name: 'Uncosted profit item',
+        category: 'General',
+        costPrice: Money.zero,
+        sellPrice: Money.fromMajor(5),
+        stockQty: 0,
+        reorderLevel: 0,
+        costPoolId: poolId,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+
+      for (var i = 0; i < 2; i++) {
+        await db.recordSale(
           staffName: 'Owner',
           items: <SaleItem>[
             SaleItem(
               saleId: 0,
               productId: productId,
-              productName: 'Uncosted pool-backed item',
+              productName: 'Uncosted profit item',
               qty: 1,
               unitPrice: Money.fromMajor(5),
               unitCost: Money.zero,
             ),
           ],
-        ),
-        throwsA(isA<StateError>()),
+        );
+      }
+
+      final pool = (await db.getCostPools()).single;
+      expect(pool['recovered_minor'], 100);
+      expect(pool['profit_minor'], 900);
+      final allocationLines = await (await db.database).query(
+        'sale_pool_allocation_lines',
+        orderBy: 'id ASC',
       );
-      expect(await db.getSales(), isEmpty);
+      expect(allocationLines, hasLength(2));
+      expect(allocationLines[0]['proceeds_minor'], 500);
+      expect(allocationLines[0]['recovery_minor'], 100);
+      expect(allocationLines[0]['profit_minor'], 400);
+      expect(allocationLines[1]['amount_minor'], 0);
+      expect(allocationLines[1]['proceeds_minor'], 500);
+      expect(allocationLines[1]['recovery_minor'], 0);
+      expect(allocationLines[1]['profit_minor'], 500);
+
+      final saleIds = allocationLines
+          .map((line) => (line['sale_id'] as num).toInt())
+          .toSet()
+          .toList();
+      final syncLines = await db.getSalePoolAllocationLinesForSales(saleIds);
+      expect(syncLines, hasLength(2));
+      expect(syncLines.map((line) => line['pool_uuid']).toSet(),
+          {'pool-sales-after-recovery'});
+
+      final database = await db.database;
+      final returnId = await database.insert('sale_returns', {
+        'sale_id': saleIds.first,
+        'kind': 'refund',
+        'reason': 'Test return',
+        'total': 500,
+        'vat_total': 0,
+        'profit': 0,
+        'refund_method': 'cash',
+        'staff_name': 'Owner',
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      await database.insert('sale_pool_allocation_reversals', {
+        'pool_id': poolId,
+        'sale_id': saleIds.first,
+        'return_id': returnId,
+        'amount_minor': 100,
+        'proceeds_minor': 100,
+        'recovery_minor': 100,
+        'profit_minor': 0,
+        'quantity_microunits': 1000000,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      final syncReversals =
+          await db.getCostPoolAllocationReversalsForReturn(returnId);
+      expect(syncReversals.single, containsPair('pool_uuid', pool['uuid']));
+      expect(syncReversals.single['recovery_minor'], 100);
+    });
+
+    test('editing cost-group details preserves financial entries', () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-edit-metadata',
+        name: 'Original group',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(10),
+      );
+      final entriesBefore = await db.getCostPoolEntries(poolId);
+
+      await db.updateCostPool(
+        id: poolId,
+        name: 'Updated group',
+        note: 'Updated note',
+        poolType: 'bale',
+        units: 'piece',
+      );
+
+      final pool = (await db.getCostPools()).single;
+      expect(pool['name'], 'Updated group');
+      expect(pool['note'], 'Updated note');
+      expect(pool['pool_type'], 'bale');
+      expect(pool['units'], 'piece');
+      expect(pool['invested_minor'], 1000);
+      expect(await db.getCostPoolEntries(poolId), entriesBefore);
+    });
+
+    test('cost and quantity adjustments are auditable and update the basis',
+        () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-auditable-adjustments',
+        name: 'Adjustments',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(10),
+        initialQuantity: 10,
+      );
+
+      await db.adjustCostPoolInvestment(
+        uuid: 'pool-cost-increase-1',
+        poolId: poolId,
+        amount: Money.fromMajor(2),
+        increase: true,
+        paidFrom: 'credit',
+        reason: 'Supplier invoice correction',
+      );
+      await db.adjustCostPoolInvestment(
+        uuid: 'pool-cost-decrease-1',
+        poolId: poolId,
+        amount: Money.fromMajor(1),
+        increase: false,
+        paidFrom: 'till_cash',
+        reason: 'Supplier refund received',
+      );
+      await db.adjustCostPoolQuantity(
+        uuid: 'pool-quantity-loss-1',
+        poolId: poolId,
+        quantity: 2,
+        increase: false,
+        reason: 'Spoiled stock',
+        staffName: 'Owner',
+      );
+
+      final pool = (await db.getCostPools()).single;
+      expect(pool['invested_minor'], 1100);
+      expect(pool['recovered_minor'], 0);
+      expect(pool['written_off_minor'], 220);
+      expect(pool['remaining_quantity_microunits'], 8000000);
+      final quantityAdjustments =
+          await db.getCostPoolQuantityAdjustments(poolId);
+      expect(quantityAdjustments.single['cost_minor'], 220);
+      expect(
+        quantityAdjustments.single['delta_quantity_microunits'],
+        -2000000,
+      );
+      final events = await db.getFinancialEvents();
+      expect(
+        events
+            .singleWhere(
+              (event) => event.eventType == 'cost_pool_quantity_adjustment',
+            )
+            .cogsMinor,
+        220,
+      );
+      final adjustmentEvents =
+          events.where((event) => event.eventType == 'cost_pool_entry');
+      expect(
+        adjustmentEvents.fold<int>(
+          0,
+          (sum, event) => sum + event.payableDeltaMinor,
+        ),
+        200,
+      );
+      expect(
+        adjustmentEvents.fold<int>(
+          0,
+          (sum, event) => sum + event.cashInMinor,
+        ),
+        100,
+      );
+      await expectLater(
+        db.adjustCostPoolInvestment(
+          uuid: 'pool-cost-reduce-below-recovered',
+          poolId: poolId,
+          amount: Money.fromMajor(10),
+          increase: false,
+          paidFrom: 'other',
+          reason: 'Invalid reduction',
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('deleting a cost group preserves history and detaches its products',
+        () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-cancelled-history',
+        name: 'Cancelled group',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(10),
+      );
+      final productId = await db.upsertProduct(Product(
+        name: 'Detached item',
+        category: 'General',
+        costPrice: Money.zero,
+        sellPrice: Money.fromMajor(5),
+        stockQty: 0,
+        reorderLevel: 0,
+        costPoolId: poolId,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+
+      await db.deleteCostPool(poolId);
+
+      expect(await db.getCostPools(), isEmpty);
+      expect(
+        (await db.getCostPools(includeCancelled: true)).single['status'],
+        'cancelled',
+      );
+      expect(await db.getCostPoolEntries(poolId), isNotEmpty);
+      expect((await db.getProductById(productId))!.costPoolId, isNull);
     });
 
     test('linked catalogue products allocate pool cost automatically',
@@ -688,6 +1003,50 @@ void main() {
       );
       expect(rows.single['pool_id'], poolId);
       expect(rows.single['amount_minor'], 200);
+    });
+
+    test('profile cost guard blocks zero-cost pool items outside Open',
+        () async {
+      final poolId = await db.createCostPool(
+        uuid: 'pool-zero-cost-profile-guard',
+        name: 'Zero-cost linked pool',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(10),
+      );
+      final productId = await db.upsertProduct(Product(
+        name: 'Open-profile loose item',
+        category: 'General',
+        costPrice: Money.zero,
+        sellPrice: Money.fromMajor(5),
+        stockQty: 2,
+        reorderLevel: 0,
+        costPoolId: poolId,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+      final item = SaleItem(
+        saleId: 0,
+        productId: productId,
+        productName: 'Open-profile loose item',
+        qty: 1,
+        unitPrice: Money.fromMajor(5),
+        unitCost: Money.zero,
+      );
+
+      await expectLater(
+        db.recordSale(
+          staffName: 'Owner',
+          items: <SaleItem>[item],
+          requireUnitCost: true,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      final saleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[item],
+        requireUnitCost: false,
+      );
+      expect((await db.getSaleById(saleId))!.items.single.unitCost, Money.zero);
     });
 
     test('shared QuickSale contract stores a catalogue line and stock movement',
@@ -782,6 +1141,7 @@ void main() {
         name: 'Cumulative reload pool',
         poolType: 'lot',
         initialCost: Money.fromMajor(15),
+        initialQuantity: 1,
       );
       final productId = await db.upsertProduct(Product(
         name: 'Cumulative reload stock',
@@ -817,14 +1177,15 @@ void main() {
 
       final pool = (await db.getCostPools()).single;
       expect(pool['invested_minor'], 3000);
-      expect(pool['recovered_minor'], 1200);
+      expect(pool['recovered_minor'], 1500);
+      expect(pool['profit_minor'], 500);
       expect(
         (pool['invested_minor'] as int) - (pool['recovered_minor'] as int),
-        1800,
+        1500,
       );
       final reloadedProduct = await db.getProductById(productId);
-      expect(reloadedProduct!.stockQty, 1);
-      expect(reloadedProduct.stockValue, Money.fromMajor(15));
+      expect(reloadedProduct!.stockQty, 2);
+      expect(reloadedProduct.stockValue, Money.fromMajor(27));
     });
 
     test('Stock adjustment', () async {

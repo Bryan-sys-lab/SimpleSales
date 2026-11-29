@@ -19,8 +19,15 @@
   "errorInsufficientStock": "Bidhaa hazitoshi kukamilisha mauzo haya.",
   "sellCostPoolUnavailable": "Mauzo hayakurekodiwa. Kundi la gharama lililounganishwa halina gharama ya kutosha iliyobaki. Kagua salio lake kisha ujaribu tena.",
   "sellCostPoolNeedsUnitCost": "Weka gharama ya bidhaa kabla ya kuiuza kupitia kundi lake la gharama.",
+  "sellItemNeedsCost": "Weka gharama ya {item} kabla ya kuiuza katika wasifu huu.",
+  "@sellItemNeedsCost": {
+    "placeholders": {
+      "item": {}
+    }
+  },
   "sellTileCostPoolBalance": "Salio la kundi la gharama: {amount}",
   "sellTileStockAndCostPool": "{quantity} kwenye hisa · kundi la gharama {amount}",
+  "sellCreditLimitWarningTitle": "Mteja amezidi kikomo cha mkopo",
   "errorUnknown": "Kuna hitilafu. Jaribu tena; ikiendelea, wasiliana na usaidizi.",
   "actionContinue": "Endelea",
   "actionDone": "Imekamilika",
@@ -250,6 +257,8 @@
   "openCostGroupsNewGroup": "Kundi la gharama mpya",
   "openCostGroupsInvested": "Ilivunajiwa",
   "openCostGroupsRecovered": "Ilipigwa mkato",
+  "openCostGroupsProfit": "Faida",
+  "openCostGroupsWrittenOff": "Imeondolewa",
   "openCostGroupsRemaining": "Baki",
   "openCostGroupsHasRemaining": "Haiwezekanishiwa",
   "openCostGroupsFullyAllocated": "Imewekwa mkato",
@@ -1109,5 +1118,10 @@
   "portfolioPayablesChange": "Mabadiliko ya madeni kwa wasambazaji",
   "portfolioStockValue": "Thamani ya hisa",
   "portfolioFinancialDataIncomplete": "Maelezo ya kifedha hayajakamilika kwa baadhi ya maduka",
-  "portfolioRank": "Nafasi {rank}"
+  "portfolioRank": "Nafasi {rank}",
+  "supportUploadDisclosure": "Ukiwa umeunganishwa, kutuma tiketi au ombi jipya hutuma kichwa na maelezo yake kwa wasimamizi walioidhinishwa wa SimpleSales. Maingizo yaliyohifadhiwa kabla ya sasisho hili hubaki kwenye simu hii.",
+  "supportUploadPending": "Maombi yako yamehifadhiwa kwenye simu hii na yanasubiri kuwasilishwa kwa wasimamizi.",
+  "supportUploadFailed": "Maombi hayakutumwa. Yamehifadhiwa kwenye simu hii.",
+  "supportUploadRetry": "Jaribu kutuma tena",
+  "supportUploadInProgress": "Inatuma…"
 }

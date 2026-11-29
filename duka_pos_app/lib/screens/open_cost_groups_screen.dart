@@ -86,14 +86,29 @@ class _OpenCostGroupsScreenState extends State<OpenCostGroupsScreen> {
       (int total, Map<String, dynamic> pool) =>
           total + ((pool['recovered_minor'] as num?)?.toInt() ?? 0),
     );
+    final int writtenOffMinor = pools.fold<int>(
+      0,
+      (int total, Map<String, dynamic> pool) =>
+          total + ((pool['written_off_minor'] as num?)?.toInt() ?? 0),
+    );
+    final int profitMinor = pools.fold<int>(
+      0,
+      (int total, Map<String, dynamic> pool) =>
+          total + ((pool['profit_minor'] as num?)?.toInt() ?? 0),
+    );
     final Money totalInvested = Money.fromMinor(investedMinor);
     final Money totalRecovered = Money.fromMinor(recoveredMinor);
+    final Money totalProfit = Money.fromMinor(profitMinor);
     final Money totalRemaining = Money.fromMinor(
-      investedMinor > recoveredMinor ? investedMinor - recoveredMinor : 0,
+      investedMinor > recoveredMinor + writtenOffMinor
+          ? investedMinor - recoveredMinor - writtenOffMinor
+          : 0,
     );
     final double totalProgress = investedMinor <= 0
         ? 1
-        : (recoveredMinor / investedMinor).clamp(0, 1).toDouble();
+        : ((recoveredMinor + writtenOffMinor) / investedMinor)
+            .clamp(0, 1)
+            .toDouble();
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -164,6 +179,7 @@ class _OpenCostGroupsScreenState extends State<OpenCostGroupsScreen> {
               _CostGroupOverview(
                 invested: totalInvested,
                 recovered: totalRecovered,
+                profit: totalProfit,
                 remaining: totalRemaining,
                 progress: totalProgress,
               ),
@@ -181,21 +197,31 @@ class _OpenCostGroupsScreenState extends State<OpenCostGroupsScreen> {
                   final Money recovered = Money.fromMinor(
                     (pool['recovered_minor'] as num?)?.toInt() ?? 0,
                   );
+                  final Money writtenOff = Money.fromMinor(
+                    (pool['written_off_minor'] as num?)?.toInt() ?? 0,
+                  );
+                  final Money profit = Money.fromMinor(
+                    (pool['profit_minor'] as num?)?.toInt() ?? 0,
+                  );
                   final Money remaining = Money.fromMinor(
-                    invested.minorUnits > recovered.minorUnits
-                        ? invested.minorUnits - recovered.minorUnits
+                    invested.minorUnits >
+                            recovered.minorUnits + writtenOff.minorUnits
+                        ? invested.minorUnits -
+                            recovered.minorUnits -
+                            writtenOff.minorUnits
                         : 0,
                   );
                   final double progress = invested.minorUnits <= 0
                       ? 1
-                      : (recovered.minorUnits / invested.minorUnits)
+                      : ((recovered.minorUnits + writtenOff.minorUnits) /
+                              invested.minorUnits)
                           .clamp(0, 1)
                           .toDouble();
 
                   return SurfaceCard(
                     padding: EdgeInsets.all(spacing.md),
                     semanticLabel:
-                        '${pool['name']} · Invested ${formatMoney(invested)} · Recovered ${formatMoney(recovered)} · Remaining ${formatMoney(remaining)}',
+                        '${pool['name']} · Invested ${formatMoney(invested)} · Recovered ${formatMoney(recovered)} · Profit ${formatMoney(profit)} · Remaining ${formatMoney(remaining)}',
                     onTap: () => context.push(
                       Routes.openCostGroupDetail((pool['id'] as num).toInt()),
                     ),
@@ -220,6 +246,11 @@ class _OpenCostGroupsScreenState extends State<OpenCostGroupsScreen> {
                               color: colors.onSurfaceMuted,
                             ),
                           ],
+                        ),
+                        SizedBox(height: spacing.sm),
+                        _CostGroupAmount(
+                          label: l10n.openCostGroupsProfit,
+                          amount: formatMoney(profit),
                         ),
                         SizedBox(height: spacing.md),
                         Row(
@@ -290,12 +321,14 @@ class _CostGroupOverview extends StatelessWidget {
   const _CostGroupOverview({
     required this.invested,
     required this.recovered,
+    required this.profit,
     required this.remaining,
     required this.progress,
   });
 
   final Money invested;
   final Money recovered;
+  final Money profit;
   final Money remaining;
   final double progress;
 
@@ -329,6 +362,11 @@ class _CostGroupOverview extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          SizedBox(height: spacing.sm),
+          _CostGroupAmount(
+            label: l10n.openCostGroupsProfit,
+            amount: formatMoney(profit),
           ),
           SizedBox(height: spacing.md),
           ClipRRect(

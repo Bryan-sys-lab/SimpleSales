@@ -4,6 +4,7 @@ import 'package:googleapis/sheets/v4.dart' as sheets;
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 import '../db/database_helper.dart';
 import '../models/models.dart';
+import 'backend_service.dart';
 import 'import_row_parser.dart';
 import 'inventory_importer.dart';
 
@@ -359,6 +360,9 @@ class SheetsService {
         profile: profile,
       ),
     );
+    if (result.imported > 0) {
+      BackendService.syncProductsToBackendInBackground();
+    }
     return result.imported;
   }
 

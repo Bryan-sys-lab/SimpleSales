@@ -402,9 +402,15 @@ class CustomerRepository {
     int totalMinor = 0;
     int vatMinor = 0;
     int profitMinor = 0;
+    int returnedCostMinor = 0;
     int restockedCostMinor = 0;
     int writtenOffCostMinor = 0;
     int restockedMilliunits = 0;
+    final Map<int, int> returnCostBySaleItem = <int, int>{};
+    final Map<int, int> returnedQuantityBySaleItem = <int, int>{};
+    final Map<int, int> cumulativeReturnedQuantityBySaleItem = <int, int>{};
+    final Map<int, int> restockedQuantityBySaleItem = <int, int>{};
+    final Map<int, int> restockedEstimateBySaleItem = <int, int>{};
     final now = DateTime.now().toIso8601String();
 
     final containerMlByProduct = <int, double>{};
@@ -438,17 +444,6 @@ class CustomerRepository {
           DatabaseHelper.roundHalfUp(soldVat * (draft.qty / soldQty));
       totalMinor += refund;
       vatMinor += lineVat;
-      // The profit this return takes back, on the same basis as `sales.profit`
-      // (net of VAT, less cost): the net revenue refunded, less the cost of
-      // goods that go back on the shelf. This used to store the cost alone,
-      // under the name "profit".
-      profitMinor += (refund - lineVat) -
-          (draft.restock
-              ? DatabaseHelper.roundHalfUp(
-                  sold.unitCost.minorUnits * draft.qty,
-                )
-              : 0);
-
       containerMlByProduct[sold.productId] ??= ((await txn.query(
             'products',
             columns: ['bottle_ml'],
@@ -464,12 +459,58 @@ class CustomerRepository {
       final double units = draft.qty *
           DatabaseHelper.portionFactor(
               sold, containerMlByProduct[sold.productId]!);
-      final int returnCostMinor = DatabaseHelper.roundHalfUp(
-        sold.unitCost.minorUnits * draft.qty,
+      final int returnedMicrounits = (units * 1000000).round();
+      returnedQuantityBySaleItem.update(
+        draft.saleItemId,
+        (value) => value + returnedMicrounits,
+        ifAbsent: () => returnedMicrounits,
       );
+      final double cumulativeUnits = (already + draft.qty) *
+          DatabaseHelper.portionFactor(
+              sold, containerMlByProduct[sold.productId]!);
+      cumulativeReturnedQuantityBySaleItem.update(
+        draft.saleItemId,
+        (value) => math.max(value, (cumulativeUnits * 1000000).round()),
+        ifAbsent: () => (cumulativeUnits * 1000000).round(),
+      );
+      final allocationLines = await txn.query(
+        'sale_pool_allocation_lines',
+        columns: <String>['amount_minor'],
+        where: 'sale_item_id = ?',
+        whereArgs: <Object?>[draft.saleItemId],
+      );
+      final int allocatedLineCost = allocationLines.fold<int>(
+        0,
+        (sum, line) => sum + (line['amount_minor'] as num).toInt(),
+      );
+      final int cumulativeBefore =
+          DatabaseHelper.roundHalfUp(allocatedLineCost * already / soldQty);
+      final int cumulativeAfter = DatabaseHelper.roundHalfUp(
+        allocatedLineCost * (already + draft.qty) / soldQty,
+      );
+      final int returnCostMinor = allocationLines.isEmpty
+          ? DatabaseHelper.roundHalfUp(sold.unitCost.minorUnits * draft.qty)
+          : cumulativeAfter - cumulativeBefore;
+      returnCostBySaleItem.update(
+        draft.saleItemId,
+        (value) => value + returnCostMinor,
+        ifAbsent: () => returnCostMinor,
+      );
+      returnedCostMinor += returnCostMinor;
+      profitMinor += (refund - lineVat) - returnCostMinor;
       if (draft.restock) {
         restockedCostMinor += returnCostMinor;
         restockedMilliunits += (units * 1000).round();
+        restockedQuantityBySaleItem.update(
+          draft.saleItemId,
+          (value) => value + (units * 1000000).round(),
+          ifAbsent: () => (units * 1000000).round(),
+        );
+        restockedEstimateBySaleItem.update(
+          draft.saleItemId,
+          (value) => value + returnCostMinor,
+          ifAbsent: () => returnCostMinor,
+        );
         final double balance = await DatabaseHelper.instance
             .productBalanceAfter(txn, sold.productId);
         await DatabaseHelper.instance.writeStockMovement(
@@ -478,7 +519,9 @@ class CustomerRepository {
           variantId: sold.variantId,
           type: StockMovementType.saleReturn,
           qtyDelta: units,
-          unitCostMinor: sold.unitCost.minorUnits,
+          unitCostMinor: draft.qty <= 0
+              ? sold.unitCost.minorUnits
+              : DatabaseHelper.roundHalfUp(returnCostMinor / draft.qty),
           referenceType: 'sale_return',
           referenceId: null,
           staffId: staffId,
@@ -522,7 +565,9 @@ class CustomerRepository {
           variantId: sold.variantId,
           type: StockMovementType.writeoff,
           qtyDelta: -units,
-          unitCostMinor: sold.unitCost.minorUnits,
+          unitCostMinor: draft.qty <= 0
+              ? sold.unitCost.minorUnits
+              : DatabaseHelper.roundHalfUp(returnCostMinor / draft.qty),
           referenceType: 'sale_return',
           referenceId: null,
           staffId: staffId,
@@ -647,10 +692,44 @@ class CustomerRepository {
       });
     }
 
-    // Reverse the pool recovery for the cost of goods that returned to stock.
-    // The reversal is a separate audit row; the original sale allocation is
-    // never edited or deleted.
-    if (restockedCostMinor > 0) {
+    // Reverse pool proceeds for every refund; reverse item cost only for goods
+    // that were restocked. Line-level records preserve partial return amounts.
+    for (final entry in returnedQuantityBySaleItem.entries) {
+      final lines = await txn.query(
+        'sale_pool_allocation_lines',
+        columns: <String>['id'],
+        where: 'sale_item_id = ?',
+        whereArgs: <Object?>[entry.key],
+        limit: 1,
+      );
+      if (lines.isEmpty) continue;
+      final actual = await FinanceRepository.instance
+          .reverseCostPoolAllocationLineInTransaction(
+        txn: txn,
+        saleItemId: entry.key,
+        returnId: returnId,
+        quantityMicrounits: entry.value,
+        cumulativeQuantityMicrounits:
+            cumulativeReturnedQuantityBySaleItem[entry.key]!,
+        restockedQuantityMicrounits:
+            restockedQuantityBySaleItem[entry.key] ?? 0,
+      );
+      final estimated = restockedEstimateBySaleItem[entry.key] ?? 0;
+      restockedCostMinor += actual - estimated;
+      returnedCostMinor += actual - estimated;
+      profitMinor += estimated - actual;
+    }
+
+    final allocationLines = await txn.query(
+      'sale_pool_allocation_lines',
+      columns: <String>['id'],
+      where: 'sale_id = ?',
+      whereArgs: <Object?>[sale.id],
+      limit: 1,
+    );
+    // Older sales have only aggregate pool allocations. Preserve their legacy
+    // proportional reversal; new sales use the exact line/quantity ledger.
+    if (allocationLines.isEmpty && restockedCostMinor > 0) {
       int originalCostMinor = 0;
       for (final sold in sale.items) {
         final productRows = await txn.query(
@@ -706,6 +785,13 @@ class CustomerRepository {
       }
     }
 
+    await txn.update(
+      'sale_returns',
+      <String, Object?>{'profit': profitMinor},
+      where: 'id = ?',
+      whereArgs: <Object?>[returnId],
+    );
+
     await FinanceRepository.instance.appendFinancialEventInTransaction(
       txn: txn,
       eventType: 'refund',
@@ -717,7 +803,7 @@ class CustomerRepository {
               refundMethod == 'exchange_credit'
           ? 0
           : totalMinor,
-      cogsMinor: -restockedCostMinor,
+      cogsMinor: -returnedCostMinor,
       operatingExpenseMinor: writtenOffCostMinor,
       taxCollectedMinor: -vatMinor,
       receivableDeltaMinor:
@@ -830,6 +916,9 @@ class CustomerRepository {
     required Transaction txn,
     required int customerId,
     required Money amount,
+    required int defaultLimitMinor,
+    required String creditLimitMode,
+    int? creditApprovedBy,
     int? saleId,
     String? reference,
     int? staffId,
@@ -848,8 +937,11 @@ class CustomerRepository {
     if (rows.isEmpty) throw StateError('Customer not found or inactive');
     final customer = rows.first;
     final balanceBefore = (customer['balance_minor'] as num?)?.toInt() ?? 0;
-    final limit = (customer['credit_limit_minor'] as num?)?.toInt();
-    if (limit != null && balanceBefore + amount.minorUnits > limit) {
+    final limit = (customer['credit_limit_minor'] as num?)?.toInt() ??
+        defaultLimitMinor;
+    if (balanceBefore + amount.minorUnits > limit &&
+        creditLimitMode != 'warn' &&
+        creditApprovedBy == null) {
       throw StateError(
         'That charge would exceed the customer credit limit',
       );
@@ -863,6 +955,7 @@ class CustomerRepository {
       'reference': reference,
       'staff_id': staffId,
       'staff_name': staffName ?? 'Owner',
+      'approved_by': creditApprovedBy,
       'created_at': now,
     });
     await txn.rawUpdate(
@@ -880,12 +973,20 @@ class CustomerRepository {
     String? reference,
     int? staffId,
     String? staffName,
+    int? creditApprovedBy,
   }) async {
     final db = await DatabaseHelper.instance.database;
+    final int defaultLimitMinor =
+        await DatabaseHelper.instance.creditDefaultLimitFromExecutor(db);
+    final String creditLimitMode =
+        await DatabaseHelper.instance.creditLimitModeFromExecutor(db);
     return db.transaction<int>((txn) => recordCreditChargeInTransaction(
           txn: txn,
           customerId: customerId,
           amount: amount,
+          defaultLimitMinor: defaultLimitMinor,
+          creditLimitMode: creditLimitMode,
+          creditApprovedBy: creditApprovedBy,
           saleId: saleId,
           reference: reference,
           staffId: staffId,

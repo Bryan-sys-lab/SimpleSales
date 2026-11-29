@@ -1,8 +1,45 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
 
 import 'package:duka_pos/services/auto_sync_service.dart';
 import 'package:duka_pos/services/workspace_service.dart';
+
+class _RecordingWorkmanagerPlatform extends WorkmanagerPlatform {
+  final List<String> cancelledNames = <String>[];
+  final List<String> registeredPeriodicNames = <String>[];
+
+  @override
+  Future<void> initialize(
+    Function callbackDispatcher, {
+    @Deprecated(
+        'Use WorkmanagerDebug handlers instead. This parameter has no effect.')
+    bool isInDebugMode = false,
+  }) async {}
+
+  @override
+  Future<void> cancelByUniqueName(String uniqueName) async {
+    cancelledNames.add(uniqueName);
+  }
+
+  @override
+  Future<void> registerPeriodicTask(
+    String uniqueName,
+    String taskName, {
+    Duration? frequency,
+    Duration? flexInterval,
+    Map<String, dynamic>? inputData,
+    Duration? initialDelay,
+    Constraints? constraints,
+    ExistingPeriodicWorkPolicy? existingWorkPolicy,
+    BackoffPolicy? backoffPolicy,
+    Duration? backoffPolicyDelay,
+    String? tag,
+    ForegroundServiceConfig? foregroundServiceConfig,
+  }) async {
+    registeredPeriodicNames.add(uniqueName);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,5 +105,25 @@ void main() {
       AutoSyncService.jitterSecondsForSeed(12345),
       isNot(AutoSyncService.jitterSecondsForSeed(67890)),
     );
+  });
+
+  test('startup cancels the legacy background backup job even when disabled',
+      () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      WorkspaceService.activeKey: 'shop-a',
+      AutoSyncService.enabledKeyForWorkspace('shop-a'): false,
+    });
+
+    Workmanager();
+    final WorkmanagerPlatform previousPlatform = WorkmanagerPlatform.instance;
+    final _RecordingWorkmanagerPlatform platform =
+        _RecordingWorkmanagerPlatform();
+    WorkmanagerPlatform.instance = platform;
+    addTearDown(() => WorkmanagerPlatform.instance = previousPlatform);
+
+    await AutoSyncService.start();
+
+    expect(platform.cancelledNames, <String>['auto_backup']);
+    expect(platform.registeredPeriodicNames, isEmpty);
   });
 }

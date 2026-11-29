@@ -1021,6 +1021,11 @@ class AppLocalizationsSw extends AppLocalizations {
       'Weka gharama ya bidhaa kabla ya kuiuza kupitia kundi lake la gharama.';
 
   @override
+  String sellItemNeedsCost(Object item) {
+    return 'Weka gharama ya $item kabla ya kuiuza katika wasifu huu.';
+  }
+
+  @override
   String sellTileCostPoolBalance(Object amount) {
     return 'Salio la kundi la gharama: $amount';
   }
@@ -1909,6 +1914,24 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get supportFileRequestAction => 'File request';
+
+  @override
+  String get supportUploadDisclosure =>
+      'Ukiwa umeunganishwa, kutuma tiketi au ombi jipya hutuma kichwa na maelezo yake kwa wasimamizi walioidhinishwa wa SimpleSales. Maingizo yaliyohifadhiwa kabla ya sasisho hili hubaki kwenye simu hii.';
+
+  @override
+  String get supportUploadPending =>
+      'Maombi yako yamehifadhiwa kwenye simu hii na yanasubiri kuwasilishwa kwa wasimamizi.';
+
+  @override
+  String get supportUploadFailed =>
+      'Maombi hayakutumwa. Yamehifadhiwa kwenye simu hii.';
+
+  @override
+  String get supportUploadRetry => 'Jaribu kutuma tena';
+
+  @override
+  String get supportUploadInProgress => 'Inatuma…';
 
   @override
   String get supportDescriptionLabel => 'Description';
@@ -4116,6 +4139,9 @@ class AppLocalizationsSw extends AppLocalizations {
   String sellCreditOverLimitAsk(Object name, Object total) {
     return '$name would owe $total.';
   }
+
+  @override
+  String get sellCreditLimitWarningTitle => 'Mteja amezidi kikomo cha mkopo';
 
   @override
   String get customerAddInlineAction => 'Add a new customer';
@@ -6413,6 +6439,12 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get openCostGroupsRecovered => 'Ilipigwa mkato';
+
+  @override
+  String get openCostGroupsProfit => 'Faida';
+
+  @override
+  String get openCostGroupsWrittenOff => 'Imeondolewa';
 
   @override
   String get openCostGroupsRemaining => 'Baki';

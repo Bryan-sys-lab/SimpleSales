@@ -47,10 +47,12 @@ void main() {
     final domains = backup['domainTables'] as Map<String, List<String>>;
     expect(domains['profile'], contains('business_context'));
     final tables = backup['tables'] as Map<String, List<Map<String, Object?>>>;
-    expect(tables['business_context']!.single['primary_activity_code'], '561030');
+    expect(
+        tables['business_context']!.single['primary_activity_code'], '561030');
   });
 
-  test('full backup restores business details into its own workspace', () async {
+  test('full backup restores business details into its own workspace',
+      () async {
     final db = DatabaseHelper.instance;
     await db.setShopProfile(ShopProfile.fashion);
     await db.saveBusinessContext(const BusinessContext(
@@ -262,33 +264,33 @@ void main() {
     final grant = CommercialConsentGrant(
       grantUuid: '3d5f5a4a-c4a8-4ef5-b8c9-8e8e8e8e8e8e',
       status: 'active',
-      scopes: const ['business_activity', 'product_demand'],
-      noticeVersion: 'commercial-notice-v1-draft',
+      scopes: const ['business_activity'],
+      noticeVersion: CommercialConsentGrant.currentNoticeVersion,
       noticeDigest:
           'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-      schemaVersion: 'commercial-contribution-v1',
-      dictionaryVersion: 'duka-pos-data-dictionary-v2',
+      schemaVersion: 'ci-contribution-v2',
+      dictionaryVersion: '2.0.0',
       appVersion: '100+100',
-      captureMethod: 'in_app_affirmative',
-      authorityEvidence: 'owner',
+      captureMethod: 'registration_terms_privacy',
+      authorityEvidence: 'terms_and_privacy_accepted',
       effectiveAtUtc: '2026-11-23T00:00:00Z',
     );
     await DatabaseHelper.instance.saveCommercialConsentGrant(grant);
     final db = DatabaseHelper.instance;
     await db.database.then((database) => database.insert(
-      'commercial_contribution_queue',
-      {
-        'batch_uuid': '11111111-1111-4111-8111-111111111111',
-        'scope_codes_json': '["product_demand"]',
-        'payload_json': '{}',
-        'status': 'queued',
-        'created_at_utc': '2026-11-23T00:00:00Z',
-      },
-    ));
+          'commercial_contribution_queue',
+          {
+            'batch_uuid': '11111111-1111-4111-8111-111111111111',
+            'scope_codes_json': '["business_activity"]',
+            'payload_json': '{}',
+            'status': 'queued',
+            'created_at_utc': '2026-11-23T00:00:00Z',
+          },
+        ));
     final saved =
         await DatabaseHelper.instance.getActiveCommercialConsentGrant();
     expect(saved?.grantUuid, grant.grantUuid);
-    expect(saved?.scopes, ['business_activity', 'product_demand']);
+    expect(saved?.scopes, ['business_activity']);
 
     await DatabaseHelper.instance.withdrawCommercialConsentGrants();
     expect(
@@ -296,9 +298,9 @@ void main() {
       isNull,
     );
     final queued = await db.database.then((database) => database.query(
-      'commercial_contribution_queue',
-      where: "status = 'queued'",
-    ));
+          'commercial_contribution_queue',
+          where: "status = 'queued'",
+        ));
     expect(queued, isEmpty);
   });
 
@@ -310,14 +312,18 @@ void main() {
 
     expect(kesicActivities.length, greaterThan(1100));
     expect(codes.length, kesicActivities.length);
-    expect(kesicActivities.every((activity) =>
-        RegExp(r'^\d{6}$').hasMatch(activity.code) &&
-        activity.label.isNotEmpty &&
-        activity.breadcrumb.contains('Division ')), isTrue);
-    expect(sections, containsAll({
-      for (final section in 'ABCDEFGHIJKLMNOPQRSTU'.split(''))
-        'Section $section',
-    }));
+    expect(
+        kesicActivities.every((activity) =>
+            RegExp(r'^\d{6}$').hasMatch(activity.code) &&
+            activity.label.isNotEmpty &&
+            activity.breadcrumb.contains('Division ')),
+        isTrue);
+    expect(
+        sections,
+        containsAll({
+          for (final section in 'ABCDEFGHIJKLMNOPQRSTU'.split(''))
+            'Section $section',
+        }));
     expect(isCachedKesicCode('016190'), isFalse);
     expect(kesicAmbiguousCodes, contains('016190'));
     expect(isCachedKesicCode('999999'), isFalse);

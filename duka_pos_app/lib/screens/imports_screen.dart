@@ -34,6 +34,7 @@ import 'package:material_ui/material_ui.dart';
 import '../db/database_helper.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/models.dart';
+import '../services/backend_service.dart';
 import '../services/import_review_service.dart';
 import '../services/import_row_parser.dart';
 import '../services/session_refresh_mixin.dart';
@@ -469,7 +470,7 @@ class _CompleteSheetState extends State<_CompleteSheet> {
         return;
       }
 
-      await db.upsertProduct(product);
+      final productId = await db.upsertProduct(product);
 
       // Carry the existing product's barcodes over: a repaired row describes
       // the same product the import already wrote, and its codes are the
@@ -482,7 +483,7 @@ class _CompleteSheetState extends State<_CompleteSheet> {
         if (codes.isNotEmpty) {
           await db.addBarcodes(codes
               .map((c) => ProductBarcode(
-                    productId: product.id!,
+                    productId: productId,
                     barcode: c.barcode,
                     kind: c.kind,
                   ))
@@ -494,6 +495,7 @@ class _CompleteSheetState extends State<_CompleteSheet> {
         await db.resolveImportProblem(widget.row.problem.id!);
       }
 
+      BackendService.syncProductToBackendInBackground(productId);
       if (!mounted) return;
       Navigator.of(context).pop();
       await widget.onSaved();

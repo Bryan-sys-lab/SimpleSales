@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_state.dart';
+import '../services/backend_service.dart';
 import '../services/excel_service.dart';
 import '../services/import_row_parser.dart';
 import '../services/workspace_service.dart';
@@ -69,6 +70,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       final InventoryImportResult result =
           await ExcelService().importInventory();
+      if (result.products > 0) {
+        BackendService.syncProductsToBackendInBackground();
+      }
       if (!mounted) return;
       final int refused = result.refusedBarcodes.length;
       setState(() {

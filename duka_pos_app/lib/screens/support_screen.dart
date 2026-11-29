@@ -8,20 +8,23 @@
 ///   * **Feature requests** — "I need M-Pesa on the second till", "show me last
 ///     month's profit by product". A request has a title and a description.
 ///
-/// Both are stored locally on this phone in [SharedPreferences]. They are not
-/// sent anywhere yet: a support system that phones home without asking is
-/// spyware, not support. When a backend exists, the same screens submit to it.
+/// Entries are stored locally first. New submissions are sent to the support
+/// backend only after the user sees the upload disclosure on this screen;
+/// entries saved by older versions remain local.
 ///
 /// One screen, reachable from the shell by anyone who can sell — a cashier
 /// filing a ticket is not an admin action.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../services/backend_service.dart';
+import '../services/build_configuration.dart';
 import '../services/telemetry_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -30,12 +33,13 @@ import '../ui/components/screen_title.dart';
 import '../ui/components/status.dart';
 import '../ui/components/surface.dart';
 import '../ui/layout/page.dart';
+import '../utils/crypto_utils.dart';
 
 /// A support ticket or a feature request: one thing a shopkeeper wants.
 ///
 /// Stored as a JSON map in shared_preferences, keyed under
-/// `_kSupportTickets` or `_kFeatureRequests`. A real backend replaces the
-/// storage later; the screen never changes.
+/// `_kSupportTickets` or `_kFeatureRequests`, then synchronized to the backend
+/// when the shop user submits it and the app is connected.
 @immutable
 class SupportItem {
   const SupportItem({
@@ -44,6 +48,8 @@ class SupportItem {
     required this.description,
     required this.createdAt,
     this.status = 'open',
+    this.syncConsent = false,
+    this.remoteStatus,
   });
 
   final String id;
@@ -51,6 +57,8 @@ class SupportItem {
   final String description;
   final String createdAt;
   final String status;
+  final bool syncConsent;
+  final String? remoteStatus;
 
   Map<String, Object?> toMap() => <String, Object?>{
         'id': id,
@@ -58,6 +66,8 @@ class SupportItem {
         'description': description,
         'createdAt': createdAt,
         'status': status,
+        'syncConsent': syncConsent,
+        'remoteStatus': remoteStatus,
       };
 
   static SupportItem fromMap(Map<String, dynamic> m) => SupportItem(
@@ -66,6 +76,18 @@ class SupportItem {
         description: m['description'] as String,
         createdAt: m['createdAt'] as String,
         status: (m['status'] as String? ?? 'open'),
+        syncConsent: m['syncConsent'] as bool? ?? false,
+        remoteStatus: m['remoteStatus'] as String?,
+      );
+
+  SupportItem copyWith({String? status, String? remoteStatus}) => SupportItem(
+        id: id,
+        title: title,
+        description: description,
+        createdAt: createdAt,
+        status: status ?? this.status,
+        syncConsent: syncConsent,
+        remoteStatus: remoteStatus ?? this.remoteStatus,
       );
 }
 
@@ -74,15 +96,26 @@ const String _kSupportTickets = 'support_tickets';
 
 /// The key under which feature requests are stored.
 const String _kFeatureRequests = 'support_feature_requests';
+const int _supportUploadBatchSize = 100;
 
 /// Owns the support items: reading, writing, listing.
 ///
 /// A `ChangeNotifier` so the screen rebuilds when a new item is added, and a
 /// singleton so the submit form and the list share one store.
 class SupportService extends ChangeNotifier {
-  SupportService() {
-    _load();
+  SupportService({
+    SupportBatchUploader? uploadBatch,
+    bool Function()? canUpload,
+  })  : _uploadBatch = uploadBatch ?? BackendService.postSupportItems,
+        _canUpload = canUpload ?? (() => BuildConfiguration.isConnected) {
+    _ready = _load();
   }
+
+  final SupportBatchUploader _uploadBatch;
+  final bool Function() _canUpload;
+  late final Future<void> _ready;
+
+  Future<void> get ready => _ready;
 
   /// The shared preferences instance, loaded lazily on first use.
   late final Future<SharedPreferences> _prefsFuture =
@@ -96,6 +129,16 @@ class SupportService extends ChangeNotifier {
 
   bool _busy = false;
   bool get busy => _busy;
+  bool _uploading = false;
+  bool get uploading => _uploading;
+  bool _uploadFailed = false;
+  bool get uploadFailed => _uploadFailed;
+  int get pendingSyncCount => <SupportItem>[
+        ..._tickets,
+        ..._requests,
+      ]
+          .where((item) => item.syncConsent && item.remoteStatus != item.status)
+          .length;
 
   Future<void> _load() async {
     final prefs = await _prefsFuture;
@@ -126,25 +169,108 @@ class SupportService extends ChangeNotifier {
     );
   }
 
+  /// Uploads only items whose author explicitly agreed to send them.
+  ///
+  /// Items created before backend submission was enabled remain local.
+  Future<void> syncPending() async {
+    await _ready;
+    if (!_canUpload() || _uploading || pendingSyncCount == 0) return;
+
+    final pending = <(SupportItem, String)>[
+      for (final item in _tickets)
+        if (item.syncConsent && item.remoteStatus != item.status)
+          (item, 'ticket'),
+      for (final item in _requests)
+        if (item.syncConsent && item.remoteStatus != item.status)
+          (item, 'request'),
+    ];
+    final pendingStatuses = <String, String>{
+      for (final (item, _) in pending) item.id: item.status,
+    };
+    final payload = <Map<String, dynamic>>[
+      for (final (item, type) in pending)
+        <String, dynamic>{
+          'clientTicketId': item.id,
+          'type': type,
+          'title': item.title,
+          'description': item.description,
+          'status': item.status,
+          'createdAt': DateTime.parse(item.createdAt).toUtc().toIso8601String(),
+        },
+    ];
+
+    _uploading = true;
+    _uploadFailed = false;
+    notifyListeners();
+    try {
+      final acceptedIds = <String>{};
+      for (var start = 0;
+          start < payload.length;
+          start += _supportUploadBatchSize) {
+        final end = start + _supportUploadBatchSize < payload.length
+            ? start + _supportUploadBatchSize
+            : payload.length;
+        acceptedIds.addAll(await _uploadBatch(payload.sublist(start, end)));
+      }
+      final missingIds =
+          pendingStatuses.keys.where((id) => !acceptedIds.contains(id));
+      if (missingIds.isNotEmpty) {
+        throw StateError('Support upload did not acknowledge every item');
+      }
+
+      List<SupportItem> withRemoteStatus(List<SupportItem> items) =>
+          <SupportItem>[
+            for (final item in items)
+              if (pendingStatuses.containsKey(item.id) &&
+                  item.status == pendingStatuses[item.id])
+                item.copyWith(remoteStatus: pendingStatuses[item.id])
+              else
+                item,
+          ];
+
+      final updatedTickets = withRemoteStatus(_tickets);
+      final updatedRequests = withRemoteStatus(_requests);
+      await _persist(_kSupportTickets, updatedTickets);
+      await _persist(_kFeatureRequests, updatedRequests);
+      _tickets
+        ..clear()
+        ..addAll(updatedTickets);
+      _requests
+        ..clear()
+        ..addAll(updatedRequests);
+    } catch (error, stackTrace) {
+      _uploadFailed = true;
+      debugPrint(
+        'Support upload failed; items remain queued: $error\n$stackTrace',
+      );
+    } finally {
+      _uploading = false;
+      notifyListeners();
+    }
+  }
+
   /// File a support ticket. Never throws.
   Future<void> fileTicket({
     required String title,
     required String description,
   }) async {
+    await _ready;
     if (title.trim().isEmpty || description.trim().isEmpty) return;
     _busy = true;
     notifyListeners();
     try {
       final item = SupportItem(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        id: generateUuid(),
         title: title.trim(),
         description: description.trim(),
-        createdAt: DateTime.now().toIso8601String(),
+        createdAt: DateTime.now().toUtc().toIso8601String(),
         status: 'open',
+        syncConsent: true,
       );
       _tickets.insert(0, item);
       await _persist(_kSupportTickets, _tickets);
-      telemetry.recordFeatureUse('support_ticket_filed', detail: title);
+      telemetry.recordFeatureUse('support_ticket_filed');
+      await syncPending();
     } finally {
       _busy = false;
       notifyListeners();
@@ -156,20 +282,23 @@ class SupportService extends ChangeNotifier {
     required String title,
     required String description,
   }) async {
+    await _ready;
     if (title.trim().isEmpty || description.trim().isEmpty) return;
     _busy = true;
     notifyListeners();
     try {
       final item = SupportItem(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        id: generateUuid(),
         title: title.trim(),
         description: description.trim(),
-        createdAt: DateTime.now().toIso8601String(),
+        createdAt: DateTime.now().toUtc().toIso8601String(),
         status: 'open',
+        syncConsent: true,
       );
       _requests.insert(0, item);
       await _persist(_kFeatureRequests, _requests);
-      telemetry.recordFeatureUse('feature_request_filed', detail: title);
+      telemetry.recordFeatureUse('feature_request_filed');
+      await syncPending();
     } finally {
       _busy = false;
       notifyListeners();
@@ -178,24 +307,26 @@ class SupportService extends ChangeNotifier {
 
   /// Mark an item as resolved.
   Future<void> resolveItem(String key, String id) async {
+    await _ready;
     final list = key == _kSupportTickets ? _tickets : _requests;
     final index = list.indexWhere((item) => item.id == id);
     if (index == -1) return;
-    list[index] = SupportItem(
-      id: list[index].id,
-      title: list[index].title,
-      description: list[index].description,
-      createdAt: list[index].createdAt,
-      status: 'resolved',
-    );
+    list[index] = list[index].copyWith(status: 'resolved');
     await _persist(key, list);
     notifyListeners();
+    await syncPending();
   }
 }
 
+typedef SupportBatchUploader = Future<Set<String>> Function(
+  List<Map<String, dynamic>> items,
+);
+
+SupportService? _support;
+
 /// The singleton. Every part of the app that reads or writes support items
 /// uses this one instance.
-final SupportService support = SupportService();
+SupportService get support => _support ??= SupportService();
 
 /// The support screen: tickets and feature requests, side by side.
 ///
@@ -216,7 +347,19 @@ class _SupportScreenState extends State<SupportScreen> {
   bool _submittingRequest = false;
 
   @override
+  void initState() {
+    super.initState();
+    support.addListener(_onSupportChanged);
+    unawaited(support.syncPending());
+  }
+
+  void _onSupportChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    support.removeListener(_onSupportChanged);
     _titleController.dispose();
     _descriptionController.dispose();
     super.dispose();
@@ -243,6 +386,50 @@ class _SupportScreenState extends State<SupportScreen> {
               bottom: spacing.lg,
             ),
           ),
+          Padding(
+            padding: EdgeInsets.only(bottom: spacing.md),
+            child: Text(
+              l10n.supportUploadDisclosure,
+              style: AppTypography.of(context).bodySmall?.copyWith(
+                    color: AppColors.of(context).onSurfaceMuted,
+                  ),
+            ),
+          ),
+          if (BuildConfiguration.isConnected &&
+              support.pendingSyncCount > 0) ...<Widget>[
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: spacing.md),
+                child: SurfaceCard(
+                  padding: EdgeInsets.all(spacing.md),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          support.uploadFailed
+                              ? l10n.supportUploadFailed
+                              : l10n.supportUploadPending,
+                          style: AppTypography.of(context).bodySmall,
+                        ),
+                      ),
+                      if (BuildConfiguration.isConnected)
+                        TextButton(
+                          onPressed: support.uploading
+                              ? null
+                              : () => unawaited(support.syncPending()),
+                          child: Text(
+                            support.uploading
+                                ? l10n.supportUploadInProgress
+                                : l10n.supportUploadRetry,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
           // ---- Support tickets ----
           _SectionCard(
             title: l10n.supportTicketsSection,
