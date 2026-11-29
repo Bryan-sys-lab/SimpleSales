@@ -22,6 +22,32 @@ vi.mock('../lib/prisma', () => ({
 }));
 
 describe('auth middleware staff bootstrap', () => {
+  it('keeps administrator sessions out of shop profile lookup and reports stale admin routes clearly',
+    async () => {
+      const { authMiddleware } = await import('../middleware/auth');
+      mocks.verifyAccessToken.mockReset().mockReturnValue({
+        sub: 'admin:admin-1',
+        token_use: 'admin',
+      });
+      mocks.profileFindMany.mockReset();
+
+      const app = express();
+      app.use('/api', authMiddleware);
+
+      const staleAdminRoute = await supertest(app)
+        .delete('/api/admin/auth/keys/admin-1')
+        .set('authorization', 'Bearer admin-token');
+      expect(staleAdminRoute.status).toBe(404);
+      expect(staleAdminRoute.body.code).toBe('ADMIN_ROUTE_NOT_FOUND');
+
+      const shopRoute = await supertest(app)
+        .get('/api/products')
+        .set('authorization', 'Bearer admin-token');
+      expect(shopRoute.status).toBe(403);
+      expect(shopRoute.body.code).toBe('ADMIN_TOKEN_SCOPE');
+      expect(mocks.profileFindMany).not.toHaveBeenCalled();
+    });
+
   it('allows the tenant-scoped staff PIN bootstrap without a bearer token',
     async () => {
       const { authMiddleware } = await import('../middleware/auth');

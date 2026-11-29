@@ -133,6 +133,21 @@ export const authMiddleware = async (req: express.Request, res: express.Response
     jti: claims.jti,
   };
 
+  if (claims.token_use === 'admin') {
+    if (normalizedOriginalPath.startsWith('/admin/') || normalizedOriginalPath.startsWith('/system/')) {
+      return res.status(404).json({
+        error: 'Administrator route not found',
+        code: 'ADMIN_ROUTE_NOT_FOUND',
+        requestId: req.requestId,
+      });
+    }
+    return res.status(403).json({
+      error: 'Administrator sessions cannot access shop profile routes',
+      code: 'ADMIN_TOKEN_SCOPE',
+      requestId: req.requestId,
+    });
+  }
+
   const voucherBillingPath = normalizedOriginalPath === '/auth/voucher/redeem' ||
     normalizedOriginalPath === '/auth/voucher/claim';
 
