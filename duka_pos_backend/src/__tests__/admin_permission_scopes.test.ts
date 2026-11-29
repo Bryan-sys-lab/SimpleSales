@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adminPermissionFor } from '../middleware/auth';
 
-describe('admin billing permission scopes', () => {
+describe('admin permission scopes', () => {
   it('allows billing managers to set terms and manage vouchers without provider configuration access', () => {
     expect(adminPermissionFor('PATCH', '/admin/billing/subscriptions/tenant-1')).toBe('billing:manage');
     expect(adminPermissionFor('POST', '/admin/billing/vouchers')).toBe('billing:manage');
@@ -12,5 +12,10 @@ describe('admin billing permission scopes', () => {
 
   it('scopes the operational ledger to analytics readers', () => {
     expect(adminPermissionFor('GET', '/admin/operational-ledger')).toBe('analytics:read');
+  });
+
+  it('scopes dashboard aggregates to analytics readers while tenant details remain restricted', () => {
+    expect(adminPermissionFor('GET', '/admin/dashboard')).toBe('analytics:read');
+    expect(adminPermissionFor('GET', '/admin/tenants')).toBe('tenants:read');
   });
 });
