@@ -18,21 +18,15 @@ function setSessionCookie(response: NextResponse, token: string, expiresIn: numb
 async function proxy(request: NextRequest, context: Context) {
   const { path: segments } = await context.params;
   const path = segments.join('/');
-  const isLogin = (path === 'auth/login' || path === 'admin/auth/login') && request.method === 'POST';
-  const isSharedAuthLogin = path === 'auth/login' && request.method === 'POST';
+  if (path === 'auth/login' && request.method === 'POST') {
+    return NextResponse.json({ error: 'Use administrator sign-in' }, { status: 404 });
+  }
+  const isLogin = path === 'admin/auth/login' && request.method === 'POST';
   const isRefresh = path === 'admin/auth/refresh' && request.method === 'POST';
   const isLogout = path === 'admin/auth/logout' && request.method === 'POST';
   const isWsUrl = path === 'admin/auth/ws-url' && request.method === 'GET';
   if (!isLogin && !isLogout && !request.cookies.get(TOKEN_COOKIE)?.value) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
-  }
-  if (isSharedAuthLogin) {
-    try {
-      const payload = await request.clone().json() as { audience?: unknown };
-      if (payload.audience !== 'admin') return NextResponse.json({ error: 'Administrator audience is required' }, { status: 400 });
-    } catch {
-      return NextResponse.json({ error: 'Invalid login request' }, { status: 400 });
-    }
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
     const origin = request.headers.get('origin');
@@ -89,7 +83,7 @@ async function proxy(request: NextRequest, context: Context) {
   if (isLogin && upstream.ok) {
     try {
       const payload = JSON.parse(new TextDecoder().decode(body)) as { access_token?: string; expires_in?: number; expires_in_seconds?: number; email?: string; role?: string };
-      if (!payload.access_token || isSharedAuthLogin && payload.role !== 'department_admin' || path === 'admin/auth/login' && payload.role !== 'super_admin') {
+      if (!payload.access_token || !['super_admin', 'department_admin'].includes(payload.role ?? '')) {
         return NextResponse.json({ error: 'Login response did not include the expected administrator session' }, { status: 502 });
       }
       response = NextResponse.json({ email: payload.email, role: payload.role }, { status: upstream.status });
