@@ -91,6 +91,75 @@ const validGtin = (value: string) => {
   return (10 - (sum % 10)) % 10 === check;
 };
 
+const poolAllocationLineSchema = z.object({
+  saleItemLocalId: z.number().int().positive().optional(),
+  amountMinor: z.number().int().nonnegative(),
+  proceedsMinor: z.number().int().nonnegative(),
+  recoveryMinor: z.number().int().nonnegative(),
+  profitMinor: z.number().int().nonnegative(),
+  quantityMicrounits: z.number().int().positive(),
+  poolQuantityMicrounits: z.number().int().nonnegative(),
+}).strict().superRefine((line, context) => {
+  if (line.proceedsMinor !== line.recoveryMinor + line.profitMinor) {
+    context.addIssue({
+      code: 'custom',
+      path: ['proceedsMinor'],
+      message: 'Pool sale line proceeds must equal recovery plus profit',
+    });
+  }
+});
+
+const poolAllocationSchema = z.object({
+  poolUuid: z.string().trim().min(1).max(120),
+  amountMinor: z.number().int().nonnegative(),
+  proceedsMinor: z.number().int().nonnegative(),
+  recoveryMinor: z.number().int().nonnegative(),
+  profitMinor: z.number().int().nonnegative(),
+  quantityMicrounits: z.number().int().nonnegative(),
+  lineAllocations: z.array(poolAllocationLineSchema).max(200).default([]),
+}).strict().superRefine((allocation, context) => {
+  if (allocation.proceedsMinor !== allocation.recoveryMinor + allocation.profitMinor) {
+    context.addIssue({
+      code: 'custom',
+      path: ['proceedsMinor'],
+      message: 'Pool sale proceeds must equal recovery plus profit',
+    });
+  }
+  if (allocation.lineAllocations.length === 0) return;
+  const totals = allocation.lineAllocations.reduce((sum, line) => ({
+    amountMinor: sum.amountMinor + line.amountMinor,
+    proceedsMinor: sum.proceedsMinor + line.proceedsMinor,
+    recoveryMinor: sum.recoveryMinor + line.recoveryMinor,
+    profitMinor: sum.profitMinor + line.profitMinor,
+    quantityMicrounits: sum.quantityMicrounits + line.quantityMicrounits,
+  }), {
+    amountMinor: 0,
+    proceedsMinor: 0,
+    recoveryMinor: 0,
+    profitMinor: 0,
+    quantityMicrounits: 0,
+  });
+  for (const key of Object.keys(totals) as Array<keyof typeof totals>) {
+    if (totals[key] !== allocation[key]) {
+      context.addIssue({
+        code: 'custom',
+        path: ['lineAllocations'],
+        message: 'Pool sale allocation lines must match their total',
+      });
+      return;
+    }
+  }
+});
+
+const poolReversalSchema = z.object({
+  poolUuid: z.string().trim().min(1).max(120),
+  amountMinor: z.number().int().nonnegative(),
+  proceedsMinor: z.number().int().nonnegative(),
+  recoveryMinor: z.number().int().nonnegative(),
+  profitMinor: z.number().int().nonnegative(),
+  quantityMicrounits: z.number().int().nonnegative(),
+}).strict();
+
 export const productSyncSchema = z.object({
   products: z.array(z.object({
     id: z.number().int().positive().optional(),
@@ -171,6 +240,7 @@ export const salesSyncSchema = z.object({
     amountTendered: z.number().int().nonnegative(),
     changeGiven: z.number().int().nonnegative(),
     createdAt: z.string().datetime({ offset: true }),
+    poolAllocations: z.array(poolAllocationSchema).max(200).optional(),
     tenders: z.array(z.object({
       localUuid: z.string().trim().min(1).max(120),
       method: z.string().trim().min(1).max(40),
@@ -315,6 +385,7 @@ const operationalRecord = z.object({
   localId: z.number().int().positive(),
   deviceId: z.string().trim().min(1).max(120).optional(),
   createdAt: z.string().datetime({ offset: true }).optional(),
+  poolReversals: z.array(poolReversalSchema).max(200).optional(),
 }).passthrough();
 
 const shotCupRecord = z.object({
@@ -796,7 +867,9 @@ export const platformAnnouncementSchema = z.object({
  * A single support ticket or feature request pushed from a till phone.
  */
 export const supportTicketSchema = z.object({
+  clientTicketId: z.string().uuid().optional(),
   deviceId: z.string().min(1).max(100).optional(),
+  createdAt: z.string().datetime({ offset: true }).optional(),
   type: z.enum(['ticket', 'request']),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().min(1).max(2000),
@@ -853,6 +926,9 @@ export const costPoolSyncSchema = z.object({
     poolType: z.enum(['lot', 'bale', 'rolling_stock']).default('lot'),
     investedMinor: z.number().int().nonnegative().max(100000000).default(0),
     recoveredMinor: z.number().int().nonnegative().max(100000000).default(0),
+    profitMinor: z.number().int().nonnegative().max(2000000000).default(0),
+    writtenOffMinor: z.number().int().nonnegative().max(2000000000).default(0),
+    remainingQuantityMicrounits: z.number().int().nonnegative().nullable().optional(),
     status: z.enum(['open', 'closed', 'cancelled']).default('open'),
   })).max(2000),
 }).strict();

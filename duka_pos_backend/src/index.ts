@@ -43,6 +43,7 @@ import profileRoutes from './routes/profile';
 import telemetryRoutes from './routes/telemetry';
 import adminRoutes from './routes/admin';
 import adminAuthRoutes from './routes/admin_auth';
+import adminProfileRoutes from './routes/admin_profile';
 import adminMembershipRoutes from './routes/admin_membership';
 import adminOrgRoutes from './routes/admin_org';
 import { setPlatformAnnouncementNotifier } from './routes/admin';
@@ -349,6 +350,7 @@ if (isNode) {
 }
 app.use('/api/partner', partnerRoutes);
 app.use('/api/admin/auth', adminAuthRoutes);
+app.use('/api/admin/profile', adminProfileRoutes);
 app.use('/api/admin/org', adminOrgRoutes);
 app.use('/api/admin/membership', adminMembershipRoutes);
 app.use('/api/admin', adminRoutes);

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { deleteProfilePhoto, profilePhotoExists, type ProfileImageStorage } from '../lib/r2';
+import {
+  deleteProfilePhoto,
+  profilePhotoExists,
+  type ProfileImageStorage,
+} from '../lib/r2';
 
 describe('profile image R2 binding', () => {
   it('checks whether an image exists through the bound bucket', async () => {

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(),
   profileFindMany: vi.fn(),
   tenantSubscriptionFindUnique: vi.fn(),
+  adminKeyFindUnique: vi.fn(),
 }));
 
 vi.mock('../lib/jwt', () => ({
@@ -18,6 +19,7 @@ vi.mock('../lib/prisma', () => ({
   prisma: {
     profile: { findMany: mocks.profileFindMany },
     tenantSubscription: { findUnique: mocks.tenantSubscriptionFindUnique },
+    adminKey: { findUnique: mocks.adminKeyFindUnique },
   },
 }));
 
@@ -47,6 +49,43 @@ describe('auth middleware staff bootstrap', () => {
       expect(shopRoute.body.code).toBe('ADMIN_TOKEN_SCOPE');
       expect(mocks.profileFindMany).not.toHaveBeenCalled();
     });
+
+  it('allows department admins to use only their own profile endpoints', async () => {
+    const { systemAdminMiddleware } = await import('../middleware/auth');
+    mocks.verifyAccessToken.mockReset().mockReturnValue({
+      sub: 'admin:admin-1',
+      email: 'admin@example.com',
+      token_use: 'admin',
+    });
+    mocks.adminKeyFindUnique.mockReset().mockResolvedValue({
+      id: 'admin-1',
+      email: 'admin@example.com',
+      department: 'Sales',
+      packages: ['sales'],
+      permissions: ['analytics:read'],
+      canRecruit: false,
+      canMintKeys: false,
+      canAssignTasks: false,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+    });
+
+    const app = express();
+    app.use('/api', systemAdminMiddleware);
+    app.use('/api/admin/profile', (_req, res) => res.status(204).end());
+    const requests = [
+      supertest(app).get('/api/admin/profile'),
+      supertest(app).patch('/api/admin/profile').send({ displayName: 'Ada' }),
+      supertest(app).post('/api/admin/profile/photo/upload-url').send({}),
+      supertest(app).post('/api/admin/profile/photo/confirm').send({}),
+      supertest(app).delete('/api/admin/profile/photo'),
+    ];
+
+    for (const request of requests) {
+      const response = await request.set('authorization', 'Bearer admin-token');
+      expect(response.status).toBe(204);
+    }
+  });
 
   it('allows the tenant-scoped staff PIN bootstrap without a bearer token',
     async () => {

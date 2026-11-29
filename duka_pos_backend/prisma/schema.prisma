@@ -414,6 +414,7 @@ model CommercialContribution {
   refundMinor             Int      @map("refund_minor")
   cogsMinor               Int      @map("cogs_minor")
   stockoutCount           Int      @map("stockout_count")
+  scopeMetrics            Json     @default("{}") @map("scope_metrics")
   paymentMethodMix        Json     @map("payment_method_mix")
   coverageLevel           String   @map("coverage_level")
   normalizedVersion       String   @map("normalized_version")
@@ -432,6 +433,7 @@ model CommercialContribution {
 
   @@index([businessProfile, periodStart, periodEnd])
   @@index([batchId, acceptedAt])
+  @@index([retentionState, acceptedAt], map: "idx_commercial_contributions_retention")
   @@map("commercial_contributions")
 }
 
@@ -838,6 +840,7 @@ model Sale {
 
   total     Decimal  @default(0)
   profit    Decimal  @default(0)
+  poolAllocationsJson String @default("[]") @map("pool_allocations_json")
   createdAt DateTime @default(now()) @map("created_at")
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id])
@@ -1424,6 +1427,9 @@ model CostPool {
   poolType       String   @default("lot") @map("pool_type") // lot | bale | rolling_stock
   investedMinor  Int      @default(0) @map("invested_minor")
   recoveredMinor Int      @default(0) @map("recovered_minor")
+  profitMinor    Int      @default(0) @map("profit_minor")
+  writtenOffMinor Int     @default(0) @map("written_off_minor")
+  remainingQuantityMicrounits Int? @map("remaining_quantity_microunits")
   status         String   @default("open") @map("status") // open | closed | cancelled
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")

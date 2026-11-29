@@ -206,6 +206,100 @@ describe('request validation', () => {
     expect(input.sales[0].items[0].taxableMinor).toBe(1000);
   });
 
+  it('validates pool sale allocations and cost pool accounting snapshots', () => {
+    const allocation = {
+      poolUuid: 'pool-1',
+      amountMinor: 800,
+      proceedsMinor: 1000,
+      recoveryMinor: 800,
+      profitMinor: 200,
+      quantityMicrounits: 1_000_000,
+      lineAllocations: [{
+        saleItemLocalId: 23,
+        amountMinor: 800,
+        proceedsMinor: 1000,
+        recoveryMinor: 800,
+        profitMinor: 200,
+        quantityMicrounits: 1_000_000,
+        poolQuantityMicrounits: 0,
+      }],
+    };
+    const sale = parseBody(salesSyncSchema, {
+      sales: [{
+        localId: 12,
+        staffName: 'Cashier',
+        paymentMethod: 'cash',
+        total: 1000,
+        profit: 200,
+        amountTendered: 1000,
+        changeGiven: 0,
+        createdAt: '2026-10-24T10:00:00.000Z',
+        poolAllocations: [allocation],
+        items: [{
+          productName: 'Open item',
+          qty: 1,
+          unitPrice: 1000,
+          unitCost: 800,
+        }],
+      }],
+    });
+    expect(sale.sales[0].poolAllocations).toEqual([allocation]);
+    expect(() => parseBody(salesSyncSchema, {
+      sales: [{
+        localId: 12,
+        staffName: 'Cashier',
+        paymentMethod: 'cash',
+        total: 1000,
+        profit: 200,
+        amountTendered: 1000,
+        changeGiven: 0,
+        createdAt: '2026-10-24T10:00:00.000Z',
+        poolAllocations: [{ ...allocation, profitMinor: 300 }],
+        items: [{
+          productName: 'Open item',
+          qty: 1,
+          unitPrice: 1000,
+          unitCost: 800,
+        }],
+      }],
+    })).toThrow();
+
+    const pool = parseBody(costPoolSyncSchema, {
+      costPools: [{
+        id: 1,
+        uuid: 'pool-1',
+        name: 'Bale',
+        investedMinor: 1000,
+        recoveredMinor: 800,
+        profitMinor: 200,
+        writtenOffMinor: 50,
+        remainingQuantityMicrounits: null,
+        syncKey: 'till-1:pool:1',
+      }],
+    });
+    expect(pool.costPools[0]).toMatchObject({
+      profitMinor: 200,
+      writtenOffMinor: 50,
+      remainingQuantityMicrounits: null,
+    });
+
+    const returned = parseBody(operationalSyncSchema, {
+      records: [{
+        localId: 13,
+        createdAt: '2026-10-24T11:00:00.000Z',
+        poolReversals: [{
+          poolUuid: 'pool-1',
+          amountMinor: 800,
+          proceedsMinor: 1000,
+          recoveryMinor: 800,
+          profitMinor: 200,
+          quantityMicrounits: 1_000_000,
+        }],
+      }],
+    });
+    expect(returned.records[0].poolReversals).toHaveLength(1);
+  });
+
   it('accepts buyer identity as an immutable offline sale snapshot', () => {
     const input = parseBody(salesSyncSchema, {
       sales: [{

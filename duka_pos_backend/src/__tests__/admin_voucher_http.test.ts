@@ -117,11 +117,11 @@ describe('admin access voucher issuance', () => {
     expect(response.status).toBe(201);
     expect(response.body.voucher).toMatchObject({
       code: 'SS-TEST-CLAIM-CODE',
-      email: 'owner@example.com',
       durationMonths: 6,
       expiresAt: null,
       emailSent: true,
     });
+    expect(response.body.voucher).not.toHaveProperty('email');
     expect(mocks.prisma.accessVoucher.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tenantId: 'tenant-1',
@@ -156,10 +156,10 @@ describe('admin access voucher issuance', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.voucher).toMatchObject({
-      email: 'owner@example.com',
       durationMonths: 3,
       tenantId: 'tenant-1',
     });
+    expect(response.body.voucher).not.toHaveProperty('email');
     expect(mocks.prisma.accessVoucher.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tenantId: 'tenant-1',

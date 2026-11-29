@@ -63,8 +63,8 @@ describe('admin user directories', () => {
       createdAt: new Date(`2026-11-25T00:${String(index).padStart(2, '0')}:00.000Z`),
       profiles: [{
         id: `profile-${index}`,
-        name: `Owner ${index}`,
         role: 'admin',
+        active: true,
         tenant: { id: `tenant-${index}`, shopName: `Shop ${index}` },
       }],
     });
@@ -81,6 +81,8 @@ describe('admin user directories', () => {
     expect(response.body.users[0].id).toBe('user-26');
     expect(response.body.users[25].id).toBe('user-1');
     expect(response.body.users[0].profiles[0].tenant.shopName).toBe('Shop 26');
+    expect(response.body.users[0]).not.toHaveProperty('email');
+    expect(response.body.users[0].profiles[0].active).toBe(true);
     expect(mocks.prisma.user.findMany).toHaveBeenCalledTimes(2);
     expect(mocks.prisma.user.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       take: 25,
@@ -90,6 +92,14 @@ describe('admin user directories', () => {
       cursor: { id: 'user-2' },
       skip: 1,
       take: 25,
+    }));
+    expect(mocks.prisma.user.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      select: expect.objectContaining({
+        profiles: expect.objectContaining({
+          where: { deletedAt: null },
+          select: expect.objectContaining({ active: true }),
+        }),
+      }),
     }));
   });
 
@@ -101,7 +111,7 @@ describe('admin user directories', () => {
       active: true,
       createdAt: new Date(`2026-11-25T00:${String(index).padStart(2, '0')}:00.000Z`),
       user: { email: `user-${index}@example.com` },
-      tenant: { id: `tenant-${index}`, shopName: `Shop ${index}` },
+      tenant: { id: `tenant-${index}`, shopName: `Shop ${index}`, createdAt: new Date('2026-11-20T00:00:00.000Z') },
     });
     mocks.prisma.profile.findMany.mockImplementation(({ cursor }: { cursor?: { id: string } }) =>
       Promise.resolve(cursor
@@ -116,6 +126,9 @@ describe('admin user directories', () => {
     expect(response.body.users[0].id).toBe('profile-26');
     expect(response.body.users[25].id).toBe('profile-1');
     expect(response.body.users[0].tenant.shopName).toBe('Shop 26');
+    expect(response.body.users[0].tenant.createdAt).toBe('2026-11-20T00:00:00.000Z');
+    expect(response.body.users[0]).not.toHaveProperty('name');
+    expect(response.body.users[0]).not.toHaveProperty('user');
     expect(mocks.prisma.profile.findMany).toHaveBeenCalledTimes(2);
     expect(mocks.prisma.profile.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       take: 25,
@@ -126,5 +139,48 @@ describe('admin user directories', () => {
       skip: 1,
       take: 25,
     }));
+  });
+
+  it('keeps suspended profiles visible in account rows instead of treating them as unprovisioned', async () => {
+    mocks.prisma.user.findMany.mockResolvedValue([{
+      id: 'user-suspended',
+      emailVerifiedAt: null,
+      createdAt: new Date('2026-11-25T00:00:00.000Z'),
+      profiles: [{
+        id: 'profile-suspended',
+        role: 'cashier',
+        active: false,
+        tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      }],
+    }]);
+
+    const response = await supertest(app).get('/admin/users');
+
+    expect(response.status).toBe(200);
+    expect(response.body.users[0].profiles).toEqual([{
+      id: 'profile-suspended',
+      role: 'cashier',
+      active: false,
+      tenant: { id: 'tenant-1', shopName: 'Shop One' },
+    }]);
+  });
+
+  it('includes registered accounts that have not provisioned any shop profiles', async () => {
+    mocks.prisma.user.findMany.mockResolvedValue([{
+      id: 'user-unprovisioned',
+      emailVerifiedAt: new Date('2026-11-25T00:00:00.000Z'),
+      createdAt: new Date('2026-11-24T00:00:00.000Z'),
+      profiles: [],
+    }]);
+
+    const response = await supertest(app).get('/admin/users');
+
+    expect(response.status).toBe(200);
+    expect(response.body.users).toEqual([{
+      id: 'user-unprovisioned',
+      emailVerifiedAt: '2026-11-25T00:00:00.000Z',
+      createdAt: '2026-11-24T00:00:00.000Z',
+      profiles: [],
+    }]);
   });
 });

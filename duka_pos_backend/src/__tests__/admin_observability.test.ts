@@ -6,10 +6,11 @@ import { errorHandler } from '../lib/http';
 const mocks = vi.hoisted(() => ({
   prisma: {
     telemetryEvent: { count: vi.fn(), groupBy: vi.fn(), findMany: vi.fn() },
-    deviceDiagnostic: { count: vi.fn() },
+    deviceDiagnostic: { count: vi.fn(), findMany: vi.fn() },
     deviceCrashEntry: { groupBy: vi.fn() },
+    churnSnapshot: { findMany: vi.fn() },
     tenant: { findMany: vi.fn() },
-    sale: { groupBy: vi.fn() },
+    sale: { groupBy: vi.fn(), findMany: vi.fn(), aggregate: vi.fn() },
   },
   database: { prepare: vi.fn(), batch: vi.fn() },
   statement: { bind: vi.fn(), all: vi.fn() },
@@ -93,10 +94,70 @@ describe('admin observability summaries', () => {
     ]);
   });
 
+  it('includes the linked shop in each diagnostics list row', async () => {
+    mocks.prisma.deviceDiagnostic.findMany.mockResolvedValue([{
+      id: 'diagnostic-1',
+      deviceId: 'hashed-device',
+      tenantId: 'tenant-1',
+      tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      platform: 'android',
+      osVersion: '14',
+      appVersion: '1.0.0',
+      buildNumber: '10',
+      locale: 'en',
+      manufacturer: 'Example',
+      model: 'Phone',
+      crashCount: 1,
+      errorCount: 0,
+      warningCount: 0,
+      firstSeen: new Date('2026-11-25T10:00:00.000Z'),
+      lastSeen: new Date('2026-11-25T10:00:00.000Z'),
+      crashes: [],
+    }]);
+
+    const response = await supertest(app).get('/admin/diagnostics');
+
+    expect(response.status).toBe(200);
+    expect(response.body.diagnostics[0]).toMatchObject({
+      tenantId: 'tenant-1',
+      tenant: { id: 'tenant-1', shopName: 'Shop One' },
+    });
+    expect(mocks.prisma.deviceDiagnostic.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          tenant: { select: { id: true, shopName: true } },
+        }),
+      }),
+    );
+  });
+
+  it('advances churn risk as a shop stays inactive between app reports', async () => {
+    mocks.prisma.churnSnapshot.findMany.mockResolvedValue([{
+      id: 'snapshot-1',
+      tenantId: 'tenant-1',
+      tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      daysSinceLastActive: 0,
+      risk: 'none',
+      score: 0,
+      computedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+    }]);
+
+    const response = await supertest(app).get('/admin/churn');
+
+    expect(response.status).toBe(200);
+    expect(response.body.snapshots[0]).toMatchObject({
+      daysSinceLastActive: 8,
+      risk: 'medium',
+      score: 0.6,
+    });
+  });
+
   it('limits tenant results and reports 30-day sale activity separately from all-time counts', async () => {
     mocks.prisma.tenant.findMany.mockResolvedValue([{
       id: 'tenant-1',
       shopName: 'Shop One',
+      createdAt: new Date('2026-11-20T00:00:00.000Z'),
+      deletedAt: null,
       _count: { profiles: 3, sales: 42 },
     }]);
     mocks.prisma.sale.groupBy.mockResolvedValue([{
@@ -111,10 +172,17 @@ describe('admin observability summaries', () => {
     expect(response.body.tenants).toEqual([{
       id: 'tenant-1',
       shopName: 'Shop One',
+      createdAt: '2026-11-20T00:00:00.000Z',
+      deletedAt: null,
       _count: { profiles: 3, sales: 42 },
       activity30d: { salesCount: 5, lastSaleAt: '2026-11-25T10:00:00.000Z' },
     }]);
-    expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 1 }));
+    expect(response.body.nextCursor).toBeNull();
+    expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 2,
+      where: { deletedAt: null },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    }));
     expect(mocks.prisma.sale.groupBy).toHaveBeenCalledWith(expect.objectContaining({
       by: ['tenantId'],
       _count: { _all: true },
@@ -131,5 +199,97 @@ describe('admin observability summaries', () => {
 
     expect(response.status).toBe(400);
     expect(mocks.prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('paginates archived tenants without losing the archive timestamp', async () => {
+    mocks.prisma.tenant.findMany.mockResolvedValue([
+      {
+        id: 'tenant-older',
+        shopName: 'Archived Shop',
+        createdAt: new Date('2026-11-20T00:00:00.000Z'),
+        deletedAt: new Date('2026-11-24T00:00:00.000Z'),
+        _count: { profiles: 0, sales: 12 },
+      },
+      {
+        id: 'tenant-next',
+        shopName: 'Next Archived Shop',
+        createdAt: new Date('2026-11-19T00:00:00.000Z'),
+        deletedAt: new Date('2026-11-23T00:00:00.000Z'),
+        _count: { profiles: 0, sales: 3 },
+      },
+    ]);
+
+    const response = await supertest(app)
+      .get('/admin/tenants?status=archived&cursor=tenant-current&limit=1');
+
+    expect(response.status).toBe(200);
+    expect(response.body.tenants).toEqual([{
+      id: 'tenant-older',
+      shopName: 'Archived Shop',
+      createdAt: '2026-11-20T00:00:00.000Z',
+      deletedAt: '2026-11-24T00:00:00.000Z',
+      _count: { profiles: 0, sales: 12 },
+    }]);
+    expect(response.body.nextCursor).toBe('tenant-older');
+    expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { deletedAt: { not: null } },
+      cursor: { id: 'tenant-current' },
+      skip: 1,
+      take: 2,
+    }));
+  });
+
+  it('rejects invalid tenant status filters without querying the directory', async () => {
+    const response = await supertest(app).get('/admin/tenants?status=deleted');
+
+    expect(response.status).toBe(400);
+    expect(mocks.prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('paginates sales while returning totals for the complete filtered result set', async () => {
+    mocks.prisma.sale.findMany.mockResolvedValue([
+      {
+        id: 'sale-2',
+        createdAt: new Date('2026-11-25T10:00:00.000Z'),
+        tenantId: 'tenant-1',
+        total: 20,
+        profit: 6,
+        tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      },
+      {
+        id: 'sale-1',
+        createdAt: new Date('2026-11-24T10:00:00.000Z'),
+        tenantId: 'tenant-1',
+        total: 10,
+        profit: 2,
+        tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      },
+    ]);
+    mocks.prisma.sale.aggregate.mockResolvedValue({
+      _count: { _all: 2 },
+      _sum: { total: 30, profit: 8 },
+    });
+
+    const response = await supertest(app).get(
+      '/admin/sales?from=2026-11-01T00%3A00%3A00.000Z&to=2026-11-30T23%3A59%3A59.999Z&limit=1',
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.sales).toHaveLength(1);
+    expect(response.body.nextCursor).toBe('sale-2');
+    expect(response.body.summary).toEqual({ total: 30, profit: 8, transactions: 2 });
+    expect(mocks.prisma.sale.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 2,
+    }));
+    expect(mocks.prisma.sale.aggregate).toHaveBeenCalledWith(expect.objectContaining({
+      _count: { _all: true },
+      where: expect.objectContaining({
+        createdAt: {
+          gte: new Date('2026-11-01T00:00:00.000Z'),
+          lte: new Date('2026-11-30T23:59:59.999Z'),
+        },
+      }),
+    }));
   });
 });

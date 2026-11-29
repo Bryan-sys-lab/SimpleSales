@@ -21,6 +21,9 @@ router.get('/', asyncHandler(async (req, res) => {
       poolType: true,
       investedMinor: true,
       recoveredMinor: true,
+      profitMinor: true,
+      writtenOffMinor: true,
+      remainingQuantityMicrounits: true,
       status: true,
       createdAt: true,
       updatedAt: true,
@@ -34,6 +37,9 @@ router.get('/', asyncHandler(async (req, res) => {
       poolType: pool.poolType,
       investedMinor: pool.investedMinor,
       recoveredMinor: pool.recoveredMinor,
+      profitMinor: pool.profitMinor,
+      writtenOffMinor: pool.writtenOffMinor,
+      remainingQuantityMicrounits: pool.remainingQuantityMicrounits,
       status: pool.status,
       createdAt: pool.createdAt.toISOString(),
       updatedAt: pool.updatedAt.toISOString(),
@@ -55,13 +61,17 @@ router.post(
     const results = records.length === 0 ? [] : await db.batch(records.map((pool) => db.prepare(`
       INSERT INTO cost_pools (
         id, tenant_id, sync_key, uuid, name, pool_type, invested_minor,
-        recovered_minor, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        recovered_minor, profit_minor, written_off_minor,
+        remaining_quantity_microunits, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (tenant_id, sync_key) DO UPDATE SET
         name = excluded.name,
         pool_type = excluded.pool_type,
         invested_minor = excluded.invested_minor,
         recovered_minor = excluded.recovered_minor,
+        profit_minor = excluded.profit_minor,
+        written_off_minor = excluded.written_off_minor,
+        remaining_quantity_microunits = excluded.remaining_quantity_microunits,
         status = excluded.status,
         updated_at = excluded.updated_at
       RETURNING id
@@ -74,6 +84,9 @@ router.post(
       pool.poolType,
       pool.investedMinor,
       pool.recoveredMinor,
+      pool.profitMinor,
+      pool.writtenOffMinor,
+      pool.remainingQuantityMicrounits ?? null,
       pool.status,
       now,
       now,

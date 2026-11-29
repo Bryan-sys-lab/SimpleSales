@@ -13,6 +13,7 @@ import {
   type AdminLiveAccess,
 } from "./services/admin_ws_ticket_store.js";
 import { adminLiveInvalidationFor } from "./services/admin_live_invalidation.js";
+import { commercialRetentionCutoff } from "./lib/commercial_controls.js";
 
 function makeSocket(): Duplex {
   const socket = new Duplex({
@@ -239,6 +240,29 @@ export default {
       console.log("db warm ping ok");
     } catch (e) {
       console.error("db warm ping failed", e);
+    }
+    if (event?.cron === "0 2 * * *") {
+      try {
+        const { prisma } = await import("./lib/prisma.js");
+        const cutoff = commercialRetentionCutoff();
+        const expired = await prisma.commercialContribution.updateMany({
+          where: {
+            retentionState: { in: ["active", "withdrawn"] },
+            acceptedAt: { lt: cutoff },
+          },
+          data: {
+            status: "deleted",
+            retentionState: "expired",
+            deletedAt: new Date(),
+          },
+        });
+        console.log("commercial retention applied", {
+          expiredCount: expired.count,
+          cutoff: cutoff.toISOString(),
+        });
+      } catch (error) {
+        console.error("commercial retention failed", error);
+      }
     }
   },
 };

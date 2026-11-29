@@ -29,6 +29,19 @@ const BUCKET = process.env.R2_BUCKET_NAME || 'duka-pos-profile-photos';
 
 export type BackupStorage = Pick<R2Bucket, 'put' | 'get' | 'delete'>;
 export type ProfileImageStorage = Pick<R2Bucket, 'head' | 'delete'>;
+export type ProfilePhotoMetadata = {
+  size: number | null;
+  contentType: string | null;
+};
+
+function isR2NotFound(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    name?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  return candidate.name === 'NotFound' || candidate.$metadata?.httpStatusCode === 404;
+}
 
 export function isR2Configured(backupStorage?: BackupStorage): boolean {
   return Boolean(
@@ -91,8 +104,8 @@ export async function getProfilePhoto(key: string) {
       lastModified: head.LastModified,
       body: response.Body as unknown as NodeJS.ReadableStream,
     };
-  } catch (error: any) {
-    if (error.name === 'NotFound' || error.$metadata?.httpStatusCode === 404) {
+  } catch (error) {
+    if (isR2NotFound(error)) {
       return null;
     }
     throw error;
@@ -120,15 +133,31 @@ export async function profilePhotoExists(
   key: string,
   profileImageStorage?: ProfileImageStorage,
 ): Promise<boolean> {
+  return (await getProfilePhotoMetadata(key, profileImageStorage)) !== null;
+}
+
+export async function getProfilePhotoMetadata(
+  key: string,
+  profileImageStorage?: ProfileImageStorage,
+): Promise<ProfilePhotoMetadata | null> {
   if (profileImageStorage) {
-    return Boolean(await profileImageStorage.head(key));
+    const object = await profileImageStorage.head(key);
+    return object
+      ? {
+          size: object.size,
+          contentType: object.httpMetadata?.contentType ?? null,
+        }
+      : null;
   }
   try {
-    await r2.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
-    return true;
-  } catch (error: any) {
-    if (error.name === 'NotFound' || error.$metadata?.httpStatusCode === 404) {
-      return false;
+    const object = await r2.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
+    return {
+      size: object.ContentLength ?? null,
+      contentType: object.ContentType ?? null,
+    };
+  } catch (error) {
+    if (isR2NotFound(error)) {
+      return null;
     }
     throw error;
   }

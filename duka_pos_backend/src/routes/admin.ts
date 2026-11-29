@@ -1,9 +1,9 @@
 /**
  * System administration routes.
  *
- * Mounted at /api/admin. Every route is protected by systemAdminMiddleware
- * A short-lived administrator JWT + permission middleware. The super admin
- * sees all tenants; department keys receive only their granted capabilities.
+ * Mounted at /api/admin. System-admin middleware protects the admin views;
+ * authenticated shop diagnostics ingestion is registered before that boundary.
+ * The super admin sees all tenants; department keys receive granted capabilities.
  */
 import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
@@ -19,15 +19,19 @@ import { authMiddleware, requireRole, systemAdminMiddleware } from '../middlewar
 import { broadcastAdmin } from '../services/admin_live_broker';
 import { COMMERCIAL_POLICY } from '../lib/commercial_policy';
 import { commercialContributionSelect, projectCommercialContribution } from '../lib/commercial_ledger';
+import { collectCursorPages } from '../lib/commercial_pagination';
+import { aggregateCommercialScopeMetrics } from '../lib/commercial_scope_aggregation';
 import { aggregateCommercialRows, COMMERCIAL_DISCLOSURE_THRESHOLDS, commercialRetentionCutoff, isEligibleForCommercialOutput, prepareCommercialAggregateOutput } from '../lib/commercial_controls';
 import { buildCommercialQualityReport, dedupeCommercialRows } from '../lib/commercial_quality';
 import { generateVoucher } from '../lib/entitlements';
 import { registerPaymentChannel } from '../services/payhero';
 import { createCloudflareEmailTransport } from '../lib/email_sender';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
+import { redactPiiText } from '../lib/pii_redaction';
 
 const router = Router();
 const userDirectoryPageSize = 25;
+const tenantDirectoryPageSize = 50;
 
 function buildMailer() {
   return createCloudflareEmailTransport({
@@ -75,10 +79,247 @@ const deviceReportSchema = z.object({
 }).strict();
 function scrubDiagnostic(value: string | null | undefined): string | null {
   if (!value) return null;
-  return value.replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[redacted]')
+  const scrubbed = value.replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[redacted]')
     .replace(/((?:password|pin|token|secret|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi, '$1[redacted]')
     .slice(0, 16000);
+  return redactPiiText(scrubbed);
 }
+function publicDeviceIdentifier(value: string | null | undefined, tenantId: string | null): string | null {
+  if (!value) return null;
+  const digest = /^[a-f\d]{64}$/i.test(value)
+    ? value
+    : crypto.createHash('sha256').update(`${tenantId ?? ''}\0${value}`).digest('hex');
+  return digest.slice(0, 12);
+}
+
+function adminPage<T extends { id: string }>(rows: T[], limit: number) {
+  const hasMore = rows.length > limit;
+  const records = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    records,
+    nextCursor: hasMore ? records[records.length - 1]?.id ?? null : null,
+  };
+}
+const adminCursorListQuerySchema = adminListQuerySchema.extend({
+  cursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+const adminOperationalCollections = [
+  'shifts',
+  'returns',
+  'purchases',
+  'till-movements',
+  'stock-movements',
+  'drawer-events',
+  'reorder',
+  'shot-cups',
+  'financial_evidence',
+  'credit-ledger',
+] as const;
+type AdminOperationalCollection = typeof adminOperationalCollections[number];
+type AdminOperationalField = {
+  label: string;
+  value: string | number | boolean;
+  format?: 'kes' | 'kes_minor' | 'milliunits' | 'datetime';
+};
+
+function projectOperationalFields(
+  collection: AdminOperationalCollection,
+  payload: Record<string, unknown>,
+): AdminOperationalField[] {
+  const nestedPayload = payload.payload;
+  const source = collection === 'reorder' &&
+      nestedPayload && typeof nestedPayload === 'object' && !Array.isArray(nestedPayload)
+    ? { ...nestedPayload as Record<string, unknown>, entityKind: payload.entityKind }
+    : payload;
+  const fields: AdminOperationalField[] = [];
+  const addString = (key: string, label: string, format?: AdminOperationalField['format']) => {
+    const value = source[key];
+    if (typeof value === 'string' && value.trim()) {
+      const safe = redactPiiText(value.trim());
+      if (safe) fields.push({ label, value: safe, format });
+    }
+  };
+  const addToken = (key: string, label: string) => {
+    const value = source[key];
+    if (typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value)) {
+      fields.push({ label, value });
+    }
+  };
+  const addNumber = (key: string, label: string, format?: AdminOperationalField['format']) => {
+    const value = source[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      fields.push({ label, value, format });
+    }
+  };
+  const addBoolean = (key: string, label: string) => {
+    const value = source[key];
+    if (typeof value === 'boolean') fields.push({ label, value });
+  };
+  const addArrayCount = (key: string, label: string) => {
+    const value = source[key];
+    if (Array.isArray(value)) fields.push({ label, value: value.length });
+  };
+  const addPresent = (key: string, label: string) => {
+    const value = source[key];
+    if (typeof value === 'string') fields.push({ label, value: value.length > 0 });
+  };
+
+  if (collection === 'shifts') {
+    addString('startTime', 'Started', 'datetime');
+    addString('endTime', 'Ended', 'datetime');
+    addNumber('startFloat', 'Opening float', 'kes');
+    addNumber('endFloat', 'Closing float', 'kes');
+    addNumber('expectedCash', 'Expected cash', 'kes');
+    addNumber('countedCash', 'Counted cash', 'kes');
+  } else if (collection === 'returns') {
+    addToken('kind', 'Return type');
+    addToken('refundMethod', 'Refund method');
+    addNumber('total', 'Refund total', 'kes_minor');
+    addNumber('vatTotal', 'VAT refunded', 'kes_minor');
+    addNumber('profit', 'Profit reversal', 'kes_minor');
+    addArrayCount('items', 'Items');
+    addArrayCount('refundAllocations', 'Refund allocations');
+  } else if (collection === 'purchases') {
+    addToken('taxEvidenceStatus', 'Tax evidence');
+    addToken('paidFrom', 'Paid from');
+    addNumber('total', 'Purchase total', 'kes_minor');
+    addNumber('inputVatMinor', 'Input VAT', 'kes_minor');
+    addArrayCount('items', 'Items');
+    addPresent('purchaseOrderUuid', 'Linked purchase order');
+  } else if (collection === 'till-movements') {
+    addToken('movementType', 'Movement');
+    addNumber('amountMinor', 'Amount', 'kes_minor');
+    addNumber('shiftId', 'Shift ID');
+  } else if (collection === 'stock-movements') {
+    addToken('movementType', 'Movement');
+    addNumber('qtyDelta', 'Quantity change');
+    addNumber('unitCostMinor', 'Unit cost', 'kes_minor');
+    addNumber('balanceAfter', 'Balance after');
+    addToken('referenceType', 'Reference type');
+  } else if (collection === 'drawer-events') {
+    addToken('eventType', 'Event');
+    addNumber('shiftId', 'Shift ID');
+  } else if (collection === 'reorder') {
+    addToken('entityKind', 'Record type');
+    const lines = source.lines;
+    if (Array.isArray(lines)) fields.push({ label: 'Order lines', value: lines.length });
+  } else if (collection === 'shot-cups') {
+    addString('productName', 'Product');
+    addString('label', 'Serving label');
+    addToken('unit', 'Unit');
+    addNumber('capacity', 'Capacity');
+    addNumber('price', 'Price', 'kes_minor');
+    addBoolean('active', 'Active');
+  } else if (collection === 'credit-ledger') {
+    addToken('entryType', 'Entry type');
+    addNumber('amountMinor', 'Amount', 'kes_minor');
+    addToken('paymentMethod', 'Payment method');
+  } else {
+    addToken('eventType', 'Event');
+    addToken('sourceType', 'Source type');
+    addString('occurredAtUtc', 'Occurred', 'datetime');
+    addNumber('revenueMinor', 'Revenue', 'kes_minor');
+    addNumber('cashInMinor', 'Cash in', 'kes_minor');
+    addNumber('cashOutMinor', 'Cash out', 'kes_minor');
+    addNumber('cogsMinor', 'Cost of goods', 'kes_minor');
+    addNumber('operatingExpenseMinor', 'Operating expense', 'kes_minor');
+    addNumber('taxCollectedMinor', 'Tax collected', 'kes_minor');
+    addNumber('receivableDeltaMinor', 'Receivables change', 'kes_minor');
+    addNumber('payableDeltaMinor', 'Payables change', 'kes_minor');
+    addNumber('customerDepositDeltaMinor', 'Customer deposits change', 'kes_minor');
+    addNumber('inventoryDeltaMilliunits', 'Inventory change', 'milliunits');
+    fields.push({
+      label: 'Server integrity hash',
+      value: typeof payload.serverIntegrityHash === 'string' && payload.serverIntegrityHash.length === 64
+        ? 'Present'
+        : 'Missing',
+    });
+  }
+  return fields;
+}
+
+router.get('/operational-ledger', asyncHandler(async (req: Request, res: Response) => {
+  const query = z.object({
+    collection: z.enum(adminOperationalCollections),
+    tenantId: tenantIdentifier.optional(),
+    cursor: z.string().trim().min(1).max(120).optional(),
+    limit: z.coerce.number().int().positive().max(100).default(50),
+  }).strict().parse(req.query);
+  if (query.collection === 'credit-ledger') {
+    const records = await prisma.creditLedger.findMany({
+      where: query.tenantId ? { tenantId: query.tenantId } : {},
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      take: query.limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        entryType: true,
+        amountMinor: true,
+        paymentMethod: true,
+        createdAt: true,
+        tenant: { select: { shopName: true } },
+      },
+    });
+    const page = adminPage(records, query.limit);
+    return res.json({
+      records: page.records.map((record) => ({
+        id: record.id,
+        tenantId: record.tenantId,
+        shopName: redactPiiText(record.tenant?.shopName) ?? 'Shop',
+        createdAt: record.createdAt.toISOString(),
+        status: null,
+        fields: projectOperationalFields('credit-ledger', {
+          entryType: record.entryType,
+          amountMinor: record.amountMinor,
+          paymentMethod: record.paymentMethod,
+        }),
+      })),
+      nextCursor: page.nextCursor,
+    });
+  }
+  const rows = await prisma.syncRecord.findMany({
+    where: {
+      kind: query.collection,
+      ...(query.tenantId ? { tenantId: query.tenantId } : {}),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: query.limit + 1,
+    select: {
+      id: true,
+      tenantId: true,
+      payload: true,
+      createdAt: true,
+      tenant: { select: { shopName: true } },
+    },
+  });
+  const page = adminPage(rows, query.limit);
+  return res.json({
+    records: page.records.map((record) => {
+      const payload = record.payload && typeof record.payload === 'object' && !Array.isArray(record.payload)
+        ? record.payload as Record<string, unknown>
+        : {};
+      const nested = payload.payload && typeof payload.payload === 'object' && !Array.isArray(payload.payload)
+        ? payload.payload as Record<string, unknown>
+        : {};
+      const status = query.collection === 'reorder' ? nested.status : payload.status;
+      return {
+        id: record.id,
+        tenantId: record.tenantId,
+        shopName: redactPiiText(record.tenant?.shopName) ?? 'Shop',
+        createdAt: record.createdAt.toISOString(),
+        status: typeof status === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(status)
+          ? status
+          : null,
+        fields: projectOperationalFields(query.collection, payload),
+      };
+    }),
+    nextCursor: page.nextCursor,
+  });
+}));
+
 router.post('/diagnostics', authMiddleware, requireRole('admin', 'manager', 'cashier'), asyncHandler(async (req, res) => {
   const input = parseBody(deviceReportSchema, req.body);
   const tenantId = req.user!.tenantId;
@@ -185,7 +426,7 @@ router.post('/diagnostics', authMiddleware, requireRole('admin', 'manager', 'cas
     requiredPermission: 'diagnostics:read',
     tenantId,
     diagnosticId: diagnostic.id,
-    deviceId,
+    deviceId: publicDeviceIdentifier(deviceId, tenantId),
     platform: input.platform,
     osVersion: input.osVersion,
     appVersion: input.appVersion,
@@ -217,18 +458,27 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
       take: userDirectoryPageSize,
       select: {
         id: true,
-        email: true,
         emailVerifiedAt: true,
         createdAt: true,
         profiles: {
-          where: { active: true, deletedAt: null },
-          select: { id: true, name: true, role: true, tenant: { select: { id: true, shopName: true } } },
+          where: { deletedAt: null },
+          select: { id: true, role: true, active: true, tenant: { select: { id: true, shopName: true } } },
           orderBy: { createdAt: 'asc' },
         },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
-    users.push(...page);
+    users.push(...page.map((user) => ({
+      id: user.id,
+      emailVerifiedAt: user.emailVerifiedAt,
+      createdAt: user.createdAt,
+      profiles: user.profiles.map((profile) => ({
+        id: profile.id,
+        role: profile.role,
+        active: profile.active,
+        tenant: profile.tenant,
+      })),
+    })));
     if (page.length < userDirectoryPageSize) break;
     cursor = { id: page[page.length - 1].id };
   }
@@ -250,6 +500,39 @@ router.get('/billing/provider', asyncHandler(async (_req: Request, res: Response
   return res.json({ provider: { channelType: values.billing_channel_type ?? null, channelId: values.billing_channel_id ? Number(values.billing_channel_id) : null, shortCode: values.billing_short_code ?? null, accountNumber: values.billing_account_number ?? null } });
 }));
 
+router.get('/billing/channel-registrations', asyncHandler(async (req: Request, res: Response) => {
+  const query = parseBody(z.object({
+    offset: z.coerce.number().int().nonnegative().max(1000000).default(0),
+    limit: z.coerce.number().int().positive().max(500).default(100),
+  }).strict(), req.query);
+  const rows = await prisma.payHeroChannelRegistration.findMany({
+    orderBy: [{ updatedAt: 'desc' }, { fingerprint: 'desc' }],
+    skip: query.offset,
+    take: query.limit + 1,
+    select: {
+      tenantId: true,
+      channelType: true,
+      status: true,
+      channelId: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  const hasMore = rows.length > query.limit;
+  const registrations = hasMore ? rows.slice(0, query.limit) : rows;
+  return res.json({
+    registrations: registrations.map((registration) => ({
+      tenantId: registration.tenantId,
+      channelType: registration.channelType,
+      status: registration.status,
+      channelId: registration.channelId,
+      createdAt: registration.createdAt.toISOString(),
+      updatedAt: registration.updatedAt.toISOString(),
+    })),
+    nextOffset: hasMore ? query.offset + registrations.length : null,
+  });
+}));
+
 router.patch('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
   const input = parseBody(billingProviderSchema, req.body);
   const channel = await registerPaymentChannel(input);
@@ -267,18 +550,47 @@ router.patch('/billing/provider', asyncHandler(async (req: Request, res: Respons
 // Subscription terms are negotiated per shop. Only system administrators can
 // set the amount or activate/suspend access; the app never decides entitlement.
 router.get('/billing/subscriptions', asyncHandler(async (_req: Request, res: Response) => {
-  const rows = await prisma.tenantSubscription.findMany({ include: { tenant: { select: { id: true, shopName: true, profiles: { where: { role: 'admin', active: true, deletedAt: null }, orderBy: { createdAt: 'asc' }, take: 1, select: { id: true, name: true, email: true, user: { select: { email: true } } } } } } }, orderBy: { updatedAt: 'desc' } });
-  return res.json({ subscriptions: rows });
+  const rows = await prisma.tenantSubscription.findMany({
+    include: {
+      tenant: {
+        select: {
+          id: true,
+          shopName: true,
+          profiles: {
+            where: { role: 'admin', active: true, deletedAt: null },
+            take: 1,
+            select: { id: true },
+          },
+        },
+      },
+    },
+    orderBy: { updatedAt: 'desc' },
+  });
+  return res.json({
+    subscriptions: rows.map(({ tenant, ...subscription }) => ({
+      ...subscription,
+      tenant: {
+        id: tenant.id,
+        shopName: tenant.shopName,
+        ownerProfileLinked: tenant.profiles.length > 0,
+      },
+    })),
+  });
 }));
 
 router.get('/billing/payments', asyncHandler(async (req: Request, res: Response) => {
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-  const payments = await prisma.subscriptionPayment.findMany({
-    take: limit,
-    orderBy: { createdAt: 'desc' },
-    select: { id: true, tenantId: true, reference: true, amountMinor: true, durationMonths: true, discountPercent: true, status: true, providerStatus: true, mpesaReceiptCode: true, createdAt: true, updatedAt: true, tenant: { select: { shopName: true, subscription: { select: { currency: true } } } } },
+  const query = parseBody(z.object({
+    cursor: z.string().trim().min(1).max(120).optional(),
+    limit: z.coerce.number().int().positive().max(100).default(50),
+  }).strict(), req.query);
+  const rows = await prisma.subscriptionPayment.findMany({
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: query.limit + 1,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, tenantId: true, amountMinor: true, durationMonths: true, discountPercent: true, status: true, providerStatus: true, createdAt: true, updatedAt: true, tenant: { select: { shopName: true, subscription: { select: { currency: true } } } } },
   });
-  return res.json({ payments });
+  const page = adminPage(rows, query.limit);
+  return res.json({ payments: page.records, nextCursor: page.nextCursor });
 }));
 
 router.patch('/billing/subscriptions/:tenantId', asyncHandler(async (req: Request, res: Response) => {
@@ -408,11 +720,11 @@ router.post('/billing/vouchers', asyncHandler(async (req: Request, res: Response
   await recordAuthAuditEvent({ tenantId: voucher.tenantId, actorType: 'admin', actorId: req.auth?.sub ?? null, action: `admin.voucher.create`, outcome: 'success', ip: req.ip, userAgent: req.get('user-agent'), metadata: { voucherId: voucher.id, voucherType: input.voucherType } });
   // The plaintext is returned exactly once. It is never persisted or exposed
   // in list/audit responses.
-  return res.status(201).json({ voucher: { id: voucher.id, code: generated.code, codePrefix: voucher.codePrefix, tenantId: voucher.tenantId, email: recipientEmail, voucherType: input.voucherType, durationMonths: input.durationMonths, discountPercent: input.discountPercent, expiresAt: null, emailSent: true } });
+  return res.status(201).json({ voucher: { id: voucher.id, code: generated.code, codePrefix: voucher.codePrefix, tenantId: voucher.tenantId, voucherType: input.voucherType, durationMonths: input.durationMonths, discountPercent: input.discountPercent, expiresAt: null, emailSent: true } });
 }));
 
 router.get('/billing/vouchers', asyncHandler(async (_req: Request, res: Response) => {
-  const vouchers = await prisma.accessVoucher.findMany({ select: { id: true, codePrefix: true, tenantId: true, issuedToProfileId: true, issuedToEmail: true, expiresAt: true, voucherType: true, durationMonths: true, discountPercent: true, redeemedAt: true, revokedAt: true, pausedAt: true, deletedAt: true, autoIssued: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
+  const vouchers = await prisma.accessVoucher.findMany({ select: { id: true, codePrefix: true, tenantId: true, expiresAt: true, voucherType: true, durationMonths: true, discountPercent: true, redeemedAt: true, revokedAt: true, pausedAt: true, deletedAt: true, autoIssued: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
   return res.json({ vouchers });
 }));
 
@@ -458,6 +770,7 @@ router.get('/commercial/consent-status', asyncHandler(async (req: Request, res: 
 router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Request, res: Response) => {
   const query = commercialLedgerQuerySchema.parse(req.query);
   const where: Record<string, unknown> = {};
+  where.deletedAt = null;
   if (query.profile) where.businessProfile = query.profile;
   if (query.categoryFamily) where.categoryFamily = query.categoryFamily;
   if (query.from || query.to) {
@@ -466,12 +779,13 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
       ...(query.to ? { lte: new Date(query.to) } : {}),
     };
   }
-  const rows = await prisma.commercialContribution.findMany({
+  const rows = await collectCursorPages((cursor, limit) => prisma.commercialContribution.findMany({
     where,
     select: commercialContributionSelect,
-    orderBy: [{ periodStart: 'desc' }, { acceptedAt: 'desc' }],
-    take: 5000,
-  });
+    orderBy: { recordId: 'asc' },
+    ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
+    take: limit,
+  }));
   const accepted = rows.filter((row) => row.status === 'accepted' && row.retentionState === 'active');
   const report = buildCommercialQualityReport(rows);
   await prisma.adminAuditLog.create({
@@ -493,13 +807,14 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
       suppressed_cell_count: report.suppression.suppressedCohortCount,
       latest_period_end_utc: report.freshness.latestPeriodEndUtc,
     },
+    scope_summaries: aggregateCommercialScopeMetrics(accepted),
     meta: {
       generated_at_utc: report.asOfUtc,
       period_from_utc: query.from ?? null,
       period_to_utc: query.to ?? null,
       reporting_timezone: 'Africa/Nairobi',
       dictionary_version: report.dictionaryVersion,
-      schema_version: 'ci-contribution-v1',
+      schema_version: 'ci-contribution-v2',
       freshness: report.freshness.status,
       coverage: {
         numerator: report.coverage.complete,
@@ -518,7 +833,38 @@ router.get('/commercial/data-intelligence/overview', asyncHandler(async (req: Re
 
 router.get('/commercial/partners', asyncHandler(async (req: Request, res: Response) => {
   const partners = await prisma.partner.findMany({
-    include: { grants: true, credentials: true, deliveries: { orderBy: { createdAt: 'desc' }, take: 20 } },
+    select: {
+      id: true,
+      status: true,
+      grants: {
+        select: {
+          id: true,
+          productId: true,
+          status: true,
+          expiresAt: true,
+          quotaPerDay: true,
+        },
+      },
+      credentials: {
+        select: {
+          id: true,
+          status: true,
+          expiresAt: true,
+          quotaPerDay: true,
+          revokedAt: true,
+        },
+      },
+      deliveries: {
+        select: {
+          id: true,
+          status: true,
+          productId: true,
+          createdAt: true,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 21,
+      },
+    },
     orderBy: { createdAt: 'desc' },
   });
   await prisma.adminAuditLog.create({
@@ -526,24 +872,71 @@ router.get('/commercial/partners', asyncHandler(async (req: Request, res: Respon
   });
   return res.json({ partners: partners.map((partner) => ({
     id: partner.id,
-    legalName: partner.legalName,
     status: partner.status,
-    contractRef: partner.contractRef,
-    purpose: partner.purpose,
-    grants: partner.grants,
+    grants: partner.grants.map((grant) => ({
+      id: grant.id,
+      productId: grant.productId,
+      status: grant.status,
+      expiresAt: grant.expiresAt,
+      quotaPerDay: grant.quotaPerDay,
+    })),
     credentials: partner.credentials.map((credential) => ({
       id: credential.id,
-      keyPrefix: credential.keyPrefix,
       status: credential.status,
       expiresAt: credential.expiresAt,
       quotaPerDay: credential.quotaPerDay,
       revokedAt: credential.revokedAt,
     })),
-    deliveries: partner.deliveries,
+    deliveries: partner.deliveries.slice(0, 20).map((delivery) => ({
+      id: delivery.id,
+      status: delivery.status,
+      productId: delivery.productId,
+      createdAt: delivery.createdAt,
+    })),
+    nextDeliveryCursor: partner.deliveries.length > 20
+      ? partner.deliveries[19]?.id ?? null
+      : null,
   })) });
 }));
 
+router.get('/commercial/partners/:partnerId/deliveries', asyncHandler(async (req: Request, res: Response) => {
+  const partnerId = z.string().trim().min(1).max(120).parse(req.params.partnerId);
+  const query = z.object({
+    cursor: z.string().trim().min(1).max(120).optional(),
+    limit: z.coerce.number().int().positive().max(100).default(50),
+  }).strict().parse(req.query);
+  const rows = await prisma.partnerDelivery.findMany({
+    where: { partnerId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: query.limit + 1,
+    select: { id: true, status: true, productId: true, createdAt: true },
+  });
+  const page = adminPage(rows, query.limit);
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'view_partner_delivery_history',
+      targetType: 'partner_delivery',
+      targetId: partnerId,
+      tenantId: null,
+    },
+  });
+  return res.json({
+    deliveries: page.records.map((delivery) => ({
+      id: delivery.id,
+      status: delivery.status,
+      productId: delivery.productId,
+      createdAt: delivery.createdAt.toISOString(),
+    })),
+    nextCursor: page.nextCursor,
+  });
+}));
+
 router.post('/commercial/partners', asyncHandler(async (req: Request, res: Response) => {
+  if (!COMMERCIAL_POLICY.partnerReleaseEnabled) {
+    return res.status(423).json({ error: 'Commercial partner release is disabled by production policy' });
+  }
   const input = z.object({
     legalName: z.string().trim().min(2).max(200),
     contractRef: z.string().trim().min(2).max(200),
@@ -560,6 +953,9 @@ router.post('/commercial/partners', asyncHandler(async (req: Request, res: Respo
 }));
 
 router.post('/commercial/partners/:partnerId/grant', asyncHandler(async (req: Request, res: Response) => {
+  if (!COMMERCIAL_POLICY.partnerReleaseEnabled) {
+    return res.status(423).json({ error: 'Commercial partner release is disabled by production policy' });
+  }
   const partnerId = Array.isArray(req.params.partnerId) ? req.params.partnerId[0] : req.params.partnerId;
   const input = z.object({
     productId: z.enum(['ngo_digitisation_pulse', 'manufacturer_category_brand_demand', 'supplier_replenishment_supply']),
@@ -621,9 +1017,10 @@ router.post('/commercial/partners/credentials/:credentialId/revoke', asyncHandle
 }));
 
 router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Request, res: Response) => {
-  const rows = await prisma.commercialContribution.findMany({
+  const rows = await collectCursorPages((cursor, limit) => prisma.commercialContribution.findMany({
     where: { datasetSnapshotId: { not: null } },
     select: {
+      recordId: true,
       datasetSnapshotId: true,
       periodStart: true,
       periodEnd: true,
@@ -631,12 +1028,17 @@ router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Re
       normalizedVersion: true,
       status: true,
     },
-    orderBy: [{ periodStart: 'desc' }],
-    take: 1000,
-  });
+    orderBy: { recordId: 'asc' },
+    ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
+    take: limit,
+  }));
   const grouped = new Map<string, typeof rows[number]>();
   for (const row of rows) {
-    if (row.datasetSnapshotId) grouped.set(row.datasetSnapshotId, row);
+    if (!row.datasetSnapshotId) continue;
+    const current = grouped.get(row.datasetSnapshotId);
+    if (!current || row.periodStart > current.periodStart) {
+      grouped.set(row.datasetSnapshotId, row);
+    }
   }
   await prisma.adminAuditLog.create({
     data: {
@@ -660,7 +1062,7 @@ router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Re
       generated_at_utc: new Date().toISOString(),
       reporting_timezone: 'Africa/Nairobi',
       dictionary_version: 'duka-pos-data-dictionary-v2',
-      schema_version: 'ci-contribution-v1',
+      schema_version: 'ci-contribution-v2',
       freshness: 'current',
       coverage: { numerator: grouped.size, denominator: grouped.size, ratio: grouped.size === 0 ? null : 1, state: grouped.size === 0 ? 'no_data' : 'sufficient' },
       warnings: grouped.size === 0 ? ['No published dataset snapshots are registered'] : [],
@@ -717,7 +1119,7 @@ router.get('/commercial/ledger', asyncHandler(async (req: Request, res: Response
 // partner endpoint and returns suppressed cohorts as metadata, never as data.
 router.get('/commercial/aggregate-preview', asyncHandler(async (req: Request, res: Response) => {
   const query = commercialLedgerQuerySchema.parse(req.query);
-  const rows = await prisma.commercialContribution.findMany({
+  const rows = await collectCursorPages((cursor, limit) => prisma.commercialContribution.findMany({
     where: {
       status: 'accepted',
       retentionState: 'active',
@@ -727,9 +1129,10 @@ router.get('/commercial/aggregate-preview', asyncHandler(async (req: Request, re
       ...(query.from || query.to ? { periodStart: { ...(query.from ? { gte: new Date(query.from) } : {}), ...(query.to ? { lte: new Date(query.to) } : {}) } } : {}),
     },
     select: commercialContributionSelect,
-    orderBy: { periodStart: 'asc' },
-    take: 5000,
-  });
+    orderBy: { recordId: 'asc' },
+    ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
+    take: limit,
+  }));
   const eligible = rows.filter(isEligibleForCommercialOutput);
   const aggregates = aggregateCommercialRows(dedupeCommercialRows(eligible));
   const partnerSafeAggregates = prepareCommercialAggregateOutput('approved_aggregate_dataset', aggregates);
@@ -739,8 +1142,7 @@ router.get('/commercial/aggregate-preview', asyncHandler(async (req: Request, re
   return res.json({
     policy: { collectionEnabled: COMMERCIAL_POLICY.collectionEnabled, access: 'restricted_system_admin' },
     aggregates,
-    // This is the same disclosure-controlled shape a future licensed partner
-    // product must receive; no partner route is enabled in the disabled state.
+    // Partner release is separately gated; partner-safe output is aggregate-only.
     partnerSafeAggregates,
     eligibleContributionCount: eligible.length,
     suppressedGroupCount: aggregates.filter((aggregate) => aggregate.suppressed).length,
@@ -752,8 +1154,9 @@ router.get('/commercial/aggregate-preview', asyncHandler(async (req: Request, re
 // system-admin boundary while collection is disabled.
 router.get('/commercial/quality', asyncHandler(async (req: Request, res: Response) => {
   const query = commercialLedgerQuerySchema.parse(req.query);
-  const rows = await prisma.commercialContribution.findMany({
+  const rows = await collectCursorPages((cursor, limit) => prisma.commercialContribution.findMany({
     where: {
+      deletedAt: null,
       ...(query.profile ? { businessProfile: query.profile } : {}),
       ...(query.categoryFamily ? { categoryFamily: query.categoryFamily } : {}),
       ...(query.batchId ? { batchId: query.batchId } : {}),
@@ -761,9 +1164,10 @@ router.get('/commercial/quality', asyncHandler(async (req: Request, res: Respons
       ...(query.from || query.to ? { periodStart: { ...(query.from ? { gte: new Date(query.from) } : {}), ...(query.to ? { lte: new Date(query.to) } : {}) } } : {}),
     },
     select: commercialContributionSelect,
-    orderBy: [{ periodStart: 'asc' }, { recordId: 'asc' }],
-    take: 5000,
-  });
+    orderBy: { recordId: 'asc' },
+    ...(cursor ? { cursor: { recordId: cursor }, skip: 1 } : {}),
+    take: limit,
+  }));
   const report = buildCommercialQualityReport(rows);
   await prisma.adminAuditLog.create({
     data: { adminId: req.auth?.sub ?? 'unknown', action: 'view_commercial_quality', targetType: 'commercial_quality', targetId: query.batchId ?? null, tenantId: null },
@@ -865,19 +1269,21 @@ router.get('/announcement', asyncHandler(async (_req: Request, res: Response) =>
   }
   return res.json({ announcement: {
     id: values.platform_announcement_id,
-    title: values.platform_announcement_title ?? '',
-    body: values.platform_announcement_body ?? '',
+    title: redactPiiText(values.platform_announcement_title) ?? '',
+    body: redactPiiText(values.platform_announcement_body) ?? '',
   } });
 }));
 
 router.post('/announcement', asyncHandler(async (req: Request, res: Response) => {
   const input = parseBody(platformAnnouncementSchema, req.body);
+  const title = redactPiiText(input.title) ?? 'Announcement';
+  const body = redactPiiText(input.body) ?? '';
   const id = crypto.randomUUID();
   const db = getD1DatabaseBinding();
   const announcementValues = {
     platform_announcement_id: id,
-    platform_announcement_title: input.title,
-    platform_announcement_body: input.body,
+    platform_announcement_title: title,
+    platform_announcement_body: body,
     platform_announcement_active: String(input.active),
   };
   const updatedAt = new Date().toISOString();
@@ -893,10 +1299,10 @@ router.post('/announcement', asyncHandler(async (req: Request, res: Response) =>
       targetId: id,
     }, db),
   ]);
-  platformAnnouncementNotifier?.({ id, title: input.title, body: input.body });
-  await broadcastAdmin({ type: 'platform_announcement', announcement: { id, title: input.title, body: input.body } });
+  platformAnnouncementNotifier?.({ id, title, body });
+  await broadcastAdmin({ type: 'platform_announcement', announcement: { id, title, body } });
   await recordAuthAuditEvent({ actorType: 'admin', actorId: req.auth?.sub ?? null, action: 'admin.announcement.publish', outcome: 'success', ip: req.ip, userAgent: req.get('user-agent'), metadata: { announcementId: id } });
-  return res.status(201).json({ id, title: input.title, body: input.body, active: input.active });
+  return res.status(201).json({ id, title, body, active: input.active });
 }));
 
 router.delete('/announcement', asyncHandler(async (req: Request, res: Response) => {
@@ -956,7 +1362,7 @@ router.get(
 router.get(
   '/churn',
   asyncHandler(async (req: Request, res: Response) => {
-    const { from, to, tenantId, limit } = parseBody(adminListQuerySchema, req.query);
+    const { from, to, tenantId, limit, cursor } = parseBody(adminCursorListQuerySchema, req.query);
     const where: Record<string, unknown> = {};
     if (tenantId) where.tenantId = tenantId;
     if (from || to) {
@@ -964,13 +1370,38 @@ router.get(
       if (from) (where.date as Record<string, unknown>).gte = from;
       if (to) (where.date as Record<string, unknown>).lte = to;
     }
-    const snapshots = await prisma.churnSnapshot.findMany({
+    const rows = await prisma.churnSnapshot.findMany({
       where,
       include: { tenant: { select: { id: true, shopName: true } } },
-      orderBy: { computedAt: 'desc' },
-      take: limit,
+      orderBy: [{ computedAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
     });
-    return res.json({ snapshots });
+    const page = adminPage(rows, limit);
+    const now = Date.now();
+    const snapshotsWithCurrentRisk = page.records.map((snapshot) => {
+      const elapsedDays = Math.max(
+        0,
+        Math.floor((now - snapshot.computedAt.getTime()) / (24 * 60 * 60 * 1000)),
+      );
+      const daysSinceLastActive = snapshot.daysSinceLastActive + elapsedDays;
+      const risk = daysSinceLastActive >= 14
+        ? 'high'
+        : daysSinceLastActive >= 7
+          ? 'medium'
+          : daysSinceLastActive >= 3
+            ? 'low'
+            : 'none';
+      const score = risk === 'high'
+        ? 0.9
+        : risk === 'medium'
+          ? 0.6
+          : risk === 'low'
+            ? 0.3
+            : 0;
+      return { ...snapshot, daysSinceLastActive, risk, score };
+    });
+    return res.json({ snapshots: snapshotsWithCurrentRisk, nextCursor: page.nextCursor });
   })
 );
 
@@ -978,10 +1409,14 @@ router.get(
 // GET /api/admin/sales — sales across all tenants
 // ---------------------------------------------------------------------------
 
+const adminSalesQuerySchema = adminListQuerySchema.extend({
+  cursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
 router.get(
   '/sales',
   asyncHandler(async (req: Request, res: Response) => {
-    const { from, to, tenantId, limit } = parseBody(adminListQuerySchema, req.query);
+    const { from, to, tenantId, limit, cursor } = parseBody(adminSalesQuerySchema, req.query);
     const fromDate = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const toDate = to ? new Date(to) : new Date();
     if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) || fromDate > toDate) {
@@ -989,13 +1424,39 @@ router.get(
     }
     const where: Record<string, unknown> = { createdAt: { gte: fromDate, lte: toDate } };
     if (tenantId) where.tenantId = tenantId;
-    const sales = await prisma.sale.findMany({
-      where,
-      include: { tenant: { select: { id: true, shopName: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
+    const [rows, summary] = await Promise.all([
+      prisma.sale.findMany({
+        where,
+        select: {
+          id: true,
+          tenantId: true,
+          total: true,
+          profit: true,
+          paymentMethod: true,
+          createdAt: true,
+          tenant: { select: { id: true, shopName: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        take: limit + 1,
+      }),
+      prisma.sale.aggregate({
+        where,
+        _count: { _all: true },
+        _sum: { total: true, profit: true },
+      }),
+    ]);
+    const hasMore = rows.length > limit;
+    const sales = hasMore ? rows.slice(0, limit) : rows;
+    return res.json({
+      sales,
+      nextCursor: hasMore ? sales[sales.length - 1]?.id ?? null : null,
+      summary: {
+        total: Number(summary._sum.total ?? 0),
+        profit: Number(summary._sum.profit ?? 0),
+        transactions: summary._count._all,
+      },
     });
-    return res.json({ sales });
   })
 );
 
@@ -1003,45 +1464,98 @@ router.get(
 router.get(
   '/laybys',
   asyncHandler(async (req: Request, res: Response) => {
-    const { tenantId, limit } = parseBody(adminListQuerySchema, req.query);
-    const records = await prisma.syncRecord.findMany({
+    const { tenantId, limit, cursor } = parseBody(adminCursorListQuerySchema, req.query);
+    const rows = await prisma.syncRecord.findMany({
       where: { kind: 'laybys', ...(tenantId ? { tenantId } : {}) },
-      orderBy: { updatedAt: 'desc' },
-      take: limit,
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
       include: { tenant: { select: { id: true, shopName: true, businessProfile: true } } },
     });
+    const page = adminPage(rows, limit);
     return res.json({
-      laybys: records.map((record) => ({
-        ...(record.payload as Record<string, unknown>),
-        remoteId: record.id,
-        remoteUpdatedAt: record.updatedAt.toISOString(),
-        tenant: record.tenant,
-      })),
+      laybys: page.records.map((record) => {
+        const payload = record.payload as Record<string, unknown>;
+        const items = Array.isArray(payload.items) ? payload.items.map((item) => {
+          const row = item as Record<string, unknown>;
+          return {
+            productName: row.productName,
+            variantName: row.variantName,
+            qty: row.qty,
+            totalMinor: row.totalMinor,
+          };
+        }) : [];
+        const payments = Array.isArray(payload.payments) ? payload.payments.map((payment) => {
+          const row = payment as Record<string, unknown>;
+          return {
+            amountMinor: row.amountMinor,
+            direction: row.direction,
+            method: row.method,
+          };
+        }) : [];
+        return {
+          localId: payload.localId,
+          uuid: payload.uuid,
+          status: payload.status,
+          totalMinor: payload.totalMinor,
+          paidMinor: payload.paidMinor,
+          dueAt: payload.dueAt,
+          createdAt: payload.createdAt,
+          items,
+          payments,
+          remoteId: record.id,
+          remoteUpdatedAt: record.updatedAt.toISOString(),
+          tenant: record.tenant,
+        };
+      }),
+      nextCursor: page.nextCursor,
     });
   }),
 );
 
 router.get('/exchanges', asyncHandler(async (req: Request, res: Response) => {
-  const { tenantId, limit } = parseBody(adminListQuerySchema, req.query);
-  const records = await prisma.syncRecord.findMany({
+  const { tenantId, limit, cursor } = parseBody(adminCursorListQuerySchema, req.query);
+  const rows = await prisma.syncRecord.findMany({
     where: { kind: 'exchanges', ...(tenantId ? { tenantId } : {}) },
-    orderBy: { updatedAt: 'desc' }, take: limit,
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
     include: { tenant: { select: { id: true, shopName: true, businessProfile: true } } },
   });
-  return res.json({ exchanges: records.map((record) => ({
-    ...(record.payload as Record<string, unknown>), remoteId: record.id,
-    remoteUpdatedAt: record.updatedAt.toISOString(), tenant: record.tenant,
-  })) });
+  const page = adminPage(rows, limit);
+  return res.json({ exchanges: page.records.map((record) => {
+    const payload = record.payload as Record<string, unknown>;
+    return {
+      localId: payload.localId,
+      uuid: payload.uuid,
+      originalSaleLocalId: payload.originalSaleLocalId,
+      returnLocalId: payload.returnLocalId,
+      replacementSaleLocalId: payload.replacementSaleLocalId,
+      status: payload.status,
+      returnedTotalMinor: payload.returnedTotalMinor,
+      replacementTotalMinor: payload.replacementTotalMinor,
+      differenceMinor: payload.differenceMinor,
+      differenceDirection: payload.differenceDirection,
+      createdAt: payload.createdAt,
+      remoteId: record.id,
+      remoteUpdatedAt: record.updatedAt.toISOString(),
+      tenant: record.tenant,
+    };
+  }), nextCursor: page.nextCursor });
 }));
 
 // ---------------------------------------------------------------------------
 // GET /api/admin/sessions — app sessions across all tenants
 // ---------------------------------------------------------------------------
 
+const sessionActivityQuerySchema = adminListQuerySchema.extend({
+  offset: z.coerce.number().int().nonnegative().max(100000).default(0),
+}).strict();
+
 router.get(
   '/sessions',
   asyncHandler(async (req: Request, res: Response) => {
-    const { from, tenantId, limit } = parseBody(adminListQuerySchema, req.query);
+    const { from, tenantId, limit, offset } = parseBody(sessionActivityQuerySchema, req.query);
     const fromDate = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     if (!Number.isFinite(fromDate.getTime())) {
       return res.status(400).json({ error: 'Invalid report date range' });
@@ -1050,7 +1564,9 @@ router.get(
     if (tenantId) where.tenantId = tenantId;
     const groups = await prisma.telemetryEvent.groupBy({
       by: ['sessionJti', 'tenantId'], where, _count: { _all: true }, _min: { at: true }, _max: { at: true },
-      orderBy: { _max: { at: 'desc' } }, take: limit,
+      orderBy: [{ _max: { at: 'desc' } }, { sessionJti: 'asc' }, { tenantId: 'asc' }],
+      skip: offset,
+      take: limit + 1,
     });
     const sessionIds = groups.map((g) => g.sessionJti).filter((id): id is string => Boolean(id));
     const [tenantRows, deviceRows] = await Promise.all([
@@ -1059,15 +1575,58 @@ router.get(
     ]);
     const tenantsById = new Map(tenantRows.map((t) => [t.id, t]));
     const devicesBySession = new Map(deviceRows.map((d) => [d.sessionJti, d.deviceId]));
-    const sessions = groups.filter((g) => g.sessionJti && g._min.at && g._max.at).map((g) => ({
+    const hasMore = groups.length > limit;
+    const sessions = groups.slice(0, limit).filter((g) => g.sessionJti && g._min.at && g._max.at).map((g) => ({
       id: g.sessionJti!, tenantId: g.tenantId, tenant: tenantsById.get(g.tenantId) ?? null,
-      deviceId: devicesBySession.get(g.sessionJti!) ?? null,
+      deviceId: publicDeviceIdentifier(devicesBySession.get(g.sessionJti!), g.tenantId),
       createdAt: g._min.at!, lastActivityAt: g._max.at!, expiresAt: new Date(g._max.at!.getTime() + 60 * 60 * 1000),
       eventCount: g._count._all,
     })).sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
-    return res.json({ sessions });
+    return res.json({ sessions, nextOffset: hasMore ? offset + limit : null });
   })
 );
+
+router.get('/auth-sessions/summary', asyncHandler(async (req: Request, res: Response) => {
+  const tenantId = tenantIdentifier.optional().parse(req.query.tenantId);
+  const now = new Date();
+  const [rows, legacyRows] = await Promise.all([
+    prisma.authSession.groupBy({
+      by: ['tenantId', 'actorType'],
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      _count: { _all: true },
+      _max: { lastSeenAt: true },
+    }),
+    prisma.appSession.groupBy({
+      by: ['tenantId'],
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        expiresAt: { gt: now },
+      },
+      _count: { _all: true },
+      _max: { createdAt: true },
+    }),
+  ]);
+  const sessions = rows.map((row) => ({
+    tenantId: row.tenantId,
+    actorType: row.actorType,
+    activeCount: row._count._all,
+    lastSeenAt: row._max.lastSeenAt?.toISOString() ?? null,
+  }));
+  const legacyAppSessions = legacyRows.map((row) => ({
+    tenantId: row.tenantId,
+    activeCount: row._count._all,
+    latestIssuedAt: row._max.createdAt?.toISOString() ?? null,
+  }));
+  return res.json({
+    totalActive: sessions.reduce((total, row) => total + row.activeCount, 0),
+    sessions,
+    legacyAppSessions,
+  });
+}));
 
 const telemetryAdminListQuerySchema = z.object({
   tenantId: tenantIdentifier.optional(),
@@ -1117,7 +1676,11 @@ router.get('/telemetry/events', asyncHandler(async (req: Request, res: Response)
   const hasMore = records.length > query.limit;
   const events = hasMore ? records.slice(0, query.limit) : records;
   return res.json({
-    events,
+    events: events.map((event) => ({
+      ...event,
+      deviceId: publicDeviceIdentifier(event.deviceId, event.tenantId),
+      route: scrubDiagnostic(event.route),
+    })),
     nextCursor: hasMore ? events[events.length - 1]?.id ?? null : null,
   });
 }));
@@ -1184,26 +1747,106 @@ router.get('/observability/diagnostics', asyncHandler(async (req: Request, res: 
   });
 }));
 
+const sessionReplayQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().max(500).default(100),
+  offset: z.coerce.number().int().nonnegative().max(2_147_483_647).default(0),
+}).strict();
+
 router.get('/sessions/:sessionJti/replay', asyncHandler(async (req: Request, res: Response) => {
   const sessionJti = req.params.sessionJti as string;
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(sessionJti)) return res.status(400).json({ error: 'Invalid session identifier' });
-  const events = await prisma.telemetryEvent.findMany({
-    where: { sessionJti }, orderBy: { at: 'asc' }, take: 500,
-    select: { id: true, tenantId: true, deviceId: true, name: true, at: true, route: true },
-  });
-  const crashes = await prisma.deviceCrashEntry.findMany({
-    where: { sessionJti }, orderBy: { createdAt: 'asc' }, take: 200,
-    select: { id: true, diagnosticId: true, kind: true, message: true, route: true, action: true, actorName: true, createdAt: true, diagnostic: { select: { tenantId: true, deviceId: true } } },
-  });
-  const tenantId = events[0]?.tenantId ?? crashes[0]?.diagnostic.tenantId;
+  const { limit, offset } = parseBody(sessionReplayQuerySchema, req.query);
+  const database = getD1DatabaseBinding();
+  const identity = await database.prepare(`
+    SELECT tenant_id, device_id
+    FROM telemetry_events
+    WHERE session_jti = ?
+    UNION ALL
+    SELECT diagnostic.tenant_id, diagnostic.device_id
+    FROM device_crash_entries AS crash
+    JOIN device_diagnostics AS diagnostic ON diagnostic.id = crash.diagnostic_id
+    WHERE crash.session_jti = ?
+    LIMIT 1
+  `).bind(sessionJti, sessionJti).first<{ tenant_id: string | null; device_id: string | null }>();
+  const tenantId = identity?.tenant_id;
   if (!tenantId) return res.status(404).json({ error: 'Session replay is no longer available' });
+
+  const replayResult = await database.prepare(`
+    SELECT
+      id,
+      name,
+      at,
+      route,
+      device_id,
+      message,
+      kind,
+      action,
+      diagnostic_id
+    FROM (
+      SELECT
+        id,
+        name,
+        at,
+        route,
+        device_id,
+        NULL AS message,
+        NULL AS kind,
+        NULL AS action,
+        NULL AS diagnostic_id
+      FROM telemetry_events
+      WHERE session_jti = ? AND tenant_id = ?
+      UNION ALL
+      SELECT
+        crash.id,
+        'diagnostic_' || crash.kind AS name,
+        crash.created_at AS at,
+        crash.route,
+        diagnostic.device_id,
+        crash.message,
+        crash.kind,
+        crash.action,
+        crash.diagnostic_id
+      FROM device_crash_entries AS crash
+      JOIN device_diagnostics AS diagnostic ON diagnostic.id = crash.diagnostic_id
+      WHERE crash.session_jti = ? AND diagnostic.tenant_id = ?
+    )
+    ORDER BY at ASC, id ASC
+    LIMIT ? OFFSET ?
+  `).bind(sessionJti, tenantId, sessionJti, tenantId, limit + 1, offset).all<{
+    id: string;
+    name: string;
+    at: string;
+    route: string | null;
+    device_id: string | null;
+    message: string | null;
+    kind: string | null;
+    action: string | null;
+    diagnostic_id: string | null;
+  }>();
+  const found = replayResult.results ?? [];
+  const hasMore = found.length > limit;
+  const page = hasMore ? found.slice(0, limit) : found;
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, shopName: true } });
-  const activity = [
-    ...events.map((event) => ({ id: event.id, name: event.name, route: event.route, at: event.at, deviceId: event.deviceId, message: null, kind: null, action: null, actorName: null, diagnosticId: null })),
-    ...crashes.filter((crash) => crash.diagnostic.tenantId === tenantId).map((crash) => ({ id: crash.id, name: `diagnostic_${crash.kind}`, route: crash.route, at: crash.createdAt, deviceId: crash.diagnostic.deviceId, message: crash.message, kind: crash.kind, action: crash.action, actorName: crash.actorName, diagnosticId: crash.diagnosticId })),
-  ].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const activity = page.map((event) => ({
+    id: event.id,
+    name: event.name,
+    route: scrubDiagnostic(event.route),
+    at: new Date(event.at),
+    deviceId: publicDeviceIdentifier(event.device_id, tenantId),
+    message: scrubDiagnostic(event.message),
+    kind: event.kind,
+    action: scrubDiagnostic(event.action),
+    actorName: null,
+    diagnosticId: event.diagnostic_id,
+  }));
   await prisma.adminAuditLog.create({ data: { adminId: req.auth?.sub ?? 'unknown', action: 'view_session_replay', targetType: 'app_session_activity', targetId: sessionJti, tenantId } });
-  return res.json({ sessionId: sessionJti, tenant, deviceId: events[0]?.deviceId ?? crashes[0]?.diagnostic.deviceId ?? null, events: activity });
+  return res.json({
+    sessionId: sessionJti,
+    tenant,
+    deviceId: publicDeviceIdentifier(identity.device_id, tenantId),
+    events: activity,
+    nextOffset: hasMore ? offset + page.length : null,
+  });
 }));
 
 // ---------------------------------------------------------------------------
@@ -1214,18 +1857,42 @@ router.get(
   '/tenants',
   asyncHandler(async (req: Request, res: Response) => {
     const limitValue = req.query.limit;
-    let take: number | undefined;
+    let limit = tenantDirectoryPageSize;
     if (limitValue !== undefined) {
       if (typeof limitValue !== 'string' || !/^\d+$/.test(limitValue) || Number(limitValue) < 1) {
         return res.status(400).json({ error: 'limit must be a positive integer' });
       }
-      take = Math.min(Number(limitValue), 100);
+      limit = Math.min(Number(limitValue), 100);
     }
+
+    const statusValue = req.query.status ?? 'active';
+    if (typeof statusValue !== 'string' || !['active', 'archived', 'all'].includes(statusValue)) {
+      return res.status(400).json({ error: 'status must be active, archived, or all' });
+    }
+
+    const cursorValue = req.query.cursor;
+    const cursor = cursorValue === undefined ? undefined : tenantIdentifier.safeParse(cursorValue);
+    if (cursorValue !== undefined && (!cursor || !cursor.success)) {
+      return res.status(400).json({ error: 'cursor must be a valid tenant identifier' });
+    }
+
     const includeActivity = req.query.activity === '30d';
-    const tenants = await prisma.tenant.findMany({
-      where: { deletedAt: null },
-      ...(take ? { take } : {}),
-      include: {
+    const rows = await prisma.tenant.findMany({
+      where: statusValue === 'active'
+        ? { deletedAt: null }
+        : statusValue === 'archived'
+          ? { deletedAt: { not: null } }
+          : {},
+      ...(cursor ? { cursor: { id: cursor.data }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        shopName: true,
+        businessProfile: true,
+        mpesaEnabled: true,
+        etimsEnabled: true,
+        createdAt: true,
+        deletedAt: true,
         _count: {
           select: {
             profiles: { where: { active: true, deletedAt: null } },
@@ -1233,8 +1900,10 @@ router.get(
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
+    const hasMore = rows.length > limit;
+    const tenants = rows.slice(0, limit);
     const activityRows = includeActivity && tenants.length > 0
       ? await prisma.sale.groupBy({
           by: ['tenantId'],
@@ -1256,7 +1925,10 @@ router.get(
         activity30d: activityByTenant.get(tenant.id) ?? { salesCount: 0, lastSaleAt: null },
       }))
       : tenants;
-    return res.json({ tenants: responseTenants });
+    return res.json({
+      tenants: responseTenants,
+      nextCursor: hasMore ? tenants[tenants.length - 1].id : null,
+    });
   })
 );
 
@@ -1298,7 +1970,7 @@ router.get(
     return res.json({
       entities: entities.map((entity) => ({
         id: entity.id,
-        display_label: entity.displayLabel,
+        display_label: `Tax entity ${entity.id.slice(0, 8)}`,
         legal_form: entity.legalForm,
         status: entity.status,
         linked_shop_count: entity.shops.length,
@@ -1313,62 +1985,74 @@ router.get(
     const query = z.object({
       taxEntityId: z.string().trim().min(1).max(80).optional(),
       status: z.enum(['prepared', 'submitted', 'accepted', 'rejected', 'settled']).optional(),
+      vatCursor: z.string().trim().min(1).max(120).optional(),
+      totCursor: z.string().trim().min(1).max(120).optional(),
       limit: z.coerce.number().int().positive().max(500).default(200),
-    }).parse(req.query);
+    }).strict().parse(req.query);
     const whereEntity = query.taxEntityId ? { taxEntityId: query.taxEntityId } : {};
     const whereStatus = query.status ? { status: query.status } : {};
     const [vatReturns, totReturns] = await Promise.all([
       prisma.vatReturn.findMany({
         where: { ...whereEntity, ...whereStatus },
         include: {
-          taxEntity: { select: { id: true, displayLabel: true, legalForm: true } },
-          events: { orderBy: { createdAt: 'asc' } },
+          taxEntity: { select: { id: true, legalForm: true } },
+          events: {
+            orderBy: { createdAt: 'asc' },
+            select: { id: true, fromStatus: true, toStatus: true, createdAt: true },
+          },
         },
-        orderBy: [{ periodStart: 'desc' }, { updatedAt: 'desc' }],
-        take: query.limit,
+        orderBy: [{ periodStart: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+        ...(query.vatCursor ? { cursor: { id: query.vatCursor }, skip: 1 } : {}),
+        take: query.limit + 1,
       }),
       prisma.totReturn.findMany({
         where: { ...whereEntity, ...whereStatus },
         include: {
-          taxEntity: { select: { id: true, displayLabel: true, legalForm: true } },
-          events: { orderBy: { createdAt: 'asc' } },
+          taxEntity: { select: { id: true, legalForm: true } },
+          events: {
+            orderBy: { createdAt: 'asc' },
+            select: { id: true, fromStatus: true, toStatus: true, createdAt: true },
+          },
         },
-        orderBy: [{ periodStart: 'desc' }, { updatedAt: 'desc' }],
-        take: query.limit,
+        orderBy: [{ periodStart: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+        ...(query.totCursor ? { cursor: { id: query.totCursor }, skip: 1 } : {}),
+        take: query.limit + 1,
       }),
     ]);
+    const vatPage = adminPage(vatReturns, query.limit);
+    const totPage = adminPage(totReturns, query.limit);
     return res.json({
-      vat_returns: vatReturns.map((record) => ({
+      vat_returns: vatPage.records.map((record) => ({
         id: record.id,
         tax_type: 'vat',
-        tax_entity: record.taxEntity,
+        tax_entity: { ...record.taxEntity, displayLabel: `Tax entity ${record.taxEntity.id.slice(0, 8)}` },
         period_start: record.periodStart,
         period_end: record.periodEnd,
         output_vat: Number(record.outputVat),
         eligible_input_vat: Number(record.eligibleInputVat),
         adjustments: Number(record.adjustments),
         net_payable: Number(record.netPayable),
-        evidence: record.evidence,
         status: record.status,
-        rejection_reason: record.rejectionReason,
+        rejection_reason: redactPiiText(record.rejectionReason),
         status_events: record.events,
         updated_at: record.updatedAt,
       })),
-      tot_returns: totReturns.map((record) => ({
+      tot_returns: totPage.records.map((record) => ({
         id: record.id,
         tax_type: 'tot',
-        tax_entity: record.taxEntity,
+        tax_entity: { ...record.taxEntity, displayLabel: `Tax entity ${record.taxEntity.id.slice(0, 8)}` },
         period_start: record.periodStart,
         period_end: record.periodEnd,
         gross_sales: Number(record.grossSales),
         estimate: Number(record.estimate),
         rate_basis_points: record.rateBasisPoints,
-        evidence: record.evidence,
         status: record.status,
-        rejection_reason: record.rejectionReason,
+        rejection_reason: redactPiiText(record.rejectionReason),
         status_events: record.events,
         updated_at: record.updatedAt,
       })),
+      vatNextCursor: vatPage.nextCursor,
+      totNextCursor: totPage.nextCursor,
     });
   }),
 );
@@ -1380,8 +2064,9 @@ router.get(
 const taxRuleListQuerySchema = z.object({
   status: z.enum(['draft', 'needs_review', 'approved', 'active', 'retired', 'conflicted']).optional(),
   taxEntityId: z.string().trim().min(1).max(80).optional(),
+  cursor: z.string().trim().min(1).max(120).optional(),
   limit: z.coerce.number().int().positive().max(1000).default(200),
-});
+}).strict();
 
 const taxRuleApprovalSchema = z.object({
   approvalNote: z.string().trim().max(1000).optional().nullable(),
@@ -1391,7 +2076,7 @@ const taxRuleView = (rule: any) => ({
   id: rule.id,
   tax_entity_id: rule.taxEntityId,
   tax_entity: rule.taxEntity
-    ? { id: rule.taxEntity.id, display_label: rule.taxEntity.displayLabel, legal_form: rule.taxEntity.legalForm }
+    ? { id: rule.taxEntity.id, display_label: `Tax entity ${rule.taxEntity.id.slice(0, 8)}`, legal_form: rule.taxEntity.legalForm }
     : null,
   tax_type: rule.taxType,
   scope: rule.scope,
@@ -1408,7 +2093,7 @@ const taxRuleView = (rule: any) => ({
   source_reference: rule.sourceReference,
   reviewed_at: rule.reviewedAt,
   approved_by: rule.approvedBy,
-  approval_note: rule.approvalNote,
+  approval_note: redactPiiText(rule.approvalNote),
   status: rule.status,
   created_at: rule.createdAt,
   updated_at: rule.updatedAt,
@@ -1417,14 +2102,16 @@ const taxRuleView = (rule: any) => ({
 router.get(
   '/tax-rules',
   asyncHandler(async (req: Request, res: Response) => {
-    const { status, taxEntityId, limit } = parseBody(taxRuleListQuerySchema, req.query);
-    const rules = await prisma.taxRule.findMany({
+    const { status, taxEntityId, limit, cursor } = parseBody(taxRuleListQuerySchema, req.query);
+    const rows = await prisma.taxRule.findMany({
       where: { ...(status ? { status } : {}), ...(taxEntityId ? { taxEntityId } : {}) },
       include: { taxEntity: { select: { id: true, displayLabel: true, legalForm: true } } },
-      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
-      take: limit,
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
     });
-    return res.json({ rules: rules.map(taxRuleView) });
+    const page = adminPage(rows, limit);
+    return res.json({ rules: page.records.map(taxRuleView), nextCursor: page.nextCursor });
   }),
 );
 
@@ -1534,23 +2221,40 @@ router.post(
 const supportTicketListQuerySchema = z.object({
   status: z.enum(['open', 'in_progress', 'resolved']).optional().nullable(),
   tenantId: tenantIdentifier.optional().nullable(),
+  cursor: z.string().trim().min(1).max(120).optional(),
   limit: z.coerce.number().int().positive().max(1000).default(100),
-});
+}).strict();
 
 router.get(
   '/support-tickets',
   asyncHandler(async (req: Request, res: Response) => {
-    const { status, tenantId, limit } = parseBody(supportTicketListQuerySchema, req.query);
+    const { status, tenantId, limit, cursor } = parseBody(supportTicketListQuerySchema, req.query);
     const where: Record<string, unknown> = {};
     if (status) where.status = status;
     if (tenantId) where.tenantId = tenantId;
-    const tickets = await prisma.supportTicket.findMany({
+    const rows = await prisma.supportTicket.findMany({
       where,
-      include: { tenant: { select: { id: true, shopName: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        createdAt: true,
+        tenantId: true,
+        tenant: { select: { id: true, shopName: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
     });
-    return res.json({ tickets });
+    const page = adminPage(rows, limit);
+    return res.json({
+      tickets: page.records.map((ticket) => ({
+        ...ticket,
+        title: 'Support request details withheld for privacy',
+        description: null,
+      })),
+      nextCursor: page.nextCursor,
+    });
   })
 );
 
@@ -1562,12 +2266,14 @@ router.get(
 router.get(
   '/audit',
   asyncHandler(async (req: Request, res: Response) => {
-    const { limit } = parseBody(adminListQuerySchema, req.query);
-    const logs = await prisma.adminAuditLog.findMany({
-      orderBy: { at: 'desc' },
-      take: limit,
+    const { limit, cursor } = parseBody(adminCursorListQuerySchema, req.query);
+    const rows = await prisma.adminAuditLog.findMany({
+      orderBy: [{ at: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
     });
-    return res.json({ logs });
+    const page = adminPage(rows, limit);
+    return res.json({ logs: page.records, nextCursor: page.nextCursor });
   })
 );
 
@@ -1616,110 +2322,9 @@ router.post(
 );
 
 // ---------------------------------------------------------------------------
-// POST /api/admin/diagnostics — receive a till phone's failure report
 // GET    /api/admin/diagnostics — list device diagnostics
 // GET    /api/admin/diagnostics/:id — one device with its crash entries
 // ---------------------------------------------------------------------------
-
-const diagnosticEntrySchema = z.object({
-  kind: z.enum(['crash', 'error', 'warning']),
-  message: z.string().trim().min(1).max(4096),
-  stack: z.string().optional().nullable(),
-  route: z.string().optional().nullable(),
-  actorName: z.string().optional().nullable(),
-  action: z.string().optional().nullable(),
-  breadcrumbs: z.array(z.string()).optional().nullable(),
-  createdAt: z.string().datetime().optional(),
-}).strict();
-
-const diagnosticReportSchema = z.object({
-  deviceId: z.string().trim().min(1).max(128),
-  platform: z.string().trim().min(1).max(32),
-  osVersion: z.string().trim().min(1).max(128),
-  appVersion: z.string().trim().min(1).max(64),
-  buildNumber: z.string().trim().min(1).max(64),
-  locale: z.string().trim().min(1).max(16),
-  manufacturer: z.string().trim().max(128).optional().nullable(),
-  model: z.string().trim().max(128).optional().nullable(),
-  tenantId: tenantIdentifier.optional().nullable(),
-  crashes: z.array(diagnosticEntrySchema).default([]),
-}).strict();
-
-router.post(
-  '/diagnostics',
-  asyncHandler(async (req: Request, res: Response) => {
-    const input = parseBody(diagnosticReportSchema, req.body);
-
-    // Upsert the device diagnostic row so re-reports merge into one device.
-    const now = new Date();
-    const diagnostic = await prisma.deviceDiagnostic.upsert({
-      where: { deviceId: input.deviceId },
-      update: {
-        platform: input.platform,
-        osVersion: input.osVersion,
-        appVersion: input.appVersion,
-        buildNumber: input.buildNumber,
-        locale: input.locale,
-        manufacturer: input.manufacturer ?? null,
-        model: input.model ?? null,
-        tenantId: input.tenantId ?? null,
-        lastSeen: now,
-        crashCount: { increment: input.crashes.filter((c) => c.kind === 'crash').length },
-        errorCount: { increment: input.crashes.filter((c) => c.kind === 'error').length },
-        warningCount: { increment: input.crashes.filter((c) => c.kind === 'warning').length },
-      },
-      create: {
-        deviceId: input.deviceId,
-        platform: input.platform,
-        osVersion: input.osVersion,
-        appVersion: input.appVersion,
-        buildNumber: input.buildNumber,
-        locale: input.locale,
-        manufacturer: input.manufacturer ?? null,
-        model: input.model ?? null,
-        tenantId: input.tenantId ?? null,
-        firstSeen: now,
-        lastSeen: now,
-        crashCount: input.crashes.filter((c) => c.kind === 'crash').length,
-        errorCount: input.crashes.filter((c) => c.kind === 'error').length,
-        warningCount: input.crashes.filter((c) => c.kind === 'warning').length,
-      },
-    });
-
-    // Insert crash entries.
-    if (input.crashes.length > 0) {
-      await prisma.deviceCrashEntry.createMany({
-        data: input.crashes.map((entry) => ({
-          diagnosticId: diagnostic.id,
-          kind: entry.kind,
-          message: entry.message,
-          stack: entry.stack ?? null,
-          route: entry.route ?? null,
-          actorName: entry.actorName ?? null,
-          action: entry.action ?? null,
-          breadcrumbs: (entry.breadcrumbs ?? []).join('\n') || null,
-          createdAt: entry.createdAt ? new Date(entry.createdAt) : now,
-        })),
-      });
-    }
-
-    await prisma.adminAuditLog.create({
-      data: {
-        adminId: req.auth?.sub ?? 'device',
-        action: 'receive_device_diagnostic',
-        targetType: 'device_diagnostic',
-        targetId: diagnostic.id,
-        tenantId: input.tenantId ?? null,
-      },
-    });
-
-    return res.status(201).json({
-      id: diagnostic.id,
-      deviceId: diagnostic.deviceId,
-      crashesReceived: input.crashes.length,
-    });
-  })
-);
 
 const diagnosticListQuerySchema = z.object({
   tenantId: tenantIdentifier.optional().nullable(),
@@ -1752,6 +2357,7 @@ router.get(
         crashes: kind
           ? { where: { kind }, orderBy: { createdAt: 'desc' }, take: 5 }
           : { orderBy: { createdAt: 'desc' }, take: 5 },
+        tenant: { select: { id: true, shopName: true } },
       },
       orderBy: [{ lastSeen: 'desc' }, { id: 'desc' }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -1763,8 +2369,9 @@ router.get(
     return res.json({
       diagnostics: diagnostics.map((d) => ({
         id: d.id,
-        deviceId: d.deviceId,
+        deviceId: publicDeviceIdentifier(d.deviceId, d.tenantId),
         tenantId: d.tenantId,
+        tenant: d.tenant,
         platform: d.platform,
         osVersion: d.osVersion,
         appVersion: d.appVersion,
@@ -1780,10 +2387,10 @@ router.get(
         recentCrashes: d.crashes.map((c) => ({
           id: c.id,
           kind: c.kind,
-          message: c.message,
-          route: c.route,
-          actorName: c.actorName,
-          action: c.action,
+          message: scrubDiagnostic(c.message) ?? 'Diagnostic event',
+          route: scrubDiagnostic(c.route),
+          actorName: null,
+          action: scrubDiagnostic(c.action),
           createdAt: c.createdAt,
         })),
       })),
@@ -1807,7 +2414,7 @@ router.get(
     await prisma.adminAuditLog.create({ data: { adminId: req.auth?.sub ?? 'unknown', action: 'view_device_diagnostic', targetType: 'device_diagnostic', targetId: diagnostic.id, tenantId: diagnostic.tenantId } });
     return res.json({
       id: diagnostic.id,
-      deviceId: diagnostic.deviceId,
+      deviceId: publicDeviceIdentifier(diagnostic.deviceId, diagnostic.tenantId),
       tenantId: diagnostic.tenantId,
       tenant: diagnostic.tenant,
       platform: diagnostic.platform,
@@ -1825,12 +2432,12 @@ router.get(
       crashes: diagnostic.crashes.map((c) => ({
         id: c.id,
         kind: c.kind,
-        message: c.message,
-        stack: c.stack,
-        route: c.route,
-        actorName: c.actorName,
-        action: c.action,
-        breadcrumbs: c.breadcrumbs ?? '',
+        message: scrubDiagnostic(c.message) ?? 'Diagnostic event',
+        stack: scrubDiagnostic(c.stack),
+        route: scrubDiagnostic(c.route),
+        actorName: null,
+        action: scrubDiagnostic(c.action),
+        breadcrumbs: scrubDiagnostic(c.breadcrumbs) ?? '',
         createdAt: c.createdAt,
       })),
     });
@@ -1884,27 +2491,775 @@ router.get('/products', asyncHandler(async (_req: Request, res: Response) => {
   return res.json({ products, total: products.length, identityCoverage });
 }));
 
+const inventoryRecordsQuerySchema = adminListQuerySchema.extend({
+  variantsCursor: z.string().trim().min(1).max(120).optional(),
+  adjustmentsCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/inventory-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, variantsCursor, adjustmentsCursor } = parseBody(inventoryRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const dateFilter = Object.keys(createdAt).length ? { createdAt } : {};
+  const tenantFilter = tenantId ? { tenantId } : {};
+  const [variants, adjustments] = await Promise.all([
+    prisma.productVariant.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      ...(variantsCursor ? { cursor: { id: variantsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        productId: true,
+        name: true,
+        sku: true,
+        unit: true,
+        sizeMl: true,
+        sellPrice: true,
+        costPrice: true,
+        stockQty: true,
+        reservedQty: true,
+        reorderLevel: true,
+        active: true,
+        updatedAt: true,
+        product: { select: { name: true, category: true } },
+      },
+    }),
+    prisma.stockAdjustment.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(adjustmentsCursor ? { cursor: { id: adjustmentsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        productId: true,
+        delta: true,
+        createdAt: true,
+        product: { select: { name: true, category: true } },
+      },
+    }),
+  ]);
+  const variantPage = adminPage(variants, limit);
+  const adjustmentPage = adminPage(adjustments, limit);
+  return res.json({
+    variants: variantPage.records.map((variant) => ({
+      id: variant.id,
+      tenantId: variant.tenantId,
+      productId: variant.productId,
+      productName: redactPiiText(variant.product.name) ?? 'Product',
+      category: redactPiiText(variant.product.category) ?? 'Uncategorized',
+      name: redactPiiText(variant.name) ?? 'Variant',
+      sku: redactPiiText(variant.sku) ?? '',
+      unit: variant.unit,
+      sizeMl: variant.sizeMl,
+      sellPrice: Number(variant.sellPrice),
+      costPrice: Number(variant.costPrice),
+      stockQty: Number(variant.stockQty),
+      reservedQty: Number(variant.reservedQty),
+      reorderLevel: variant.reorderLevel,
+      active: variant.active,
+      updatedAt: variant.updatedAt.toISOString(),
+    })),
+    adjustments: adjustmentPage.records.map((adjustment) => ({
+      id: adjustment.id,
+      tenantId: adjustment.tenantId,
+      productId: adjustment.productId,
+      productName: redactPiiText(adjustment.product.name) ?? 'Product',
+      category: redactPiiText(adjustment.product.category) ?? 'Uncategorized',
+      delta: Number(adjustment.delta),
+      createdAt: adjustment.createdAt.toISOString(),
+    })),
+    nextCursors: {
+      variants: variantPage.nextCursor,
+      adjustments: adjustmentPage.nextCursor,
+    },
+  });
+}));
+
+const etimsRecordsQuerySchema = adminListQuerySchema.extend({
+  devicesCursor: z.string().trim().min(1).max(120).optional(),
+  receiptsCursor: z.string().trim().min(1).max(120).optional(),
+  zReportsCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/etims-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, devicesCursor, receiptsCursor, zReportsCursor } = parseBody(etimsRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const dateRange: { gte?: Date; lte?: Date } = {};
+  if (fromDate) dateRange.gte = fromDate;
+  if (toDate) dateRange.lte = toDate;
+  const tenantFilter = tenantId ? { tenantId } : {};
+  const [devices, receipts, zReports] = await Promise.all([
+    prisma.etimsDevice.findMany({
+      where: {
+        ...tenantFilter,
+        ...(Object.keys(dateRange).length ? { registeredAt: dateRange } : {}),
+      },
+      orderBy: [{ registeredAt: 'desc' }, { id: 'desc' }],
+      ...(devicesCursor ? { cursor: { id: devicesCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        status: true,
+        registeredAt: true,
+        initialisedAt: true,
+      },
+    }),
+    prisma.etimsReceipt.findMany({
+      where: {
+        ...tenantFilter,
+        ...(Object.keys(dateRange).length ? { createdAt: dateRange } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(receiptsCursor ? { cursor: { id: receiptsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        status: true,
+        documentType: true,
+        total: true,
+        vatTotal: true,
+        itemCount: true,
+        createdAt: true,
+        issuedAt: true,
+      },
+    }),
+    prisma.etimsZReport.findMany({
+      where: {
+        ...tenantFilter,
+        ...(Object.keys(dateRange).length ? { createdAt: dateRange } : {}),
+      },
+      orderBy: [{ businessDate: 'desc' }, { id: 'desc' }],
+      ...(zReportsCursor ? { cursor: { id: zReportsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        zNumber: true,
+        businessDate: true,
+        invoiceCount: true,
+        total: true,
+        vatTotal: true,
+        pendingCount: true,
+        rejectedCount: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+  const devicePage = adminPage(devices, limit);
+  const receiptPage = adminPage(receipts, limit);
+  const zReportPage = adminPage(zReports, limit);
+  return res.json({
+    devices: devicePage.records.map((device) => ({
+      id: device.id,
+      tenantId: device.tenantId,
+      status: device.status,
+      registeredAt: device.registeredAt.toISOString(),
+      initialisedAt: device.initialisedAt?.toISOString() ?? null,
+    })),
+    receipts: receiptPage.records.map((receipt) => ({
+      id: receipt.id,
+      tenantId: receipt.tenantId,
+      status: receipt.status,
+      documentType: receipt.documentType,
+      total: receipt.total,
+      vatTotal: receipt.vatTotal,
+      itemCount: receipt.itemCount,
+      createdAt: receipt.createdAt.toISOString(),
+      issuedAt: receipt.issuedAt?.toISOString() ?? null,
+    })),
+    zReports: zReportPage.records.map((report) => ({
+      id: report.id,
+      tenantId: report.tenantId,
+      zNumber: report.zNumber,
+      businessDate: report.businessDate.toISOString(),
+      invoiceCount: report.invoiceCount,
+      total: report.total,
+      vatTotal: report.vatTotal,
+      pendingCount: report.pendingCount,
+      rejectedCount: report.rejectedCount,
+      status: report.status,
+      createdAt: report.createdAt.toISOString(),
+    })),
+    nextCursors: {
+      devices: devicePage.nextCursor,
+      receipts: receiptPage.nextCursor,
+      zReports: zReportPage.nextCursor,
+    },
+  });
+}));
+
+const securityRecordsQuerySchema = adminListQuerySchema.extend({
+  authEventsCursor: z.string().trim().min(1).max(120).optional(),
+  deviceAuthorizationsCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/security-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, authEventsCursor, deviceAuthorizationsCursor } = parseBody(securityRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const dateFilter = Object.keys(createdAt).length ? { createdAt } : {};
+  const tenantFilter = tenantId ? { tenantId } : {};
+  const [authEvents, deviceAuthorizations] = await Promise.all([
+    prisma.authAuditEvent.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(authEventsCursor ? { cursor: { id: authEventsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        eventType: true,
+        outcome: true,
+        createdAt: true,
+      },
+    }),
+    prisma.deviceAuthorization.findMany({
+      where: {
+        ...tenantFilter,
+        ...(Object.keys(createdAt).length ? { updatedAt: createdAt } : {}),
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      ...(deviceAuthorizationsCursor ? { cursor: { id: deviceAuthorizationsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        status: true,
+        enrolledAt: true,
+        lastSeenAt: true,
+        revokedAt: true,
+        offlineLeaseExpiresAt: true,
+        credentialVersion: true,
+      },
+    }),
+  ]);
+  const authEventPage = adminPage(authEvents, limit);
+  const deviceAuthorizationPage = adminPage(deviceAuthorizations, limit);
+  return res.json({
+    authEvents: authEventPage.records.map((event) => ({
+      id: event.id,
+      tenantId: event.tenantId,
+      eventType: event.eventType,
+      outcome: event.outcome,
+      createdAt: event.createdAt.toISOString(),
+    })),
+    deviceAuthorizations: deviceAuthorizationPage.records.map((device) => ({
+      id: device.id,
+      tenantId: device.tenantId,
+      status: device.status,
+      enrolledAt: device.enrolledAt.toISOString(),
+      lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
+      revokedAt: device.revokedAt?.toISOString() ?? null,
+      offlineLeaseExpiresAt: device.offlineLeaseExpiresAt?.toISOString() ?? null,
+      credentialVersion: device.credentialVersion,
+    })),
+    nextCursors: {
+      authEvents: authEventPage.nextCursor,
+      deviceAuthorizations: deviceAuthorizationPage.nextCursor,
+    },
+  });
+}));
+
+const privacyRecordsQuerySchema = adminListQuerySchema.extend({
+  backupsCursor: z.string().trim().min(1).max(120).optional(),
+  receiptLinksCursor: z.string().trim().min(1).max(120).optional(),
+  deletionsCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/privacy-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, backupsCursor, receiptLinksCursor, deletionsCursor } = parseBody(privacyRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const dateFilter = Object.keys(createdAt).length ? { createdAt } : {};
+  const tenantFilter = tenantId ? { tenantId } : {};
+  const [backups, receiptLinks, deletions] = await Promise.all([
+    prisma.cloudBackup.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(backupsCursor ? { cursor: { id: backupsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        kind: true,
+        storageKey: true,
+        createdAt: true,
+      },
+    }),
+    prisma.receiptLink.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(receiptLinksCursor ? { cursor: { id: receiptLinksCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        createdAt: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
+    }),
+    prisma.deletionLedger.findMany({
+      where: {
+        ...tenantFilter,
+        ...(Object.keys(createdAt).length ? { completedAt: createdAt } : {}),
+      },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      ...(deletionsCursor ? { cursor: { id: deletionsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        subjectType: true,
+        completedAt: true,
+      },
+    }),
+  ]);
+  const backupPage = adminPage(backups, limit);
+  const receiptLinkPage = adminPage(receiptLinks, limit);
+  const deletionPage = adminPage(deletions, limit);
+  const now = Date.now();
+  return res.json({
+    backups: backupPage.records.map((backup) => ({
+      id: backup.id,
+      tenantId: backup.tenantId,
+      kind: backup.kind,
+      storageMode: backup.storageKey ? 'r2' : 'inline_encrypted',
+      createdAt: backup.createdAt.toISOString(),
+    })),
+    receiptLinks: receiptLinkPage.records.map((link) => ({
+      id: link.id,
+      tenantId: link.tenantId,
+      status: link.revokedAt ? 'revoked' : link.expiresAt.getTime() <= now ? 'expired' : 'active',
+      createdAt: link.createdAt.toISOString(),
+      expiresAt: link.expiresAt.toISOString(),
+      revokedAt: link.revokedAt?.toISOString() ?? null,
+    })),
+    deletions: deletionPage.records.map((deletion) => ({
+      id: deletion.id,
+      tenantId: deletion.tenantId,
+      subjectType: deletion.subjectType,
+      completedAt: deletion.completedAt.toISOString(),
+    })),
+    nextCursors: {
+      backups: backupPage.nextCursor,
+      receiptLinks: receiptLinkPage.nextCursor,
+      deletions: deletionPage.nextCursor,
+    },
+  });
+}));
+
+const saleRecordsQuerySchema = adminListQuerySchema.extend({
+  itemsCursor: z.string().trim().min(1).max(120).optional(),
+  paymentsCursor: z.string().trim().min(1).max(120).optional(),
+  evidenceCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/sale-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, itemsCursor, paymentsCursor, evidenceCursor } = parseBody(saleRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const toDate = to ? new Date(to) : new Date();
+  if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) || fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt = { gte: fromDate, lte: toDate };
+  const dateFilter = Object.keys(createdAt).length ? { createdAt } : {};
+  const tenantFilter = tenantId ? { tenantId } : {};
+  const saleDateFilter = Object.keys(createdAt).length ? { sale: { is: { createdAt } } } : {};
+  const [items, payments, evidence] = await Promise.all([
+    prisma.saleItem.findMany({
+      where: { ...tenantFilter, ...saleDateFilter },
+      orderBy: [{ sale: { createdAt: 'desc' } }, { id: 'desc' }],
+      ...(itemsCursor ? { cursor: { id: itemsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        saleId: true,
+        productName: true,
+        qty: true,
+        unitPrice: true,
+        unitCost: true,
+        taxableAmount: true,
+        vatAmount: true,
+        taxClass: true,
+        vatRateBps: true,
+        portion: true,
+        portionMl: true,
+      },
+    }),
+    prisma.salePayment.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(paymentsCursor ? { cursor: { id: paymentsCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        saleId: true,
+        method: true,
+        amount: true,
+        tendered: true,
+        change: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+    prisma.saleEvidence.findMany({
+      where: { ...tenantFilter, ...dateFilter },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(evidenceCursor ? { cursor: { id: evidenceCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        saleId: true,
+        mimeType: true,
+        byteSize: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+  const itemPage = adminPage(items, limit);
+  const paymentPage = adminPage(payments, limit);
+  const evidencePage = adminPage(evidence, limit);
+  return res.json({
+    items: itemPage.records.map((item) => ({
+      id: item.id,
+      tenantId: item.tenantId,
+      saleId: item.saleId,
+      productName: redactPiiText(item.productName) ?? 'Product',
+      quantity: Number(item.qty),
+      unitPrice: Number(item.unitPrice),
+      unitCost: Number(item.unitCost),
+      taxableAmount: item.taxableAmount == null ? null : Number(item.taxableAmount),
+      vatAmount: item.vatAmount == null ? null : Number(item.vatAmount),
+      taxClass: redactPiiText(item.taxClass),
+      vatRateBps: item.vatRateBps,
+      portion: redactPiiText(item.portion) ?? 'full',
+      portionMl: item.portionMl,
+    })),
+    payments: paymentPage.records.map((payment) => ({
+      id: payment.id,
+      tenantId: payment.tenantId,
+      saleId: payment.saleId,
+      method: payment.method,
+      amount: Number(payment.amount),
+      tendered: payment.tendered == null ? null : Number(payment.tendered),
+      change: payment.change == null ? null : Number(payment.change),
+      status: payment.status,
+      createdAt: payment.createdAt.toISOString(),
+    })),
+    evidence: evidencePage.records.map((record) => ({
+      id: record.id,
+      tenantId: record.tenantId,
+      saleId: record.saleId,
+      mimeType: record.mimeType,
+      byteSize: record.byteSize,
+      createdAt: record.createdAt.toISOString(),
+    })),
+    nextCursors: {
+      items: itemPage.nextCursor,
+      payments: paymentPage.nextCursor,
+      evidence: evidencePage.nextCursor,
+    },
+  });
+}));
+
 
 // Aggregated expenses across all tenants (from synced operational records).
-router.get('/expenses', asyncHandler(async (_req: Request, res: Response) => {
-  const rows = await prisma.syncRecord.findMany({
-    where: { kind: 'expenses', deviceId: 'admin' },
-    orderBy: { createdAt: 'desc' },
-    take: 500,
-    select: { id: true, tenantId: true, payload: true, createdAt: true },
+const financialRecordQuerySchema = adminListQuerySchema.extend({
+  cursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/cost-pools', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, cursor } = parseBody(financialRecordQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const costPools = await prisma.costPool.findMany({
+    where: {
+      ...(tenantId ? { tenantId } : {}),
+      ...(Object.keys(createdAt).length ? { createdAt } : {}),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+    select: {
+      id: true,
+      tenantId: true,
+      poolType: true,
+      investedMinor: true,
+      recoveredMinor: true,
+      profitMinor: true,
+      writtenOffMinor: true,
+      remainingQuantityMicrounits: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
   });
-  const items = rows.map((r) => {
+  const page = adminPage(costPools, limit);
+  return res.json({
+    costPools: page.records.map((pool) => ({
+      id: pool.id,
+      tenantId: pool.tenantId,
+      poolType: pool.poolType,
+      investedMinor: pool.investedMinor,
+      recoveredMinor: pool.recoveredMinor,
+      profitMinor: pool.profitMinor,
+      writtenOffMinor: pool.writtenOffMinor,
+      remainingQuantityMicrounits: pool.remainingQuantityMicrounits,
+      status: pool.status,
+      createdAt: pool.createdAt.toISOString(),
+      updatedAt: pool.updatedAt.toISOString(),
+    })),
+    nextCursor: page.nextCursor,
+  });
+}));
+
+router.get('/owner-transactions', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, cursor } = parseBody(financialRecordQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const ownerTransactions = await prisma.ownerTransaction.findMany({
+    where: {
+      ...(tenantId ? { tenantId } : {}),
+      ...(Object.keys(createdAt).length ? { createdAt } : {}),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+    select: {
+      id: true,
+      tenantId: true,
+      transactionType: true,
+      amountMinor: true,
+      shiftId: true,
+      createdAt: true,
+    },
+  });
+  const page = adminPage(ownerTransactions, limit);
+  return res.json({
+    ownerTransactions: page.records.map((transaction) => ({
+      id: transaction.id,
+      tenantId: transaction.tenantId,
+      transactionType: transaction.transactionType,
+      amountMinor: transaction.amountMinor,
+      shiftId: transaction.shiftId,
+      createdAt: transaction.createdAt.toISOString(),
+    })),
+    nextCursor: page.nextCursor,
+  });
+}));
+
+const paymentRecordsQuerySchema = adminListQuerySchema.extend({
+  paymentCursor: z.string().trim().min(1).max(120).optional(),
+  incomingCursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/payment-records', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, paymentCursor, incomingCursor } = parseBody(paymentRecordsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const dateRange: { gte?: Date; lte?: Date } = {};
+  if (fromDate) dateRange.gte = fromDate;
+  if (toDate) dateRange.lte = toDate;
+  const paymentWhere = {
+    ...(tenantId ? { tenantId } : {}),
+    ...(Object.keys(dateRange).length ? { createdAt: dateRange } : {}),
+  };
+  const incomingWhere = {
+    ...(tenantId ? { tenantId } : {}),
+    ...(Object.keys(dateRange).length ? { receivedAt: dateRange } : {}),
+  };
+  const [paymentRows, incomingRows] = await Promise.all([
+    prisma.payment.findMany({
+      where: paymentWhere,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(paymentCursor ? { cursor: { id: paymentCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        amount: true,
+        status: true,
+        paymentMode: true,
+        createdAt: true,
+      },
+    }),
+    prisma.mpesaIncoming.findMany({
+      where: incomingWhere,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      ...(incomingCursor ? { cursor: { id: incomingCursor }, skip: 1 } : {}),
+      take: limit + 1,
+      select: {
+        id: true,
+        tenantId: true,
+        amount: true,
+        status: true,
+        receivedAt: true,
+      },
+    }),
+  ]);
+  const paymentPage = adminPage(paymentRows, limit);
+  const incomingPage = adminPage(incomingRows, limit);
+  return res.json({
+    paymentIntents: paymentPage.records.map((payment) => ({
+      id: payment.id,
+      tenantId: payment.tenantId,
+      amountMinor: Math.round(Number(payment.amount) * 100),
+      status: payment.status,
+      paymentMode: payment.paymentMode,
+      createdAt: payment.createdAt.toISOString(),
+    })),
+    incomingCollections: incomingPage.records.map((incoming) => ({
+      id: incoming.id,
+      tenantId: incoming.tenantId,
+      amountMinor: Math.round(Number(incoming.amount) * 100),
+      status: incoming.status,
+      receivedAt: incoming.receivedAt.toISOString(),
+    })),
+    nextCursors: {
+      paymentIntents: paymentPage.nextCursor,
+      incomingCollections: incomingPage.nextCursor,
+    },
+  });
+}));
+
+router.get('/credit-exposure', asyncHandler(async (_req: Request, res: Response) => {
+  const rows = await prisma.customer.groupBy({
+    by: ['tenantId'],
+    _count: { _all: true },
+    _sum: { balanceMinor: true },
+  });
+  return res.json({
+    shops: rows.map((row) => ({
+      tenantId: row.tenantId,
+      customerAccounts: row._count._all,
+      netCreditBalanceMinor: row._sum.balanceMinor ?? 0,
+    })),
+  });
+}));
+
+const saleConflictsQuerySchema = adminListQuerySchema.extend({
+  cursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
+
+router.get('/sale-conflicts', asyncHandler(async (req: Request, res: Response) => {
+  const { from, to, tenantId, limit, cursor } = parseBody(saleConflictsQuerySchema, req.query);
+  const fromDate = from ? new Date(from) : undefined;
+  const toDate = to ? new Date(to) : undefined;
+  if (fromDate && toDate && fromDate > toDate) {
+    return res.status(400).json({ error: 'Invalid report date range' });
+  }
+  const createdAt: { gte?: Date; lte?: Date } = {};
+  if (fromDate) createdAt.gte = fromDate;
+  if (toDate) createdAt.lte = toDate;
+  const conflicts = await prisma.saleSyncConflict.findMany({
+    where: {
+      ...(tenantId ? { tenantId } : {}),
+      ...(Object.keys(createdAt).length ? { createdAt } : {}),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+    select: {
+      id: true,
+      tenantId: true,
+      reason: true,
+      status: true,
+      createdAt: true,
+      resolvedAt: true,
+    },
+  });
+  const page = adminPage(conflicts, limit);
+  return res.json({
+    conflicts: page.records.map((conflict) => ({
+      id: conflict.id,
+      tenantId: conflict.tenantId,
+      reason: redactPiiText(conflict.reason) ?? 'Conflict details withheld',
+      status: conflict.status,
+      createdAt: conflict.createdAt.toISOString(),
+      resolvedAt: conflict.resolvedAt?.toISOString() ?? null,
+    })),
+    nextCursor: page.nextCursor,
+  });
+}));
+
+router.get('/expenses', asyncHandler(async (req: Request, res: Response) => {
+  const { limit, cursor } = parseBody(financialRecordQuerySchema, req.query);
+  const rows = await prisma.syncRecord.findMany({
+    where: { kind: 'expenses' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+    select: {
+      id: true,
+      tenantId: true,
+      deviceId: true,
+      payload: true,
+      createdAt: true,
+      tenant: { select: { id: true, shopName: true } },
+    },
+  });
+  const page = adminPage(rows, limit);
+  const items = page.records.map((r) => {
     const p = (r.payload ?? {}) as Record<string, unknown>;
     return {
       id: r.id,
       tenantId: r.tenantId,
-      category: (p['category'] as string) ?? 'General',
-      description: (p['description'] as string) ?? (p['note'] as string) ?? 'Expense',
+      tenant: r.tenant,
+      source: r.deviceId === 'admin' ? 'platform' : 'shop',
+      category: redactPiiText((p['category'] as string) ?? (p['categoryId'] as string)) ?? 'General',
+      description: redactPiiText((p['description'] as string) ?? (p['note'] as string)) ?? 'Expense',
       amount: Number(p['amount'] ?? p['amountMinor'] ?? 0),
       date: r.createdAt.toISOString(),
     };
   });
-  return res.json({ items });
+  return res.json({ items, nextCursor: page.nextCursor });
 }));
 
 // Create a manual expense entry (app/infra costs) recorded by a system admin.
@@ -1927,7 +3282,11 @@ router.post('/expenses', asyncHandler(async (req: Request, res: Response) => {
       deviceId: 'admin',
       localId: Date.now(),
       createdAt: new Date(),
-      payload: { category: input.category ?? 'General', description: input.description ?? 'Expense', amount: input.amount ?? 0 },
+      payload: {
+        category: redactPiiText(input.category) ?? 'General',
+        description: redactPiiText(input.description) ?? 'Expense',
+        amount: input.amount ?? 0,
+      },
     },
   });
   await prisma.adminAuditLog.create({ data: { adminId: (req as any).auth?.sub ?? 'unknown', action: 'add_expense', targetType: 'expense', targetId: record.id, tenantId: tenant.id } });

@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { asyncHandler } from '../lib/http';
 import { parseBody } from '../lib/validation';
 import { ingestTelemetrySchema, telemetryQuerySchema, churnSnapshotSchema, ingestSupportSchema } from '../lib/validation';
-import { prisma } from '../lib/prisma';
+import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { broadcastAll } from '../services/live_broker';
 import { broadcastAdmin } from '../services/admin_live_broker';
 
@@ -177,17 +177,42 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const { items } = parseBody(ingestSupportSchema, req.body);
     const tenantId = req.user!.tenantId;
-    const result = await prisma.supportTicket.createMany({
-      data: items.map((item: any) => ({
+    const db = getD1DatabaseBinding();
+    const acceptedIds: string[] = [];
+    const statements = items.map((item) => {
+      const clientTicketId = item.clientTicketId ?? crypto.randomUUID();
+      const id = crypto.createHash('sha256')
+        .update(`${tenantId}\0${clientTicketId}`)
+        .digest('hex');
+      const createdAt = item.createdAt
+        ? new Date(item.createdAt).toISOString()
+        : new Date().toISOString();
+      acceptedIds.push(clientTicketId);
+      return db.prepare(`
+        INSERT INTO support_tickets (
+          id, tenant_id, device_id, type, title, description, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          updated_at = excluded.updated_at
+      `).bind(
+        id,
         tenantId,
-        deviceId: item.deviceId ?? null,
-        type: item.type,
-        title: item.title,
-        description: item.description,
-        status: item.status,
-      })),
+        item.deviceId ?? null,
+        item.type,
+        item.title,
+        item.description,
+        item.status,
+        createdAt,
+        new Date().toISOString(),
+      );
     });
-    if (items.some((item: any) => item.type === 'request' &&
+    const results = await db.batch(statements);
+    const ingested = results.reduce(
+      (total, result) => total + (result.meta.changes ?? 0),
+      0,
+    );
+    if (items.some((item) => item.type === 'request' &&
         item.title.toLowerCase().includes('subscription'))) {
       broadcastAll({
         type: 'subscription_quote_requested',
@@ -200,7 +225,7 @@ router.post(
         at: new Date().toISOString(),
       });
     }
-    return res.status(201).json({ ingested: result.count });
+    return res.status(201).json({ ingested, acceptedIds });
   })
 );
 

@@ -2,7 +2,7 @@ import express from 'express';
 import supertest from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../lib/http';
-import { verifyPassword } from '../lib/password';
+import { hashPassword, verifyPassword } from '../lib/password';
 
 const mocks = vi.hoisted(() => ({
   prisma: {
@@ -24,6 +24,17 @@ const mocks = vi.hoisted(() => ({
     batch: vi.fn(),
   },
   audit: vi.fn(),
+  auth: { sub: 'super-admin', email: 'root@example.com' },
+  adminAccess: {
+    isSuperAdmin: true,
+    department: 'system',
+    packages: ['finance', 'hr', 'marketing', 'operations', 'sales', 'support', 'engineering', 'custom'],
+    permissions: ['system:read', 'keys:read', 'keys:manage', 'membership:read', 'membership:manage'],
+    canRecruit: true,
+    canMintKeys: true,
+    canAssignTasks: true,
+    keyId: null as string | null,
+  },
 }));
 
 vi.mock('../lib/prisma', () => ({
@@ -33,15 +44,8 @@ vi.mock('../lib/prisma', () => ({
 
 vi.mock('../middleware/auth', () => ({
   systemAdminMiddleware: (req: express.Request, _res: express.Response, next: () => void) => {
-    req.auth = { sub: 'super-admin', email: 'root@example.com' };
-    (req as express.Request & { adminAccess: unknown }).adminAccess = {
-      isSuperAdmin: true,
-      packages: ['finance', 'hr', 'marketing', 'operations', 'sales', 'support', 'engineering', 'custom'],
-      permissions: ['system:read', 'keys:read', 'keys:manage', 'membership:read', 'membership:manage'],
-      canRecruit: true,
-      canMintKeys: true,
-      canAssignTasks: true,
-    };
+    req.auth = mocks.auth;
+    (req as express.Request & { adminAccess: unknown }).adminAccess = mocks.adminAccess;
     next();
   },
 }));
@@ -63,6 +67,17 @@ describe('admin account package assignment', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.auth = { sub: 'super-admin', email: 'root@example.com' };
+    mocks.adminAccess = {
+      isSuperAdmin: true,
+      department: 'system',
+      packages: ['finance', 'hr', 'marketing', 'operations', 'sales', 'support', 'engineering', 'custom'],
+      permissions: ['system:read', 'keys:read', 'keys:manage', 'membership:read', 'membership:manage'],
+      canRecruit: true,
+      canMintKeys: true,
+      canAssignTasks: true,
+      keyId: null,
+    };
     mocks.prisma.adminKey.findMany.mockResolvedValue([]);
     mocks.prisma.adminKey.findFirst.mockResolvedValue(null);
     mocks.prisma.user.findMany.mockResolvedValue([]);
@@ -97,6 +112,8 @@ describe('admin account package assignment', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.hasPin).toBe(true);
+    expect(response.body).not.toHaveProperty('email');
+    expect(response.body).not.toHaveProperty('phone');
     expect(response.body).not.toHaveProperty('key');
     expect(response.body.packages).toEqual(['sales', 'finance']);
     expect(response.body.permissions).toEqual([
@@ -205,10 +222,10 @@ describe('admin account package assignment', () => {
     expect(await verifyPassword('482619', String(mocks.d1.statements[0].values[0]))).toBe(true);
   });
 
-  it('reports PIN setup without exposing stored hashes in the accounts list', async () => {
-    mocks.prisma.adminKey.findMany.mockResolvedValue([{
-      id: 'admin-1',
-      email: 'sales@example.com',
+  it('paginates administrator accounts without exposing identity or PIN hashes', async () => {
+    const accounts = ['admin-1', 'admin-2'].map((id) => ({
+      id,
+      email: `${id}@example.com`,
       phone: '',
       passwordHash: '$2a$12$' + 'a'.repeat(53),
       department: 'Sales',
@@ -225,11 +242,104 @@ describe('admin account package assignment', () => {
       usedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
       revokedAt: null,
-    }]);
-    const response = await supertest(app).get('/admin/auth/accounts');
+    }));
+    mocks.prisma.adminKey.findMany.mockResolvedValueOnce(accounts).mockResolvedValueOnce([accounts[1]]);
+
+    const firstPage = await supertest(app).get('/admin/auth/accounts?limit=1');
+
+    expect(firstPage.status).toBe(200);
+    expect(firstPage.body.accounts[0]).toMatchObject({ id: 'admin-1', hasPin: true });
+    expect(firstPage.body.accounts[0]).not.toHaveProperty('email');
+    expect(firstPage.body.accounts[0]).not.toHaveProperty('phone');
+    expect(firstPage.body.accounts[0]).not.toHaveProperty('passwordHash');
+    expect(firstPage.body.nextCursor).toBe('admin-1');
+    expect(mocks.prisma.adminKey.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 2,
+    }));
+
+    const secondPage = await supertest(app).get('/admin/auth/accounts?limit=1&cursor=admin-1');
+
+    expect(secondPage.status).toBe(200);
+    expect(secondPage.body.accounts.map((account: { id: string }) => account.id)).toEqual(['admin-2']);
+    expect(secondPage.body.nextCursor).toBeNull();
+    expect(mocks.prisma.adminKey.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      cursor: { id: 'admin-1' },
+      skip: 1,
+      take: 2,
+    }));
+  });
+
+  it('lets a signed-in department administrator change their own PIN after verifying the current PIN', async () => {
+    const oldHash = await hashPassword('123456');
+    mocks.auth = { sub: 'admin:admin-1', email: 'sales@example.com' };
+    mocks.adminAccess = {
+      isSuperAdmin: false,
+      keyId: 'admin-1',
+      department: 'Sales',
+      packages: ['sales'],
+      permissions: ['analytics:read'],
+      canRecruit: false,
+      canMintKeys: false,
+      canAssignTasks: false,
+    };
+    mocks.prisma.adminKey.findUnique.mockResolvedValue({
+      id: 'admin-1',
+      email: 'sales@example.com',
+      passwordHash: oldHash,
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const response = await supertest(app)
+      .post('/admin/auth/change-pin')
+      .send({ currentPin: '123456', newPin: '482619' });
 
     expect(response.status).toBe(200);
-    expect(response.body.accounts[0]).toMatchObject({ email: 'sales@example.com', hasPin: true });
-    expect(response.body.accounts[0]).not.toHaveProperty('passwordHash');
+    expect(response.body).toEqual({ changed: true });
+    expect(mocks.d1.statements[0].sql).toContain('UPDATE admin_keys SET password_hash = ?');
+    expect(mocks.d1.statements[0].values[1]).toBe('admin-1');
+    expect(mocks.d1.statements[0].values).not.toContain('123456');
+    expect(mocks.d1.statements[0].values).not.toContain('482619');
+    expect(await verifyPassword('482619', String(mocks.d1.statements[0].values[0]))).toBe(true);
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'admin_pin_changed',
+      actorId: 'admin:admin-1',
+      outcome: 'success',
+    }));
+  });
+
+  it('rejects an incorrect current PIN without writing a new hash', async () => {
+    mocks.auth = { sub: 'admin:admin-1', email: 'sales@example.com' };
+    mocks.adminAccess = {
+      isSuperAdmin: false,
+      keyId: 'admin-1',
+      department: 'Sales',
+      packages: ['sales'],
+      permissions: ['analytics:read'],
+      canRecruit: false,
+      canMintKeys: false,
+      canAssignTasks: false,
+    };
+    mocks.prisma.adminKey.findUnique.mockResolvedValue({
+      id: 'admin-1',
+      email: 'sales@example.com',
+      passwordHash: await hashPassword('123456'),
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const response = await supertest(app)
+      .post('/admin/auth/change-pin')
+      .send({ currentPin: '654321', newPin: '482619' });
+
+    expect(response.status).toBe(401);
+    expect(response.body.code).toBe('INVALID_CURRENT_PIN');
+    expect(mocks.d1.batch).not.toHaveBeenCalled();
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'admin_pin_change_failure',
+      reason: 'invalid_current_pin',
+      outcome: 'failure',
+    }));
   });
 });

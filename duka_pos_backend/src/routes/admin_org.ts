@@ -5,6 +5,7 @@ import { parseBody } from '../lib/validation';
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { prepareAdminAudit } from '../lib/admin_audit_d1';
 import { systemAdminMiddleware } from '../middleware/auth';
+import { redactPiiText } from '../lib/pii_redaction';
 
 const router = Router();
 router.use(systemAdminMiddleware);
@@ -36,17 +37,36 @@ const createTaskSchema = z.object({
   dueAt: z.string().datetime().optional().nullable(),
 }).strict();
 const updateTaskSchema = z.object({ status: z.enum(['in_progress', 'blocked', 'done', 'cancelled']) }).strict();
+const adminListQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().max(500).default(100),
+  cursor: z.string().trim().min(1).max(120).optional(),
+}).strict();
 
 router.get('/tasks', asyncHandler(async (req: Request, res: Response) => {
+  const { limit, cursor } = parseBody(adminListQuerySchema, req.query);
   const access = (req as any).adminAccess;
   const reports = access.isSuperAdmin ? [] : await adminDescendants(access.keyId, access.department);
   const where = access.isSuperAdmin ? {} : { assigneeKeyId: { in: [access.keyId, ...reports] } };
-  const tasks = await prisma.adminTask.findMany({ where, include: { assignee: { select: { id: true, email: true, department: true, role: true, parentKeyId: true } } }, orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], take: 500 });
-  res.json({ tasks });
+  const found = await prisma.adminTask.findMany({
+    where,
+    include: { assignee: { select: { id: true, department: true, role: true, parentKeyId: true } } },
+    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+  });
+  const hasMore = found.length > limit;
+  const tasks = hasMore ? found.slice(0, limit) : found;
+  res.json({ tasks: tasks.map((task) => ({
+    ...task,
+    title: redactPiiText(task.title) ?? 'Task',
+    description: redactPiiText(task.description),
+  })), nextCursor: hasMore ? tasks[tasks.length - 1]?.id ?? null : null });
 }));
 
 router.post('/tasks', asyncHandler(async (req: Request, res: Response) => {
   const input = parseBody(createTaskSchema, req.body);
+  const title = redactPiiText(input.title) ?? 'Task';
+  const description = redactPiiText(input.description);
   const access = (req as any).adminAccess;
   const assignee = await prisma.adminKey.findUnique({ where: { id: input.assigneeKeyId } });
   if (!assignee || assignee.revokedAt || assignee.expiresAt <= new Date()) return res.status(404).json({ error: 'Active assignee not found' });
@@ -64,8 +84,8 @@ router.post('/tasks', asyncHandler(async (req: Request, res: Response) => {
       ) VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?)
     `).bind(
       taskId,
-      input.title,
-      input.description ?? null,
+      title,
+      description,
       assignee.department,
       req.auth?.sub ?? 'unknown',
       assignee.id,
@@ -84,8 +104,8 @@ router.post('/tasks', asyncHandler(async (req: Request, res: Response) => {
   if ((results[0]?.meta.changes ?? 0) !== 1) throw new Error('Administrator task could not be created');
   const task = {
     id: taskId,
-    title: input.title,
-    description: input.description ?? null,
+    title,
+    description,
     department: assignee.department,
     status: 'assigned',
     createdBy: req.auth?.sub ?? 'unknown',
@@ -95,7 +115,6 @@ router.post('/tasks', asyncHandler(async (req: Request, res: Response) => {
     updatedAt: now,
     assignee: {
       id: assignee.id,
-      email: assignee.email,
       department: assignee.department,
       role: assignee.role,
       parentKeyId: assignee.parentKeyId,
@@ -127,17 +146,30 @@ router.patch('/tasks/:taskId', asyncHandler(async (req: Request, res: Response) 
   if ((results[0]?.meta.changes ?? 0) !== 1) throw new Error('Administrator task could not be updated');
   const updated = await prisma.adminTask.findUnique({
     where: { id: task.id },
-    include: { assignee: { select: { id: true, email: true, department: true, role: true, parentKeyId: true } } },
+    include: { assignee: { select: { id: true, department: true, role: true, parentKeyId: true } } },
   });
   if (!updated) throw new Error('Updated administrator task could not be reloaded');
-  res.json({ task: updated });
+  res.json({ task: {
+    ...updated,
+    title: redactPiiText(updated.title) ?? 'Task',
+    description: redactPiiText(updated.description),
+  } });
 }));
 
 router.get('/reports', asyncHandler(async (req: Request, res: Response) => {
+  const { limit, cursor } = parseBody(adminListQuerySchema, req.query);
   const access = (req as any).adminAccess;
   const where = access.isSuperAdmin ? {} : { department: access.department, parentKeyId: access.keyId };
-  const reports = await prisma.adminKey.findMany({ where, select: { id: true, email: true, phone: true, department: true, role: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true, parentKeyId: true }, orderBy: { createdAt: 'desc' }, take: 500 });
-  res.json({ reports });
+  const found = await prisma.adminKey.findMany({
+    where,
+    select: { id: true, department: true, role: true, permissions: true, canRecruit: true, canMintKeys: true, canAssignTasks: true, createdBy: true, createdAt: true, usedAt: true, expiresAt: true, revokedAt: true, parentKeyId: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    take: limit + 1,
+  });
+  const hasMore = found.length > limit;
+  const reports = hasMore ? found.slice(0, limit) : found;
+  res.json({ reports, nextCursor: hasMore ? reports[reports.length - 1]?.id ?? null : null });
 }));
 
 export default router;

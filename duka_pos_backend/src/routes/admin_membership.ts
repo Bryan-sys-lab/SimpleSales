@@ -6,6 +6,7 @@ import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { prepareAdminAudit } from '../lib/admin_audit_d1';
 import { parseBody } from '../lib/validation';
 import { systemAdminMiddleware } from '../middleware/auth';
+import { redactPiiText } from '../lib/pii_redaction';
 
 const router = Router();
 router.use(systemAdminMiddleware);
@@ -29,25 +30,108 @@ const messageSchema = z.object({
   body: z.string().trim().min(1).max(2000),
 }).strict();
 
+const requestListQuerySchema = z.object({
+  cursor: z.string().trim().min(1).max(120).optional(),
+  limit: z.coerce.number().int().positive().max(100).default(50),
+  status: z.enum(['pending', 'offer_ready', 'negotiating', 'accepted', 'closed']).optional(),
+}).strict();
+
+const messageListQuerySchema = z.object({
+  cursor: z.string().trim().min(1).max(120).optional(),
+  limit: z.coerce.number().int().positive().max(100).default(50),
+}).strict();
+
 router.get('/requests', asyncHandler(async (req, res) => {
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-  const allowedStatuses = new Set(['pending', 'offer_ready', 'negotiating', 'accepted', 'closed']);
-  if (status && !allowedStatuses.has(status)) {
-    return res.status(400).json({ error: 'Unsupported membership request status' });
-  }
+  const query = parseBody(requestListQuerySchema, req.query);
   const requests = await prisma.membershipRequest.findMany({
-    where: status ? { status } : {},
+    where: query.status ? { status: query.status } : {},
     include: {
       tenant: { select: { id: true, shopName: true } },
       offers: { orderBy: { revision: 'desc' } },
-      messages: { orderBy: { createdAt: 'asc' }, take: 100 },
       agreement: true,
     },
-    orderBy: { updatedAt: 'desc' },
-    take: limit,
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: query.limit + 1,
   });
-  return res.json({ requests });
+  const hasMore = requests.length > query.limit;
+  const page = hasMore ? requests.slice(0, query.limit) : requests;
+  const safeText = (value: unknown): string | null =>
+    typeof value === 'string' ? redactPiiText(value) : null;
+  const safeTextList = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.map(safeText).filter((item): item is string => item !== null)
+      : [];
+  return res.json({
+    requests: page.map((request) => ({
+      id: request.id,
+      status: request.status,
+      features: safeTextList(request.features),
+      requirements: safeText(request.requirements) ?? '',
+      createdAt: request.createdAt.toISOString(),
+      tenant: {
+        id: request.tenant.id,
+        shopName: `Shop ${request.tenant.id}`,
+      },
+      offers: request.offers.map((offer) => ({
+        id: offer.id,
+        revision: offer.revision,
+        status: offer.status,
+        amountMinor: offer.amountMinor,
+        currency: offer.currency,
+        termMonths: offer.termMonths,
+        paymentArrangement: safeText(offer.paymentArrangement) ?? '',
+        renewalTerms: safeText(offer.renewalTerms) ?? '',
+        includedFeatures: safeTextList(offer.includedFeatures),
+        additionalConditions: safeText(offer.additionalConditions),
+        expiresAt: offer.expiresAt?.toISOString() ?? null,
+      })),
+      agreement: request.agreement
+        ? {
+            reference: safeText(request.agreement.reference) ?? '',
+            acceptedAt: request.agreement.acceptedAt.toISOString(),
+          }
+        : null,
+    })),
+    nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+  });
+}));
+
+router.get('/requests/:id/messages', asyncHandler(async (req, res) => {
+  const requestId = z.string().trim().min(1).max(120).parse(req.params.id);
+  const query = parseBody(messageListQuerySchema, req.query);
+  const request = await prisma.membershipRequest.findUnique({
+    where: { id: requestId },
+    select: { id: true },
+  });
+  if (!request) return res.status(404).json({ error: 'Membership request not found' });
+
+  if (query.cursor) {
+    const cursor = await prisma.membershipMessage.findFirst({
+      where: { id: query.cursor, requestId },
+      select: { id: true },
+    });
+    if (!cursor) return res.status(400).json({ error: 'Invalid membership message cursor' });
+  }
+
+  const messages = await prisma.membershipMessage.findMany({
+    where: { requestId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: query.limit + 1,
+    select: { id: true, senderType: true, body: true, createdAt: true },
+  });
+  const hasMore = messages.length > query.limit;
+  const page = (hasMore ? messages.slice(0, query.limit) : messages).reverse();
+  return res.json({
+    messages: page.map((message) => ({
+      id: message.id,
+      senderType: message.senderType,
+      body: redactPiiText(message.body),
+      createdAt: message.createdAt.toISOString(),
+    })),
+    nextCursor: hasMore ? page[0]?.id ?? null : null,
+  });
 }));
 
 router.post('/requests/:id/offers', asyncHandler(async (req: Request, res: Response) => {

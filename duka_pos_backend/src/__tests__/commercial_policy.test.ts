@@ -2,10 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { COMMERCIAL_POLICY } from '../lib/commercial_policy';
 
 describe('commercial intelligence policy boundary', () => {
-  it('is disclosed as a separate disabled purpose with an explicit allowlist', () => {
+  it('enables all six approved production scopes and keeps partner release gated', () => {
     expect(COMMERCIAL_POLICY.policyId).toBe('commercial-intelligence');
-    expect(COMMERCIAL_POLICY.collectionEnabled).toBe(false);
-    expect(COMMERCIAL_POLICY.status).toBe('disabled_pending_approval');
+    expect(COMMERCIAL_POLICY.collectionEnabled).toBe(true);
+    expect(COMMERCIAL_POLICY.status).toBe('approved_for_production');
+    expect(COMMERCIAL_POLICY.noticeVersion).toBe('commercial-notice-v2');
+    expect(COMMERCIAL_POLICY.enabledScopes).toEqual([
+      'business_activity',
+      'product_demand',
+      'availability',
+      'procurement_patterns',
+      'operating_cost_bands',
+      'digitisation_metrics',
+    ]);
+    expect(COMMERCIAL_POLICY.partnerReleaseEnabled).toBe(false);
     expect(COMMERCIAL_POLICY.allowlist).toContain('business_profile');
     expect(COMMERCIAL_POLICY.allowlist).toContain('gross_revenue_minor_aggregate');
     expect(COMMERCIAL_POLICY.allowlist).not.toContain('customer_name');

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
 import { prisma } from '../lib/prisma';
 import { buildPartnerProductCell, PartnerProductKind } from '../lib/partner_products';
+import { COMMERCIAL_POLICY } from '../lib/commercial_policy';
 
 const router = Router();
 const products = new Set<PartnerProductKind>([
@@ -12,6 +13,9 @@ const products = new Set<PartnerProductKind>([
 ]);
 
 router.get('/data-products/:productId', asyncHandler(async (req, res) => {
+  if (!COMMERCIAL_POLICY.partnerReleaseEnabled) {
+    return res.status(423).json({ error: 'Commercial partner release is disabled by production policy' });
+  }
   const productId = String(req.params.productId);
   const snapshotId = typeof req.query.snapshotId === 'string' ? req.query.snapshotId : '';
   if (!products.has(productId as PartnerProductKind) || !snapshotId) {

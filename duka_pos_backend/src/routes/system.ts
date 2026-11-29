@@ -26,11 +26,23 @@ router.get('/users', asyncHandler(async (_req: Request, res) => {
     const page = await prisma.profile.findMany({
       where: { deletedAt: null },
       ...(cursor ? { cursor, skip: 1 } : {}),
-      select: { id: true, name: true, role: true, active: true, createdAt: true, user: { select: { email: true } }, tenant: { select: { id: true, shopName: true } } },
+      select: {
+        id: true,
+        role: true,
+        active: true,
+        createdAt: true,
+        tenant: { select: { id: true, shopName: true, createdAt: true } },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: userDirectoryPageSize,
     });
-    users.push(...page);
+    users.push(...page.map((profile) => ({
+      id: profile.id,
+      role: profile.role,
+      active: profile.active,
+      createdAt: profile.createdAt,
+      tenant: profile.tenant,
+    })));
     if (page.length < userDirectoryPageSize) break;
     cursor = { id: page[page.length - 1].id };
   }
@@ -53,7 +65,7 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
           refresh_token_hash = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_hash END,
           refresh_token_previous_hash = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_previous_hash END
       WHERE id = ? AND deleted_at IS NULL
-      RETURNING id, tenant_id, name, role, active
+      RETURNING id, tenant_id, role, active
     `).bind(
       input.active ?? null,
       input.role ?? null,
@@ -83,7 +95,6 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
     !isRecord(updated) ||
     typeof updated.id !== 'string' ||
     typeof updated.tenant_id !== 'string' ||
-    typeof updated.name !== 'string' ||
     typeof updated.role !== 'string' ||
     (typeof updated.active !== 'boolean' && typeof updated.active !== 'number')
   ) {
@@ -93,7 +104,6 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
     user: {
       id: updated.id,
       tenantId: updated.tenant_id,
-      name: updated.name,
       role: updated.role,
       active: updated.active === true || updated.active === 1,
     },

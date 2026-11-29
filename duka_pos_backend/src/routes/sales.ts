@@ -140,9 +140,10 @@ async function applySale(
   statements.push(db.prepare(`
     INSERT INTO sales (
       id, tenant_id, local_id, device_id, staff_id, staff_name, buyer_name,
-      buyer_tin, payment_method, payment_reference, total, profit, created_at
+      buyer_tin, payment_method, payment_reference, total, profit,
+      pool_allocations_json, created_at
     )
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ${saleGate}
   `).bind(
     saleId,
@@ -157,6 +158,7 @@ async function applySale(
     input.paymentReference ?? null,
     major(input.total),
     major(input.profit),
+    JSON.stringify(input.poolAllocations ?? []),
     new Date(input.createdAt).toISOString(),
   ));
 

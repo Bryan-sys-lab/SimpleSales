@@ -276,12 +276,21 @@ export const systemAdminMiddleware = async (req: express.Request, res: express.R
 
   const method = req.method.toUpperCase();
   const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
+  const selfServiceProfilePath =
+    ((method === 'GET' || method === 'PATCH') && path === '/admin/profile') ||
+    (method === 'POST' && (
+      path === '/admin/profile/photo/upload-url' ||
+      path === '/admin/profile/photo/confirm'
+    )) ||
+    (method === 'DELETE' && path === '/admin/profile/photo');
   // The signed-in caller may read their own access descriptor so the UI can
   // hide screens and controls they cannot use.
   if (
+    selfServiceProfilePath ||
     (method === 'GET' && path === '/admin/auth/session') ||
     (method === 'POST' && path === '/admin/auth/refresh') ||
-    (method === 'POST' && path === '/admin/auth/ws-ticket')
+    (method === 'POST' && path === '/admin/auth/ws-ticket') ||
+    (method === 'POST' && path === '/admin/auth/change-pin')
   ) return next();
   const permission = adminPermissionFor(method, path);
   if (!permission || !permissions.includes(permission)) return res.status(403).json({ error: 'Administrator permission required', permission, requestId: req.requestId });
@@ -305,7 +314,7 @@ export function adminPermissionFor(method: string, path: string): string | null 
   if (/\/commercial\/(?:ledger|aggregate-preview|quality)/.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
   if (/\/commercial\//.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
   if (/\/audit/.test(path)) return 'audit:read';
-  if (/\/analytics|\/churn|\/financials|\/sales|\/products|\/expenses|\/laybys|\/exchanges|\/tax-compliance/.test(path)) return 'analytics:read';
+  if (/\/analytics|\/churn|\/financials|\/sales|\/products|\/expenses|\/laybys|\/exchanges|\/tax-compliance|\/operational-ledger/.test(path)) return 'analytics:read';
   if (/\/billing\/provider(?:\/|$)/.test(path)) return method === 'GET' ? 'configuration:read' : 'configuration:manage';
   if (/\/billing(?:\/|$)/.test(path)) return method === 'GET' ? 'configuration:read' : 'billing:manage';
   if (/\/tax-rules|\/commercial-policy|\/announcement/.test(path)) return method === 'GET' ? 'configuration:read' : 'configuration:manage';

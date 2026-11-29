@@ -146,6 +146,43 @@ describe('offline sale conflict boundary', () => {
     expect(mocks.d1.statements[1].sql).toContain('changes() = 2');
   });
 
+  it('stores the pool recovery and profit allocation with the sale', async () => {
+    mocks.d1.saleChanges = 1;
+    mocks.d1.stockChanges = 1;
+    const withPoolAllocation = {
+      ...sale,
+      poolAllocations: [{
+        poolUuid: 'pool-1',
+        amountMinor: 800,
+        proceedsMinor: 1000,
+        recoveryMinor: 800,
+        profitMinor: 200,
+        quantityMicrounits: 1_000_000,
+        lineAllocations: [{
+          saleItemLocalId: 23,
+          amountMinor: 800,
+          proceedsMinor: 1000,
+          recoveryMinor: 800,
+          profitMinor: 200,
+          quantityMicrounits: 1_000_000,
+          poolQuantityMicrounits: 0,
+        }],
+      }],
+    };
+
+    const response = await supertest(app)
+      .post('/sales/sync')
+      .send({ sales: [withPoolAllocation] });
+
+    expect(response.status).toBe(200);
+    const saleInsert = mocks.d1.statements.find((statement) =>
+      statement.sql.includes('INSERT INTO sales'));
+    expect(saleInsert?.sql).toContain('pool_allocations_json');
+    expect(JSON.parse(String(saleInsert?.values[12]))).toEqual(
+      withPoolAllocation.poolAllocations,
+    );
+  });
+
   it('accepts a sale conflict and resolves it in the same D1 batch', async () => {
     mocks.d1.saleChanges = 1;
     mocks.d1.stockChanges = 1;

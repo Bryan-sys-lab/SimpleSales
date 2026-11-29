@@ -9,4 +9,8 @@ describe('admin billing permission scopes', () => {
     expect(adminPermissionFor('GET', '/admin/billing/shop-options')).toBe('configuration:read');
     expect(adminPermissionFor('PATCH', '/admin/billing/provider')).toBe('configuration:manage');
   });
+
+  it('scopes the operational ledger to analytics readers', () => {
+    expect(adminPermissionFor('GET', '/admin/operational-ledger')).toBe('analytics:read');
+  });
 });

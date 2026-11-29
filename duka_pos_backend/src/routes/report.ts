@@ -222,6 +222,7 @@ router.get('/sales/:saleId', requireRole('admin', 'manager', 'cashier'), asyncHa
     paymentReference: sale.paymentReference,
     total: toMinor(sale.total),
     profit: toMinor(sale.profit),
+    poolAllocations: JSON.parse(sale.poolAllocationsJson),
     buyerName: sale.buyerName,
     buyerTin: sale.buyerTin,
     items: sale.items.map((item) => ({
