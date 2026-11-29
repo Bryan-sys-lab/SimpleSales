@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout, useAdminAccess } from '@/components/layout';
 import { EmptyState } from '@/components/empty-state';
@@ -8,6 +8,7 @@ import { DataTable } from '@/components/data-table';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
 type Subscription = { tenantId: string; status: string; priceMinor: number | null; discountPercent: number; currency: string; billingInterval: string; currentPeriodEnd: string | null; tenant?: { id: string; shopName: string; ownerProfileLinked: boolean } };
+type BillingTenant = { id: string; shopName: string; createdAt: string };
 type Voucher = { id: string; codePrefix: string; tenantId: string | null; voucherType: 'access' | 'discount'; durationMonths: number; discountPercent: number; expiresAt: string | null; redeemedAt: string | null; revokedAt: string | null; pausedAt: string | null; deletedAt: string | null; autoIssued: boolean };
 type Payment = { id: string; tenantId: string; amountMinor: number; durationMonths: number; status: string; providerStatus: string | null; createdAt: string; tenant?: { shopName: string; subscription?: { currency: string } | null } };
 type ChannelRegistration = { tenantId: string | null; channelType: string; status: string; channelId: number | null; createdAt: string; updatedAt: string };
@@ -32,6 +33,20 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The request could not be completed.';
 }
 
+function filterTenantOptions(tenants: BillingTenant[], search: string, selectedId: string): BillingTenant[] {
+  const query = search.trim().toLocaleLowerCase();
+  const matches = query
+    ? tenants.filter((tenant) => `${tenant.shopName} ${tenant.id}`.toLocaleLowerCase().includes(query))
+    : tenants;
+  const matchingIds = new Set(matches.map((tenant) => tenant.id));
+  if (selectedId) matchingIds.add(selectedId);
+  return tenants.filter((tenant) => matchingIds.has(tenant.id));
+}
+
+function tenantOptionLabel(tenant: BillingTenant): string {
+  return `${tenant.shopName} · ${new Date(tenant.createdAt).toLocaleDateString()}`;
+}
+
 export default function BillingPage() {
   const { access, can } = useAdminAccess();
   const canManageBilling = can('billing:manage');
@@ -45,7 +60,9 @@ export default function BillingPage() {
   const [nextChannelOffset, setNextChannelOffset] = useState<number | null>(null);
   const [loadingMorePayments, setLoadingMorePayments] = useState(false);
   const [loadingMoreRegistrations, setLoadingMoreRegistrations] = useState(false);
-  const [tenants, setTenants] = useState<{ id: string; shopName: string }[]>([]);
+  const [tenants, setTenants] = useState<BillingTenant[]>([]);
+  const [subscriptionTenantSearch, setSubscriptionTenantSearch] = useState('');
+  const [voucherTenantSearch, setVoucherTenantSearch] = useState('');
   const [tenantId, setTenantId] = useState('');
   const [price, setPrice] = useState('');
   const [billingInterval, setBillingInterval] = useState('monthly');
@@ -73,7 +90,7 @@ export default function BillingPage() {
     const [s, v, t, pay, provider, registrationResult] = await Promise.all([
       fetchJson<{ subscriptions: Subscription[] }>('/api/admin/billing/subscriptions'),
       fetchJson<{ vouchers: Voucher[] }>('/api/admin/billing/vouchers'),
-      fetchJson<{ tenants: { id: string; shopName: string }[] }>('/api/admin/billing/shop-options'),
+      fetchJson<{ tenants: BillingTenant[] }>('/api/admin/billing/shop-options'),
       fetchJson<{ payments: Payment[]; nextCursor: string | null }>('/api/admin/billing/payments?limit=50'),
       providerRequest,
       channelRegistrationsRequest,
@@ -90,6 +107,14 @@ export default function BillingPage() {
       setAccountNumber(provider.provider.accountNumber ?? '');
     }
   }, [canReadProvider]);
+  const subscriptionTenantOptions = useMemo(
+    () => filterTenantOptions(tenants, subscriptionTenantSearch, tenantId),
+    [tenants, subscriptionTenantSearch, tenantId],
+  );
+  const voucherTenantOptions = useMemo(
+    () => filterTenantOptions(tenants, voucherTenantSearch, voucherTarget),
+    [tenants, voucherTenantSearch, voucherTarget],
+  );
   const loadMorePayments = useCallback(async () => {
     if (!nextPaymentCursor || loadingMorePayments) return;
     setLoadingMorePayments(true);
@@ -187,6 +212,24 @@ export default function BillingPage() {
                 <p className="mt-1 text-sm text-base-600">Choose a verified shop to set its price and access period.</p>
               </div>
               <div>
+                <search className="mb-3 block space-y-1">
+                  <label className="label" htmlFor="subscription-tenant-search">Find a shop by name or ID</label>
+                  <input
+                    id="subscription-tenant-search"
+                    name="subscriptionTenantSearch"
+                    type="search"
+                    className="input min-h-11"
+                    value={subscriptionTenantSearch}
+                    onChange={(event) => setSubscriptionTenantSearch(event.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="subscription-tenant-search-help"
+                  />
+                  <p id="subscription-tenant-search-help" className="text-xs text-base-500">
+                    Tenant options are ordered newest first.
+                  </p>
+                </search>
                 <label className="label" htmlFor="subscription-tenant">Shop</label>
                 <select id="subscription-tenant" name="tenantId" className="input" required value={tenantId} onChange={e => {
                   const selectedTenantId = e.target.value;
@@ -198,7 +241,8 @@ export default function BillingPage() {
                   setEnd(existing?.currentPeriodEnd?.slice(0, 10) ?? '');
                 }}>
                   <option value="">Select verified tenant…</option>
-                  {tenants.map((t) => <option key={t.id} value={t.id}>{t.shopName}</option>)}
+                  {subscriptionTenantOptions.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenantOptionLabel(tenant)}</option>)}
+                  {subscriptionTenantOptions.length === 0 && <option value="" disabled>No matching shops</option>}
                 </select>
               </div>
               <label className="block space-y-1 text-sm">
@@ -226,13 +270,32 @@ export default function BillingPage() {
                 <h2 className="font-semibold">Generate voucher</h2>
                 <p className="mt-1 text-sm text-base-600">Issue a one-time claim code for access or a checkout discount.</p>
               </div>
-              <label className="block space-y-1 text-sm">
-                <span>Shop (optional if you enter an email)</span>
-                <select className="input" name="voucherTenantId" value={voucherTarget} onChange={e => setVoucherTarget(e.target.value)}>
+              <div className="space-y-1 text-sm">
+                <label className="label" htmlFor="voucher-tenant">Shop (optional if you enter an email)</label>
+                <search className="block space-y-1">
+                  <label className="label" htmlFor="voucher-tenant-search">Find a shop by name or ID</label>
+                  <input
+                    id="voucher-tenant-search"
+                    name="voucherTenantSearch"
+                    type="search"
+                    className="input min-h-11"
+                    value={voucherTenantSearch}
+                    onChange={(event) => setVoucherTenantSearch(event.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="voucher-tenant-search-help"
+                  />
+                  <p id="voucher-tenant-search-help" className="text-xs text-base-500">
+                    Tenant options are ordered newest first.
+                  </p>
+                </search>
+                <select id="voucher-tenant" className="input" name="voucherTenantId" value={voucherTarget} onChange={e => setVoucherTarget(e.target.value)}>
                   <option value="">Choose a shop</option>
-                  {tenants.map((t) => <option key={t.id} value={t.id}>{t.shopName}</option>)}
+                  {voucherTenantOptions.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenantOptionLabel(tenant)}</option>)}
+                  {voucherTenantOptions.length === 0 && <option value="" disabled>No matching shops</option>}
                 </select>
-              </label>
+              </div>
               <label className="block space-y-1 text-sm">
                 <span>Recipient email {voucherTarget ? '(optional)' : ''}</span>
                 <input className="input" name="voucherEmail" type="email" autoComplete="email" value={voucherEmail} onChange={e => setVoucherEmail(e.target.value)} required={!voucherTarget} />

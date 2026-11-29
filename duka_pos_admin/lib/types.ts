@@ -1,6 +1,7 @@
 export type Tenant = {
   id: string;
   shopName: string;
+  ownerProfilePhotoUrl?: string | null;
   createdAt: string;
   deletedAt: string | null;
   _count?: { profiles: number; sales: number };

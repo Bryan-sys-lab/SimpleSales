@@ -15,6 +15,7 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
   { href: '/sales', label: 'Sales', icon: 'sales' },
   { href: '/sessions', label: 'Sessions', icon: 'sessions' },
   { href: '/telemetry', label: 'App telemetry', icon: 'sessions' },
+  { href: '/sync-health', label: 'Sync health', icon: 'operational' },
   { href: '/diagnostics', label: 'Device diagnostics', icon: 'diagnostics' },
   { href: '/tenants', label: 'Tenants', icon: 'tenants' },
   { href: '/users', label: 'Shop users', icon: 'sessions' },
@@ -44,7 +45,7 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
 const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: 'Overview', hrefs: ['/dashboard', '/churn', '/sales'] },
   { label: 'Shops', hrefs: ['/tenants', '/users', '/products'] },
-  { label: 'Operations', hrefs: ['/laybys', '/exchanges', '/operational-ledger', '/sessions', '/telemetry', '/diagnostics'] },
+  { label: 'Operations', hrefs: ['/laybys', '/exchanges', '/operational-ledger', '/sessions', '/telemetry', '/sync-health', '/diagnostics'] },
   { label: 'People & access', hrefs: ['/admins', '/profile', '/security', '/tasks', '/billing', '/membership'] },
   { label: 'Finance & tax', hrefs: ['/financials', '/expenses', '/tax-rules', '/tax-compliance'] },
   { label: 'Commercial insights', hrefs: ['/commercial-policy', '/data-intelligence', '/commercial-ledger', '/commercial-quality'] },
@@ -54,6 +55,7 @@ const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
 const MOBILE_PRIMARY = ['/dashboard', '/tenants', '/admins', '/tasks'];
 const NAV_SCOPE: Record<string, string> = {
   '/dashboard':'analytics:read','/churn':'analytics:read','/sales':'analytics:read','/sessions':'sessions:read','/telemetry':'sessions:read',
+  '/sync-health':'analytics:read',
   '/tenants':'tenants:read','/users':'users:read','/admins':'keys:read','/tasks':'tasks:read','/products':'analytics:read',
   '/laybys':'analytics:read','/exchanges':'analytics:read','/operational-ledger':'analytics:read','/tax-compliance':'analytics:read','/tax-rules':'configuration:read',
   '/billing':'configuration:read','/financials':'analytics:read','/expenses':'analytics:read',

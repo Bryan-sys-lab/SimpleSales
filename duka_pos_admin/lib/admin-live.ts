@@ -19,6 +19,7 @@ export type AdminLiveResource =
   | 'products'
   | 'sales'
   | 'sessions'
+  | 'sync-health'
   | 'support'
   | 'tax-compliance'
   | 'tax-rules'
@@ -50,6 +51,7 @@ const RESOURCE_VALUES: Record<string, true> = {
   products: true,
   sales: true,
   sessions: true,
+  'sync-health': true,
   support: true,
   'tax-compliance': true,
   'tax-rules': true,

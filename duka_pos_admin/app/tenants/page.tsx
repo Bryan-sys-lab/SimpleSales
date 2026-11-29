@@ -5,6 +5,7 @@ import { fetchJson } from '@/lib/api';
 import { Tenant } from '@/lib/types';
 import { ShellLayout, useAdminAccess } from '@/components/layout';
 import { DataTable } from '@/components/data-table';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import Link from 'next/link';
 import { showToast } from '@/lib/toast';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
@@ -148,7 +149,14 @@ export default function TenantsPage() {
           onLoadMore={loadMore}
           loadMoreLabel="Load more tenants"
           renderCell={(row, key) => {
-            if (key === 'shopName') return <span className="text-base-900">{row.shopName}</span>;
+            if (key === 'shopName') {
+              return (
+                <div className="flex items-center gap-3">
+                  <ProfileAvatar photoUrl={row.ownerProfilePhotoUrl} label={`${row.shopName} owner`} size="small" />
+                  <span className="text-base-900">{row.shopName}</span>
+                </div>
+              );
+            }
             if (key === 'status') return row.deletedAt
               ? <span className="badge badge-high">Archived {new Date(row.deletedAt).toLocaleDateString()}</span>
               : <span className="badge badge-none">Active</span>;

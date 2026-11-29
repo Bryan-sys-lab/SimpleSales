@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout, useAdminAccess } from '@/components/layout';
 import { DataTable } from '@/components/data-table';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 import { showToast } from '@/lib/toast';
 
@@ -12,6 +13,7 @@ type ShopUser = {
   role: string;
   active: boolean;
   createdAt: string;
+  photoUrl: string | null;
   tenant: { id: string; shopName: string; createdAt: string };
 };
 
@@ -19,6 +21,7 @@ type AccountProfile = {
   id: string;
   role: string;
   active: boolean;
+  photoUrl: string | null;
   tenant: { id: string; shopName: string };
 };
 
@@ -145,6 +148,7 @@ export default function UsersPage() {
               { key: 'account', label: 'Account reference' },
               { key: 'verification', label: 'Email verification' },
               { key: 'shops', label: 'Linked shops' },
+              { key: 'profilePhotos', label: 'User profile photos' },
               { key: 'profileCount', label: 'Linked profiles', sortable: true },
               { key: 'activeProfiles', label: 'Active profiles', sortable: true },
               { key: 'createdAt', label: 'Account created', sortable: true },
@@ -159,6 +163,23 @@ export default function UsersPage() {
               if (key === 'shops') {
                 const shopNames = [...new Set(account.profiles.map((profile) => profile.tenant.shopName))];
                 return <span>{shopNames.length > 0 ? shopNames.join(', ') : 'No shop profiles'}</span>;
+              }
+              if (key === 'profilePhotos') {
+                return account.profiles.length > 0
+                  ? (
+                    <div className="flex items-center gap-2">
+                      {account.profiles.slice(0, 4).map((profile) => (
+                        <ProfileAvatar
+                          key={profile.id}
+                          photoUrl={profile.photoUrl}
+                          label={`${profile.role} profile for ${profile.tenant.shopName}`}
+                          size="small"
+                        />
+                      ))}
+                      {account.profiles.length > 4 && <span className="text-xs text-base-600">+{account.profiles.length - 4} more</span>}
+                    </div>
+                  )
+                  : <span className="text-base-500">No profile photos</span>;
               }
               if (key === 'profileCount') return <span>{account.profiles.length}</span>;
               if (key === 'activeProfiles') {
@@ -193,10 +214,13 @@ export default function UsersPage() {
           renderCell={(shop, key) => {
             if (key === 'owner') {
               return (
-                <span className="font-medium">
-                  {shop.owner ? 'Owner profile linked' : 'Owner not linked'}
-                  <small className="block text-base-500">Contact details hidden</small>
-                </span>
+                <div className="flex items-center gap-3">
+                  <ProfileAvatar photoUrl={shop.owner?.photoUrl} label={`${shop.shopName} owner`} size="small" />
+                  <span className="font-medium">
+                    {shop.owner ? 'Owner profile linked' : 'Owner not linked'}
+                    <small className="block text-base-500">Contact details hidden</small>
+                  </span>
+                </div>
               );
             }
             if (key === 'shopName') return <span>{shop.shopName}</span>;
@@ -225,14 +249,15 @@ export default function UsersPage() {
                 const isOwner = profile.id === selectedShop.owner?.id;
                 return (
                   <li key={profile.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div className="min-w-0">
-                      <p className="font-medium text-base-900">{isOwner ? 'Owner profile' : `${profile.role} profile`}</p>
-                      <p className="text-sm text-base-500">
-                        Profile details are minimized; access controls remain available.
-                      </p>
-                      <span className={`mt-2 inline-flex badge ${profile.active ? 'badge-none' : 'badge-high'}`}>
-                        {profile.active ? 'Active' : 'Suspended'}
-                      </span>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ProfileAvatar photoUrl={profile.photoUrl} label={`${isOwner ? 'Owner' : profile.role} for ${selectedShop.shopName}`} />
+                      <div className="min-w-0">
+                        <p className="font-medium text-base-900">{isOwner ? 'Owner profile' : `${profile.role} profile`}</p>
+                        <p className="text-sm text-base-500">Profile details are minimized; access controls remain available.</p>
+                        <span className={`mt-2 inline-flex badge ${profile.active ? 'badge-none' : 'badge-high'}`}>
+                          {profile.active ? 'Active' : 'Suspended'}
+                        </span>
+                      </div>
                     </div>
                     {canManageUsers && (
                       <div className="flex flex-wrap items-center gap-2">

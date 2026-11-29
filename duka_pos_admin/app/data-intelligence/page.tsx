@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout } from '@/components/layout';
 import { DataTable } from '@/components/data-table';
+import { AccessibleBarChart } from '@/components/accessible-bar-chart';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
 type Meta = {
@@ -14,13 +15,24 @@ type Meta = {
   reporting_timezone: string;
   dictionary_version: string;
   schema_version: string;
+  currency?: string | null;
   freshness: string;
   coverage: { numerator: number; denominator: number; ratio: number | null; state: string };
   warnings: string[];
 };
 
-type ScopeMetricValue = string | number | null | Array<Record<string, string | number | null>>;
+type ScopeMetricValue = string | number | boolean | null | Array<Record<string, string | number | null>>;
 type ScopeSummary = Record<string, ScopeMetricValue>;
+type DatasetReference = {
+  snapshot_id: string;
+  period_start_utc: string;
+  period_end_utc: string;
+  schema_version: string;
+  normalized_version: string;
+  source_contribution_count: number;
+  contributing_businesses: number;
+  artifact_state: 'reference_only';
+};
 
 const commercialScopes = [
   'business_activity',
@@ -31,14 +43,15 @@ const commercialScopes = [
   'digitisation_metrics',
 ] as const;
 
-function formatScopeMetric(key: string, value: string | number | null): string {
+function formatScopeMetric(key: string, value: string | number | null, currency = 'KES'): string {
   if (value === null) return 'No observations';
   if (key === 'amount_band' && typeof value === 'string') {
+    const formatMinor = (minor: number) => formatScopeMetric('amount_minor', minor, currency);
     const bands: Record<string, string> = {
-      under_50000_minor: 'Under KES 500',
-      '50000_to_199999_minor': 'KES 500 to 1,999.99',
-      '200000_to_999999_minor': 'KES 2,000 to 9,999.99',
-      '1000000_or_more_minor': 'KES 10,000 or more',
+      under_50000_minor: `Under ${formatMinor(50000)}`,
+      '50000_to_199999_minor': `${formatMinor(50000)} to ${formatMinor(199999)}`,
+      '200000_to_999999_minor': `${formatMinor(200000)} to ${formatMinor(999999)}`,
+      '1000000_or_more_minor': `${formatMinor(1000000)} or more`,
     };
     return bands[value] ?? value.replaceAll('_', ' ');
   }
@@ -47,7 +60,10 @@ function formatScopeMetric(key: string, value: string | number | null): string {
     return `${(value * 100).toFixed(1)}%`;
   }
   if (key.endsWith('_minor')) {
-    return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES' }).format(value / 100);
+    if (/^[A-Z]{3}$/.test(currency)) {
+      return new Intl.NumberFormat('en-KE', { style: 'currency', currency }).format(value / 100);
+    }
+    return `${value.toLocaleString()} minor units`;
   }
   return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2);
 }
@@ -79,8 +95,9 @@ type PrivacyCursors = { backups: string | null; receiptLinks: string | null; del
 
 export default function DataIntelligencePage() {
   const [overview, setOverview] = useState<Record<string, number | string | null> | null>(null);
-  const [datasets, setDatasets] = useState<Array<Record<string, string>>>([]);
+  const [datasets, setDatasets] = useState<DatasetReference[]>([]);
   const [scopeSummaries, setScopeSummaries] = useState<Record<string, ScopeSummary>>({});
+  const [scopeSummaryState, setScopeSummaryState] = useState<'no_data' | 'suppressed' | 'available'>('no_data');
   const [meta, setMeta] = useState<Meta | null>(null);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [policy, setPolicy] = useState<CommercialPolicySummary | null>(null);
@@ -98,15 +115,17 @@ export default function DataIntelligencePage() {
         fetchJson<{
           data: Record<string, number | string | null>;
           scope_summaries: Record<string, ScopeSummary>;
+          scope_summary_state: 'no_data' | 'suppressed' | 'available';
           meta: Meta;
         }>('/api/admin/commercial/data-intelligence/overview'),
-        fetchJson<{ data: Array<Record<string, string>>; meta: Meta }>('/api/admin/commercial/data-intelligence/datasets'),
+        fetchJson<{ data: DatasetReference[]; meta: Meta }>('/api/admin/commercial/data-intelligence/datasets'),
         fetchJson<{ partners: Partner[] }>('/api/admin/commercial/partners'),
         fetchJson<{ policy: CommercialPolicySummary }>('/api/admin/commercial/policy'),
         fetchJson<PrivacyRecords & { nextCursors: PrivacyCursors }>('/api/admin/privacy-records?limit=100'),
       ]);
       setOverview(overviewResponse.data);
       setScopeSummaries(overviewResponse.scope_summaries);
+      setScopeSummaryState(overviewResponse.scope_summary_state);
       setDatasets(datasetsResponse.data);
       setMeta(overviewResponse.meta);
       setPartners(partnerResponse.partners);
@@ -180,13 +199,24 @@ export default function DataIntelligencePage() {
       setLoadingMoreDeliveries((current) => ({ ...current, [partnerId]: false }));
     }
   };
+  const scopeChartData = commercialScopes
+    .filter((scope) => scopeSummaries[scope]?.suppressed !== true &&
+      typeof scopeSummaries[scope]?.contribution_count === 'number')
+    .map((scope) => ({
+      label: formatScopeLabel(scope),
+      value: Number(scopeSummaries[scope].contribution_count ?? 0),
+    }));
+  const datasetChartData = datasets.map((dataset) => ({
+    label: dataset.snapshot_id.length > 18 ? `…${dataset.snapshot_id.slice(-18)}` : dataset.snapshot_id,
+    value: dataset.contributing_businesses,
+  }));
 
   return (
     <ShellLayout>
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-base-900">Data Intelligence</h1>
-          <p className="text-sm text-base-500">Backend-authoritative overview, pipeline coverage and dataset snapshots.</p>
+          <p className="text-sm text-base-500">Backend-authoritative coverage, quality and snapshot-reference observability.</p>
         </div>
         {policy && !policy.collectionEnabled && (
           <section className="card border-amber-200 bg-amber-50 p-5" aria-label="Commercial collection policy" role="status">
@@ -219,28 +249,54 @@ export default function DataIntelligencePage() {
                 </section>
               ))}
             </div>
+            <section className="grid gap-4 xl:grid-cols-2" aria-label="Commercial dataset coverage charts">
+              {scopeSummaryState === 'available' && (
+                <AccessibleBarChart
+                  title="Contributing shops by intelligence scope"
+                  description="Distinct eligible shops in the current aggregate view. This is coverage, not a financial eligibility score."
+                  data={scopeChartData}
+                />
+              )}
+              {datasetChartData.length > 0 && (
+                <AccessibleBarChart
+                  title="Shops represented in snapshot references"
+                  description="These IDs are source references only; no immutable dataset artifacts are published."
+                  data={datasetChartData}
+                />
+              )}
+            </section>
             <section className="card space-y-4 p-5" aria-labelledby="commercial-scopes-heading">
               <div>
                 <h2 id="commercial-scopes-heading" className="text-sm font-semibold text-base-900">Commercial intelligence scopes</h2>
                 <p className="text-xs text-base-500">Backend aggregates only; shop, staff, customer, supplier, product-name, receipt and free-text data are not displayed.</p>
               </div>
+              {scopeSummaryState !== 'available' && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                  {scopeSummaryState === 'suppressed'
+                    ? 'Scope aggregates are withheld until at least 10 distinct contributing shops and 100 transactions are available.'
+                    : 'No eligible commercial contributions are available for this period.'}
+                </p>
+              )}
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {commercialScopes.map((scope) => {
                   const summary = scopeSummaries[scope];
                   const groups = summary && Array.isArray(summary.groups) ? summary.groups : [];
                   const totals = summary
-                    ? Object.entries(summary).filter(([key, value]) => key !== 'groups' && !Array.isArray(value))
+                    ? Object.entries(summary).filter(([key, value]) => key !== 'groups' && key !== 'suppressed' && !Array.isArray(value))
                     : [];
                   return (
                     <article key={scope} className="rounded-md border border-base-200 p-4">
                       <h3 className="text-sm font-semibold text-base-900">{scope.replaceAll('_', ' ')}</h3>
+                      {summary?.suppressed === true && (
+                        <p className="mt-2 text-xs font-medium text-amber-800">Metrics withheld by disclosure thresholds.</p>
+                      )}
                       <dl className="mt-3 space-y-2 text-xs">
                         {totals.map(([key, value]) => (
                           <div key={key} className="flex items-start justify-between gap-3">
                             <dt className="text-base-500">{formatScopeLabel(key)}</dt>
                             <dd className="text-right font-medium text-base-800">
                               {typeof value === 'string' || typeof value === 'number' || value === null
-                                ? formatScopeMetric(key, value)
+                                ? formatScopeMetric(key, value, meta.currency ?? '')
                                 : '—'}
                             </dd>
                           </div>
@@ -252,14 +308,14 @@ export default function DataIntelligencePage() {
                               <li key={`${scope}-${index}`} className="text-xs text-base-700">
                                 {Object.entries(group).map(([key, value]) => (
                                   <span key={key} className="mr-2">
-                                    <span className="text-base-500">{formatScopeLabel(key)}:</span> {formatScopeMetric(key, value)}
+                                    <span className="text-base-500">{formatScopeLabel(key)}:</span> {formatScopeMetric(key, value, meta.currency ?? '')}
                                   </span>
                                 ))}
                               </li>
                             ))}
                           </ul>
                         : <p className="mt-3 border-t border-base-100 pt-3 text-xs text-base-500">
-                            {summary ? 'No grouped observations for this period.' : 'The backend did not return this scope.'}
+                            {summary ? 'No grouped observations met disclosure thresholds for this period.' : 'No aggregate is available for this scope.'}
                           </p>}
                     </article>
                   );
@@ -272,16 +328,26 @@ export default function DataIntelligencePage() {
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-base-700">{meta.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
               </section>
             )}
-            <section className="card p-5" aria-label="Dataset snapshots">
-              <h2 className="text-sm font-semibold text-base-900">Dataset snapshots</h2>
+            <section className="card p-5" aria-label="Dataset snapshot references">
+              <h2 className="text-sm font-semibold text-base-900">Snapshot references</h2>
+              <p className="mt-1 text-xs text-base-500">
+                Contribution metadata may reference a snapshot ID, but the system has no immutable publication pipeline. These references are not published datasets.
+              </p>
               {datasets.length === 0
-                ? <p className="mt-2 text-sm text-base-500">No published dataset snapshots are registered.</p>
+                ? <p className="mt-2 text-sm text-base-500">No eligible snapshot references are registered.</p>
                 : <div className="mt-3 space-y-2">{datasets.map((dataset) => (
                     <div key={dataset.snapshot_id} className="rounded-md border border-base-200 p-3 text-sm text-base-700">
-                      {dataset.snapshot_id} · {dataset.period_start_utc} → {dataset.period_end_utc} · {dataset.publish_status}
+                      <p className="break-all font-mono text-xs">{dataset.snapshot_id}</p>
+                      <p className="mt-1">{dataset.period_start_utc} → {dataset.period_end_utc}</p>
+                      <p className="mt-1 text-xs text-base-500">
+                        {dataset.contributing_businesses} distinct shops · {dataset.source_contribution_count} source rows · {dataset.schema_version} · {dataset.normalized_version} · reference only
+                      </p>
                     </div>
                   ))}</div>}
             </section>
+            <p className="text-xs text-base-500">
+              Commercial coverage and data-quality charts are operational summaries only. They are not validated loan, insurance, creditworthiness or underwriting decisions.
+            </p>
             <section className="card space-y-3 p-5" aria-labelledby="cloud-backups-heading">
               <div>
                 <h2 id="cloud-backups-heading" className="text-sm font-semibold text-base-900">Cloud backup records</h2>

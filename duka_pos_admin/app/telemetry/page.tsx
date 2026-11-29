@@ -5,6 +5,7 @@ import { fetchJson } from '@/lib/api';
 import { ShellLayout } from '@/components/layout';
 import { DataTable } from '@/components/data-table';
 import { EmptyState } from '@/components/empty-state';
+import { AccessibleBarChart } from '@/components/accessible-bar-chart';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
 type TelemetryEvent = {
@@ -74,6 +75,14 @@ export default function TelemetryPage() {
     setFilters(empty);
     setAppliedFilters(empty);
   }
+  const eventTypeCounts = new Map<string, number>();
+  for (const event of events) {
+    eventTypeCounts.set(event.name, (eventTypeCounts.get(event.name) ?? 0) + 1);
+  }
+  const eventTypeChart = [...eventTypeCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([name, value]) => ({ label: name.replaceAll('_', ' '), value }));
 
   return (
     <ShellLayout>
@@ -111,6 +120,12 @@ export default function TelemetryPage() {
             <button type="button" className="button-secondary min-h-10" onClick={() => void load()}>Refresh</button>
           </div>
         </section>
+
+        <AccessibleBarChart
+          title="Received events by type"
+          description="Top event types among the currently loaded sanitized events; the chart updates as more pages load."
+          data={eventTypeChart}
+        />
 
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

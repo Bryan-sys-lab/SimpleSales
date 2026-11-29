@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { TelemetrySession } from '@/lib/types';
 import { ShellLayout } from '@/components/layout';
+import { AccessibleBarChart } from '@/components/accessible-bar-chart';
 import { DataTable } from '@/components/data-table';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 import { EmptyState } from '@/components/empty-state';
@@ -70,6 +71,22 @@ export default function SessionsPage() {
       setReplayLoadingMore(false);
     }
   }
+  const sessionChartData = [...data]
+    .sort((a, b) => b.eventCount - a.eventCount)
+    .slice(0, 8)
+    .map((session, index) => ({
+      label: `${index + 1}. ${session.tenant?.shopName ?? 'Unassigned shop'}`,
+      value: session.eventCount,
+    }));
+  const replayEventCounts = new Map<string, number>();
+  for (const event of selected?.events ?? []) {
+    replayEventCounts.set(event.name, (replayEventCounts.get(event.name) ?? 0) + 1);
+  }
+  const replayChartData = [...replayEventCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([name, value]) => ({ label: name.replaceAll('_', ' '), value }));
+
   return <ShellLayout><div className="space-y-6">
     <header><p className="text-sm font-semibold text-accent-800">Security and activity</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">App activity sessions</h1><p className="mt-1 max-w-3xl text-sm text-base-600">These activity sessions are inferred from telemetry grouped by access-token ID; they are not a complete sign-in/logout history. By default, activity covers the last 30 days; choose an earlier From date to include older events. Devices must be online and authenticated for events to reach the server. Browse individual events in <Link className="font-medium text-accent-800 underline" href="/telemetry">App telemetry</Link>. No form contents, PINs, or customer details are included.</p></header>
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
@@ -77,6 +94,11 @@ export default function SessionsPage() {
       <label className="label" htmlFor="sessions-from">Activity from</label>
       <input id="sessions-from" name="from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="input" />
     </div>
+    <AccessibleBarChart
+      title="Activity by session"
+      description="Top eight sessions by received event count in the currently loaded results."
+      data={sessionChartData}
+    />
     <section className="card space-y-3 p-5" aria-labelledby="authenticated-sessions-heading">
       <div>
         <h2 id="authenticated-sessions-heading" className="text-sm font-semibold text-base-900">Authenticated app sessions</h2>
@@ -127,6 +149,13 @@ export default function SessionsPage() {
     </div>}
     {replayLoading&&<div className="card p-5 text-sm text-base-600">Loading activity replay…</div>}
     {selected&&<section className="card overflow-hidden" aria-live="polite"><div className="flex flex-wrap items-start justify-between gap-3 border-b border-base-200 p-4 sm:p-5"><div><p className="text-xs font-semibold uppercase tracking-wide text-accent-800">Activity replay</p><h2 className="mt-1 text-lg font-semibold">{selected.tenant?.shopName??'Shop session'}</h2><p className="mt-1 font-mono text-xs text-base-500">Device {selected.deviceId??'unknown'}</p></div><button className="button-secondary min-h-10" onClick={()=>setSelected(null)}>Close replay</button></div>
+      <div className="p-4 sm:p-5">
+        <AccessibleBarChart
+          title="Replay events by type"
+          description="Event counts in the loaded replay; this is activity telemetry, not a complete user-action recording."
+          data={replayChartData}
+        />
+      </div>
       <ol className="divide-y divide-base-100">{selected.events.map((event,index)=><li key={event.id} className="flex gap-4 p-4 sm:px-5"><span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${event.kind?'bg-red-100 text-red-900':'bg-accent-100 text-accent-900'}`}>{index+1}</span><div className="min-w-0 flex-1"><p className={`font-medium ${event.kind?'text-red-800':'text-base-900'}`}>{event.name.replaceAll('_',' ')}</p>{event.message&&<p className="mt-1 break-words text-sm text-base-800">{event.message}</p>}<p className="mt-0.5 text-sm text-base-600">{event.route??'App activity'}{event.action?` · ${event.action}`:''}{event.actorName?` · ${event.actorName}`:''}</p>{event.diagnosticId&&<a className="mt-2 inline-block min-h-10 py-2 text-sm font-medium text-accent-800 underline" href="/diagnostics">Open device diagnostics</a>}</div><time className="shrink-0 text-right text-xs text-base-500">{new Date(event.at).toLocaleString()}</time></li>)}</ol>
       {selected.events.length===0&&<EmptyState message="No replay events available for this session." />}
       {selected.nextOffset!==null&&<div className="flex justify-center p-4"><button type="button" className="button-secondary min-h-10" disabled={replayLoadingMore} onClick={() => void loadMoreReplay()}>{replayLoadingMore?'Loading…':'Load more replay events'}</button></div>}

@@ -122,6 +122,16 @@
   .brand-loading-name {
     animation: brand-name-pulse 1.8s ease-in-out infinite;
   }
+  .chart-bar-fill {
+    transform-origin: left center;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .chart-bar-fill { animation: chart-bar-reveal 500ms var(--ease-out) both; }
+  }
+  @keyframes chart-bar-reveal {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
   @keyframes brand-name-pulse {
     0%, 100% { opacity: 0.72; }
     50% { opacity: 1; text-shadow: 0 0 14px rgb(22 214 111 / 0.28); }

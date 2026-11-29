@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchJson } from '@/lib/api';
 import { ShellLayout } from '@/components/layout';
+import { AccessibleBarChart } from '@/components/accessible-bar-chart';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
 type QualityReport = {
@@ -72,6 +73,25 @@ export default function CommercialQualityPage() {
               <Metric label="Freshness" value={report.freshness.status} detail={report.freshness.ageDays == null ? 'No eligible period' : `Numerator 0 · denominator ${report.freshness.thresholdDays} days · ${report.freshness.ageDays} days old`} />
               <Metric label="Suppressed cohorts" value={report.suppression.suppressedCohortCount} detail={`Numerator suppressed ${report.suppression.suppressedCohortCount} · denominator ${report.suppression.cohortCount} · ${report.suppression.publishableCohortCount} publishable`} />
             </div>
+            <section className="grid gap-4 xl:grid-cols-2" aria-label="Commercial data quality charts">
+              <AccessibleBarChart
+                title="Contribution coverage"
+                description="Eligible rows grouped by reported source-coverage state."
+                data={[
+                  { label: 'Complete', value: report.coverage.complete },
+                  { label: 'Partial', value: report.coverage.partial },
+                  { label: 'Unknown', value: report.coverage.unknown },
+                ]}
+              />
+              <AccessibleBarChart
+                title="Disclosure readiness"
+                description="Cohorts are only publishable after the distinct-shop and transaction thresholds pass."
+                data={[
+                  { label: 'Suppressed cohorts', value: report.suppression.suppressedCohortCount },
+                  { label: 'Threshold-qualified cohorts', value: report.suppression.publishableCohortCount },
+                ]}
+              />
+            </section>
             <section className="card p-5" aria-label="Canonical quality states">
               <h2 className="text-sm font-semibold text-base-900">Canonical quality states</h2>
               <div className="mt-3 flex flex-wrap gap-2">

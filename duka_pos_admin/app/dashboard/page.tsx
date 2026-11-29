@@ -171,6 +171,23 @@ export default function DashboardPage() {
                       <span className="mt-2 truncate text-[9px] text-base-500">{bucket.label}</span>}
                   </div>)}
                 </div> : <p className="text-sm text-base-500">Loading event trend…</p>}
+                {telemetry && (
+                  <details className="mt-4 border-t border-base-100 pt-3">
+                    <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-accent-800">View trend as a table</summary>
+                    <div className="table-wrap mt-2">
+                      <table className="table min-w-[20rem]">
+                        <caption className="sr-only">App event volume by {range === '24h' ? 'hour' : 'day'}</caption>
+                        <thead><tr><th scope="col" className="text-left">Period</th><th scope="col" className="text-right">Events</th></tr></thead>
+                        <tbody>{trendBuckets.map((bucket) => (
+                          <tr key={bucket.label}>
+                            <th scope="row" className="text-left font-medium">{bucket.label}</th>
+                            <td className="text-right tabular-nums">{bucket.count.toLocaleString()}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </details>
+                )}
               </div>}
               {canReadTelemetry && <div className="card p-5">
                 <h3 className="mb-4 text-sm font-semibold">Top event types</h3>
