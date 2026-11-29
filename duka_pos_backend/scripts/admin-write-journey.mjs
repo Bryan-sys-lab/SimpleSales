@@ -65,15 +65,10 @@ if (typeof wsTicketBody.ticket !== 'string' || wsTicketBody.expiresIn !== 30) {
 const usersResponse = await request('/api/admin/users');
 if (!usersResponse.ok) throw new Error(`Admin user list returned ${usersResponse.status}`);
 const users = (await usersResponse.json()).users;
-const testUser = users.find((user) =>
-  user.profiles?.some((profile) =>
-    profile.tenant?.shopName?.startsWith('CI Auth '),
-  ),
-);
-const testProfile = testUser?.profiles?.find((profile) =>
+const testProfile = users.flatMap((user) => user.profiles ?? []).find((profile) =>
   profile.tenant?.shopName?.startsWith('CI Auth '),
 );
-if (!testUser?.email || !testProfile?.tenant?.id) {
+if (!testProfile?.tenant?.id) {
   throw new Error('The auth staging journey did not leave a test tenant for admin write checks');
 }
 const tenantId = testProfile.tenant.id;
