@@ -49,23 +49,29 @@ export default function UsersPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [profileLoadError, setProfileLoadError] = useState('');
+  const [accountLoadError, setAccountLoadError] = useState('');
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [profiles, accountDirectory] = await Promise.all([
-        fetchJson<{ users: ShopUser[] }>('/api/system/users'),
-        fetchJson<{ users: Account[] }>('/api/admin/users'),
-      ]);
-      setUsers(profiles.users);
-      setAccounts(accountDirectory.users);
-      setError('');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Failed to load users');
-    } finally {
-      setLoading(false);
+    const [profiles, accountDirectory] = await Promise.allSettled([
+      fetchJson<{ users: ShopUser[] }>('/api/system/users'),
+      fetchJson<{ users: Account[] }>('/api/admin/users'),
+    ]);
+    if (profiles.status === 'fulfilled') {
+      setUsers(profiles.value.users);
+      setProfileLoadError('');
+    } else {
+      setProfileLoadError(profiles.reason instanceof Error ? profiles.reason.message : 'Failed to load shop profiles');
     }
+    if (accountDirectory.status === 'fulfilled') {
+      setAccounts(accountDirectory.value.users);
+      setAccountLoadError('');
+    } else {
+      setAccountLoadError(accountDirectory.reason instanceof Error ? accountDirectory.reason.message : 'Failed to load registered accounts');
+    }
+    setLoading(false);
   }, []);
   useAdminLiveRefresh(load, ['users']);
 
@@ -142,6 +148,7 @@ export default function UsersPage() {
             <h2 id="account-directory-heading" className="text-lg font-semibold">Registered accounts</h2>
             <p className="text-sm text-base-600">Email addresses are not shown. Suspended and not-yet-provisioned accounts remain visible.</p>
           </div>
+          {accountLoadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Could not load registered accounts: {accountLoadError}</p>}
           <DataTable
             caption="Registered account records"
             columns={[
@@ -191,7 +198,7 @@ export default function UsersPage() {
               if (key === 'createdAt') return <span>{new Date(account.createdAt).toLocaleDateString()}</span>;
               return null;
             }}
-            emptyMessage={loading ? 'Loading registered accounts…' : 'No registered accounts'}
+            emptyMessage={loading ? 'Loading registered accounts…' : accountLoadError ? 'Registered accounts could not be loaded' : 'No registered accounts'}
           />
         </section>
         <section className="space-y-3" aria-labelledby="shop-users-heading">
@@ -199,6 +206,7 @@ export default function UsersPage() {
             <h2 id="shop-users-heading" className="text-lg font-semibold">Shop profiles</h2>
             <p className="text-sm text-base-600">Shops are listed once; tap a row to see the owner and staff together. Access controls remain per profile.</p>
           </div>
+        {profileLoadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Could not load shop profiles: {profileLoadError}</p>}
         <DataTable
           caption="Shop user records"
           columns={[
@@ -229,7 +237,7 @@ export default function UsersPage() {
             if (key === 'createdAt') return <span>{new Date(shop.createdAt).toLocaleDateString()}</span>;
             return null;
           }}
-          emptyMessage={loading ? 'Loading shop users…' : 'No users'}
+          emptyMessage={loading ? 'Loading shop users…' : profileLoadError ? 'Shop profiles could not be loaded' : 'No users'}
         />
         </section>
 
