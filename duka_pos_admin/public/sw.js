@@ -1,6 +1,5 @@
-const CACHE = 'simpleranalytics-v3';
+const CACHE = 'simpleranalytics-v4';
 const PRECACHE = [
-  '/',
   '/manifest.webmanifest',
   '/icon.svg',
   '/simpler-analytics-mark.webp',
@@ -9,7 +8,11 @@ const PRECACHE = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {}));
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)).catch((error) => {
+      console.error('Unable to cache public Admin app assets.', error);
+    }),
+  );
   self.skipWaiting();
 });
 
@@ -27,6 +30,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (req.mode === 'navigate' || url.pathname.startsWith('/api/')) return;
+  if (!url.pathname.startsWith('/_next/static/') && !PRECACHE.includes(url.pathname)) return;
   event.respondWith(
     caches.match(req).then((cached) => {
       const network = fetch(req)

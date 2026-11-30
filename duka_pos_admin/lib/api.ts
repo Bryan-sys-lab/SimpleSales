@@ -69,7 +69,8 @@ function successMessage(path: string, method: string): string {
   if (/\/billing\/subscriptions\/[^/]+$/.test(route)) return 'Subscription terms saved.';
   if (/\/billing\/vouchers\/[^/]+\/(?:pause|resume|revoke|delete)$/.test(route)) return 'Voucher updated.';
   if (/\/billing\/vouchers$/.test(route)) return 'Voucher created and emailed.';
-  if (/\/billing\/provider$/.test(route)) return 'Payment destination saved.';
+  if (/\/billing\/provider$/.test(route) && method === 'POST') return 'Payment method added.';
+  if (/\/billing\/provider$/.test(route)) return 'Active payment method updated.';
   if (/\/auth\/keys\/mint$/.test(route)) return 'Administrator key created.';
   if (/\/auth\/keys\/[^/]+$/.test(route)) return 'Administrator access updated.';
   if (method === 'DELETE') return 'Deleted successfully.';

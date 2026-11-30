@@ -12,6 +12,8 @@ type BillingTenant = { id: string; shopName: string; createdAt: string };
 type Voucher = { id: string; codePrefix: string; tenantId: string | null; voucherType: 'access' | 'discount'; durationMonths: number; discountPercent: number; expiresAt: string | null; redeemedAt: string | null; revokedAt: string | null; pausedAt: string | null; deletedAt: string | null; autoIssued: boolean };
 type Payment = { id: string; tenantId: string; amountMinor: number; durationMonths: number; status: string; providerStatus: string | null; createdAt: string; tenant?: { shopName: string; subscription?: { currency: string } | null } };
 type ChannelRegistration = { tenantId: string | null; channelType: string; status: string; channelId: number | null; createdAt: string; updatedAt: string };
+type PlatformPaymentMethod = { id: string; label: string; channelType: string; channelId: number; shortCode: string; accountNumber: string | null };
+type BillingProviderResponse = { provider: PlatformPaymentMethod | null; paymentMethods: PlatformPaymentMethod[]; selectedPaymentMethodId: string | null };
 
 function getVoucherStatus(voucher: Voucher): string {
   if (voucher.deletedAt) return 'Deleted';
@@ -51,7 +53,7 @@ export default function BillingPage() {
   const { access, can } = useAdminAccess();
   const canManageBilling = can('billing:manage');
   const canReadProvider = can('configuration:read');
-  const canManageProvider = can('configuration:manage');
+  const canManageProvider = access?.role === 'super_admin';
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -76,13 +78,17 @@ export default function BillingPage() {
   const [newCode, setNewCode] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [paymentMethods, setPaymentMethods] = useState<PlatformPaymentMethod[]>([]);
+  const [activePaymentMethodId, setActivePaymentMethodId] = useState('');
+  const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState('');
+  const [paymentMethodLabel, setPaymentMethodLabel] = useState('');
   const [channelType, setChannelType] = useState('till');
   const [shortCode, setShortCode] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
 
   const load = useCallback(async () => {
     const providerRequest = canReadProvider
-      ? fetchJson<{ provider: { channelType?: string; shortCode?: string; accountNumber?: string } }>('/api/admin/billing/provider')
+      ? fetchJson<BillingProviderResponse>('/api/admin/billing/provider')
       : Promise.resolve(null);
     const channelRegistrationsRequest = canReadProvider
       ? fetchJson<{ registrations: ChannelRegistration[]; nextOffset: number | null }>('/api/admin/billing/channel-registrations?limit=100&offset=0')
@@ -102,9 +108,10 @@ export default function BillingPage() {
     setChannelRegistrations(registrationResult.registrations);
     setNextChannelOffset(registrationResult.nextOffset);
     if (provider) {
-      setChannelType(provider.provider.channelType ?? 'till');
-      setShortCode(provider.provider.shortCode ?? '');
-      setAccountNumber(provider.provider.accountNumber ?? '');
+      const selectedId = provider.selectedPaymentMethodId ?? '';
+      setPaymentMethods(provider.paymentMethods);
+      setActivePaymentMethodId(selectedId);
+      setSelectedPaymentMethodId(selectedId);
     }
   }, [canReadProvider]);
   const subscriptionTenantOptions = useMemo(
@@ -172,11 +179,43 @@ export default function BillingPage() {
       setError(getErrorMessage(cause));
     }
   }
-  async function saveProvider(event: FormEvent) {
+  async function addPaymentMethod(event: FormEvent) {
     event.preventDefault(); setMessage(null); setError(null);
     try {
-      await fetchJson('/api/admin/billing/provider', { method: 'PATCH', body: JSON.stringify({ channelType, shortCode, accountNumber: accountNumber || undefined }) });
-      setMessage('PayHero collection destination saved.');
+      const response = await fetchJson<BillingProviderResponse>('/api/admin/billing/provider', {
+        method: 'POST',
+        body: JSON.stringify({
+          channelType,
+          shortCode,
+          accountNumber: accountNumber || undefined,
+          label: paymentMethodLabel.trim() || undefined,
+        }),
+      });
+      setPaymentMethods(response.paymentMethods);
+      const selectedId = response.selectedPaymentMethodId ?? '';
+      setActivePaymentMethodId(selectedId);
+      setSelectedPaymentMethodId(selectedId);
+      setPaymentMethodLabel('');
+      setShortCode('');
+      setAccountNumber('');
+      setMessage('Payment method added.');
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    }
+  }
+  async function selectPaymentMethod(event: FormEvent) {
+    event.preventDefault(); setMessage(null); setError(null);
+    if (!selectedPaymentMethodId) return;
+    try {
+      const response = await fetchJson<BillingProviderResponse>('/api/admin/billing/provider', {
+        method: 'PATCH',
+        body: JSON.stringify({ paymentMethodId: selectedPaymentMethodId }),
+      });
+      setPaymentMethods(response.paymentMethods);
+      const selectedId = response.selectedPaymentMethodId ?? '';
+      setActivePaymentMethodId(selectedId);
+      setSelectedPaymentMethodId(selectedId);
+      setMessage('Active subscription payment method updated.');
     } catch (cause) {
       setError(getErrorMessage(cause));
     }
@@ -322,28 +361,58 @@ export default function BillingPage() {
             </form>
           </>}
           {!canManageBilling && <section className="card p-5 text-sm text-base-600" role="status">Your account can view billing records but cannot change subscription terms or manage vouchers.</section>}
-          {canManageProvider && <form onSubmit={saveProvider} className="card space-y-4 p-4 sm:p-5">
+          {canManageProvider && <section className="card space-y-5 p-4 sm:p-5">
             <div>
-              <h2 className="font-semibold">PayHero destination</h2>
-              <p className="mt-1 text-sm text-base-600">Choose where payment collections should be sent.</p>
+              <h2 className="font-semibold">Subscription payment methods</h2>
+              <p className="mt-1 text-sm text-base-600">Manage platform-wide checkout destinations. Added methods stay available here; only a super admin can add one or change the active method.</p>
             </div>
-            <label className="block space-y-1 text-sm">
-              <span>Destination type</span>
-              <select className="input" name="channelType" value={channelType} onChange={e => setChannelType(e.target.value)}>
-                <option value="till">Till</option><option value="paybill">Paybill</option><option value="bank">Bank</option>
-              </select>
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span>{channelType === 'bank' ? 'Bank short code' : 'Till / Paybill short code'}</span>
-              <input className="input" name="shortCode" required value={shortCode} onChange={e => setShortCode(e.target.value)} />
-            </label>
-            {channelType === 'bank' && <label className="block space-y-1 text-sm">
-              <span>Bank account number</span>
-              <input className="input" name="accountNumber" required value={accountNumber} onChange={e => setAccountNumber(e.target.value)} />
-            </label>}
-            <button className="button-primary w-full sm:w-auto" type="submit">Save PayHero destination</button>
-            <p className="text-sm text-base-600">The backend registers this destination with PayHero using its server-side credentials.</p>
-          </form>}
+            <form onSubmit={selectPaymentMethod} className="space-y-3">
+              <label className="block space-y-1 text-sm" htmlFor="active-payment-method">
+                <span>Active subscription payment method</span>
+                <select
+                  id="active-payment-method"
+                  className="input"
+                  value={selectedPaymentMethodId}
+                  onChange={event => setSelectedPaymentMethodId(event.target.value)}
+                  disabled={paymentMethods.length === 0}
+                >
+                  {paymentMethods.length === 0
+                    ? <option value="">No payment methods configured</option>
+                    : paymentMethods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}
+                </select>
+              </label>
+              <button
+                className="button-primary w-full sm:w-auto"
+                type="submit"
+                disabled={!selectedPaymentMethodId || selectedPaymentMethodId === activePaymentMethodId}
+              >
+                Use selected payment method
+              </button>
+            </form>
+            <form onSubmit={addPaymentMethod} className="space-y-4 border-t border-base-200 pt-5">
+              <h3 className="font-semibold">Add a payment method</h3>
+              <label className="block space-y-1 text-sm">
+                <span>Display name (optional)</span>
+                <input className="input" name="paymentMethodLabel" maxLength={120} value={paymentMethodLabel} onChange={event => setPaymentMethodLabel(event.target.value)} />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span>Destination type</span>
+                <select className="input" name="channelType" value={channelType} onChange={event => setChannelType(event.target.value)}>
+                  <option value="till">Till</option><option value="paybill">Paybill</option><option value="bank">Bank</option>
+                </select>
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span>{channelType === 'bank' ? 'Bank short code' : 'Till / Paybill short code'}</span>
+                <input className="input" name="shortCode" required value={shortCode} onChange={event => setShortCode(event.target.value)} />
+              </label>
+              {channelType === 'bank' && <label className="block space-y-1 text-sm">
+                <span>Bank account number</span>
+                <input className="input" name="accountNumber" required value={accountNumber} onChange={event => setAccountNumber(event.target.value)} />
+              </label>}
+              <button className="button-primary w-full sm:w-auto" type="submit">Add payment method</button>
+              <p className="text-sm text-base-600">The backend registers destinations with PayHero using its server-side credentials.</p>
+            </form>
+          </section>}
         </div>
         {canReadProvider && <section className="card space-y-3 p-5" aria-labelledby="channel-registrations-heading">
           <div>

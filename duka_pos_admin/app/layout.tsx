@@ -4,6 +4,7 @@ import { AppProviders } from '@/components/app-providers';
 import { ThemeProvider } from '@/components/theme-provider';
 import { ServiceWorkerRegistrar } from '@/components/sw-registrar';
 import { ToastProvider } from '@/components/toast-provider';
+import { InstallAppPrompt } from '@/components/install-app-prompt';
 
 export const metadata: Metadata = {
   title: 'SimplerAnalytics',
@@ -40,7 +41,15 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="font-sans" data-scroll-behavior="smooth">
-      <body className="antialiased"><ThemeProvider><ToastProvider><AppProviders>{children}</AppProviders></ToastProvider></ThemeProvider><ServiceWorkerRegistrar /></body>
+      <body className="antialiased">
+        <ThemeProvider>
+          <ToastProvider>
+            <AppProviders>{children}</AppProviders>
+            <InstallAppPrompt />
+          </ToastProvider>
+        </ThemeProvider>
+        <ServiceWorkerRegistrar />
+      </body>
     </html>
   );
 }
