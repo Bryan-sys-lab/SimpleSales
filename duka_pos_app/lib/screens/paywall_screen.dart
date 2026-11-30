@@ -13,6 +13,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_shapes.dart';
 import '../theme/app_spacing.dart';
 import '../ui/components/surface.dart';
+import '../ui/brand/simple_pos_mark.dart';
 
 class PaywallScreen extends StatefulWidget {
   const PaywallScreen({
@@ -500,11 +501,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
           padding: EdgeInsets.all(spacing.xs),
           child: ClipRRect(
             borderRadius: shapes.cardRadius,
-            child: Image.asset(
-              'assets/branding/simple_sales_s_mark.png',
-              width: spacing.spacious,
-              height: spacing.spacious,
-              fit: BoxFit.cover,
+            child: SimplePosMark(
+              size: spacing.spacious,
+              decorative: true,
             ),
           ),
         ),

@@ -104,21 +104,23 @@ void main() {
         reason: 'setup must not compete with the daily action');
   });
 
-  testWidgets('the supplied safe mark is used consistently',
+  testWidgets('the chooser lockup uses vector artwork',
       (WidgetTester tester) async {
-    // The in-app mark and launcher now share the supplied SimpleSales safe
-    // artwork. This prevents the old geometric mark from drifting from the
-    // approved green brand icon.
     await pumpChooser(tester);
 
-    expect(find.byType(SimplePosMark), findsOneWidget);
-
-    final bool hasSafeMark = tester.widgetList<Image>(find.byType(Image)).any(
-      (Image image) =>
-          (image.image as AssetImage?)?.assetName ==
-          'assets/branding/simple_sales_s_mark.png',
+    final Finder mark = find.descendant(
+      of: find.byType(SimpleSalesLockup),
+      matching: find.byType(SimplePosMark),
     );
-    expect(hasSafeMark, isTrue);
+    expect(mark, findsOneWidget);
+    expect(
+      find.descendant(of: mark, matching: find.byType(CustomPaint)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: mark, matching: find.byType(Image)),
+      findsNothing,
+    );
   });
 
   testWidgets('a shop that is already set up says so',

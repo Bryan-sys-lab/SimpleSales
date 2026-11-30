@@ -828,7 +828,11 @@ class DrinksAnalyticsScreen extends StatelessWidget {
         SizedBox(height: spacing.lg),
         if (!hasSales)
           Padding(
-            padding: EdgeInsetsDirectional.only(bottom: spacing.md),
+            padding: EdgeInsetsDirectional.only(
+              start: spacing.md,
+              end: spacing.md,
+              bottom: spacing.md,
+            ),
             child: Text(
               l10n.analyticsNothingTaken,
               style: AppTypography.of(context)
@@ -984,36 +988,44 @@ class AnalyticsScaffold extends StatelessWidget {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsetsDirectional.only(
-            start: spacing.md,
-            end: spacing.md,
             top: spacing.md,
             bottom: spacing.xl + bottomInset,
           ),
           children: <Widget>[
-            // The screen names itself on the canvas: a large left-aligned title
-            // under the shell's brand bar, not a coloured app bar that spends
-            // the app's only accent on chrome.
-            ScreenTitle(
-              title: title ?? AppLocalizations.of(context).navAnalytics,
-              // The range filter lives beside the title, not on its own row.
-              trailing: RangeBar(range: range, onChanged: onRangeChanged),
-              // The list already insets its content by `md`; the title's own
-              // default inset would push it off the gutter the cards sit on.
-              padding: EdgeInsetsDirectional.only(bottom: spacing.md),
+            Padding(
+              padding: EdgeInsetsDirectional.symmetric(horizontal: spacing.md),
+              child: ScreenTitle(
+                title: title ?? AppLocalizations.of(context).navAnalytics,
+                // The range filter lives beside the title, not on its own row.
+                trailing: RangeBar(range: range, onChanged: onRangeChanged),
+                padding: EdgeInsetsDirectional.only(bottom: spacing.md),
+              ),
             ),
             if (showPortfolioLink && onOpenPortfolio != null) ...<Widget>[
               SizedBox(height: spacing.md),
-              SettingsNavRow(
-                icon: Icons.insights_outlined,
-                title: AppLocalizations.of(context).portfolioOpenAction,
-                onTap: onOpenPortfolio,
+              Padding(
+                padding:
+                    EdgeInsetsDirectional.symmetric(horizontal: spacing.md),
+                child: SettingsNavRow(
+                  icon: Icons.insights_outlined,
+                  title: AppLocalizations.of(context).portfolioOpenAction,
+                  onTap: onOpenPortfolio,
+                ),
               ),
             ],
             SizedBox(height: spacing.lg),
             if (loading)
-              const SkeletonList(itemCount: 4)
+              Padding(
+                padding:
+                    EdgeInsetsDirectional.symmetric(horizontal: spacing.md),
+                child: const SkeletonList(itemCount: 4),
+              )
             else if (errorMessage != null)
-              AnalyticsError(message: errorMessage!, onRetry: onRetry)
+              Padding(
+                padding:
+                    EdgeInsetsDirectional.symmetric(horizontal: spacing.md),
+                child: AnalyticsError(message: errorMessage!, onRetry: onRetry),
+              )
             else
               ...(children ??
                   standardAnalyticsSections(

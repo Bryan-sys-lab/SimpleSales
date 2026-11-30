@@ -8,8 +8,8 @@
 // worth KNOWING about.
 //
 // So they are a strip: one line, under the app bar, on every screen, that
-// says the thing that is wrong and nothing when nothing is. It never blocks,
-// and it never asks.
+// reports server reachability or the most important outstanding issue. It
+// never blocks, and it never asks.
 //
 // ## WHY IT IS ONE LINE
 //
@@ -25,14 +25,14 @@
 // cashier is on the SELL screen, and a till that cannot reach the server is
 // exactly where the owner needs to know.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../services/account_deletion_service.dart';
-import '../../services/app_state.dart';
 import '../../services/excel_service.dart';
-import '../../services/live_channel_service.dart';
+import '../../services/identity_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/typography.dart';
@@ -47,13 +47,13 @@ enum TillStatus {
   /// The backup is overdue.
   backupOverdue,
 
-  /// The live channel is not connected.
+  /// The backend health endpoint cannot be reached.
   offline,
 
-  /// The live channel is trying to connect.
+  /// The backend health check is still running.
   connecting,
 
-  /// The live channel is connected and syncing.
+  /// The backend health endpoint can be reached.
   online,
 }
 
@@ -65,20 +65,62 @@ class TillStatusBar extends StatefulWidget {
   State<TillStatusBar> createState() => _TillStatusBarState();
 }
 
-class _TillStatusBarState extends State<TillStatusBar> {
+class _TillStatusBarState extends State<TillStatusBar>
+    with WidgetsBindingObserver {
+  static const Duration _connectionCheckInterval = Duration(seconds: 30);
+
   /// Whether the backup is overdue. Null until the check answers.
   bool? _backupOverdue;
 
   /// Whether a remote account deletion is still pending.
   bool _deletionPending = false;
 
+  /// Whether the backend is reachable. Null until the health check answers.
+  bool? _serverReachable;
+  Timer? _connectionCheckTimer;
+  bool _checkingConnection = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _check();
+    _refreshConnection();
+    _startConnectionChecks();
   }
 
-  /// Reads the two facts that are not already in the widget tree.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshConnection();
+      _startConnectionChecks();
+    } else {
+      _connectionCheckTimer?.cancel();
+      _connectionCheckTimer = null;
+    }
+  }
+
+  void _startConnectionChecks() {
+    _connectionCheckTimer?.cancel();
+    _connectionCheckTimer =
+        Timer.periodic(_connectionCheckInterval, (_) => _refreshConnection());
+  }
+
+  Future<void> _refreshConnection() async {
+    if (_checkingConnection) return;
+    _checkingConnection = true;
+    try {
+      final bool reachable = await IdentityService.isOnline();
+      if (!mounted) return;
+      if (_serverReachable != reachable) {
+        setState(() => _serverReachable = reachable);
+      }
+    } finally {
+      _checkingConnection = false;
+    }
+  }
+
+  /// Reads the backup and account-deletion facts not already in the widget tree.
   ///
   /// Held here rather than handed to a `FutureBuilder`: a builder is given a
   /// new future on every build and starts over, so the check would repeat on
@@ -94,38 +136,32 @@ class _TillStatusBarState extends State<TillStatusBar> {
   }
 
   @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectionCheckTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final AppColors colors = AppColors.of(context);
     final AppSpacing spacing = AppSpacing.of(context);
     final TextTheme type = AppTypography.of(context);
 
-    // The live channel, which the service already publishes.
-    final LiveConnectionState connection =
-        context.watch<LiveChannelService>().state;
-    // Whether this shop is linked — an unlinked shop is intentionally offline,
-    // so showing "Online" for it would be misleading.
-    final bool linked = !context.watch<AppState>().identityLinkPending &&
-        context.watch<AppState>().owner != null;
-
     // THE MOST IMPORTANT THING THAT IS WRONG.
     //
     // One line, one fact: the order is the order of how much it matters, and
     // an account the owner believes is gone outranks a backup that is late.
-    final TillStatus? status = _deletionPending
+    final TillStatus status = _deletionPending
         ? TillStatus.deletionPending
         : _backupOverdue == true
             ? TillStatus.backupOverdue
-            : switch (connection) {
-                LiveConnectionState.off ||
-                LiveConnectionState.paused =>
-                  TillStatus.offline,
-                LiveConnectionState.connecting => TillStatus.connecting,
-                LiveConnectionState.connected => linked ? TillStatus.online : null,
+            : switch (_serverReachable) {
+                true => TillStatus.online,
+                false => TillStatus.offline,
+                null => TillStatus.connecting,
               };
-
-    // Nothing to say: the strip is not there, and the content does not move.
-    if (status == null) return const SizedBox.shrink();
 
     final (String message, IconData icon, Color ink) = switch (status) {
       TillStatus.deletionPending => (
@@ -157,8 +193,8 @@ class _TillStatusBarState extends State<TillStatusBar> {
 
     return Semantics(
       container: true,
-      // A live region: the strip can APPEAR on its own, after a check, and an
-      // eye-only arrival is silence for anyone listening.
+      // A live region: the connection state can change after a check, and an
+      // eye-only update is silence for anyone listening.
       liveRegion: true,
       child: Container(
         width: double.infinity,

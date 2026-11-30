@@ -2869,13 +2869,13 @@ abstract class AppLocalizations {
   /// No description provided for @statusConnecting.
   ///
   /// In en, this message translates to:
-  /// **'Reconnecting to the server.'**
+  /// **'Checking the server connection.'**
   String get statusConnecting;
 
   /// No description provided for @statusOnline.
   ///
   /// In en, this message translates to:
-  /// **'Online - syncing with the server.'**
+  /// **'Online - connected to the server.'**
   String get statusOnline;
 
   /// No description provided for @importRepairedTitle.

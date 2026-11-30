@@ -1679,10 +1679,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This till is offline. Sales are still being recorded.';
 
   @override
-  String get statusConnecting => 'Reconnecting to the server.';
+  String get statusConnecting => 'Checking the server connection.';
 
   @override
-  String get statusOnline => 'Online - syncing with the server.';
+  String get statusOnline => 'Online - connected to the server.';
 
   @override
   String get importRepairedTitle => 'Row repaired';

@@ -1679,10 +1679,10 @@ class AppLocalizationsSw extends AppLocalizations {
       'This till is offline. Sales are still being recorded.';
 
   @override
-  String get statusConnecting => 'Reconnecting to the server.';
+  String get statusConnecting => 'Inakagua muunganisho wa seva.';
 
   @override
-  String get statusOnline => 'Imeunganishwa - inasawazisha na seva.';
+  String get statusOnline => 'Mtandaoni - imeunganishwa kwenye seva.';
 
   @override
   String get importRepairedTitle => 'Row repaired';

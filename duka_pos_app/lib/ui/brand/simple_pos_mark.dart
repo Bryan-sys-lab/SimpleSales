@@ -40,16 +40,12 @@ enum SimplePosMarkVariant {
   monochrome,
 }
 
-/// The supplied, reviewed safe mark used by the app and platform icon pipeline.
-const String kBrandSafeMarkAsset = 'assets/branding/simple_sales_s_mark.png';
-
-/// The supplied full SimpleSales lockup, used where the wordmark is legible.
-const String kBrandLockupAsset =
-    'assets/branding/Glossy SimpleSales App Icon.png';
-
 /// The source SVG's coordinate space. Every dimension below is expressed in it
 /// and scaled by `size / kBrandViewBox` at paint time.
 const double kBrandViewBox = 512;
+
+/// The vector plate's corner radius, in viewbox units.
+const double kBrandPlateCornerRadius = 116;
 
 /// The mark's own ink. Deliberately NOT read from [AppColors]: a logo keeps its
 /// identity in both brightnesses, so the plate is a brand constant and only the
@@ -104,10 +100,6 @@ class SimplePosMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final bool useSuppliedMark = variant == SimplePosMarkVariant.full &&
-        plate == null &&
-        glyph == null &&
-        screen == null;
 
     return Semantics(
       image: true,
@@ -115,25 +107,22 @@ class SimplePosMark extends StatelessWidget {
       child: ExcludeSemantics(
         child: SizedBox.square(
           dimension: size,
-          child: useSuppliedMark
-              ? Image.asset(kBrandSafeMarkAsset, fit: BoxFit.cover)
-              : CustomPaint(
-                  painter: SimplePosMarkPainter(
-                    variant: variant,
-                    plate: plate ?? kBrandInk,
-                    glyph: glyph ?? kBrandPaper,
-                    screen: screen ??
-                        (isDark ? kBrandScreenDark : kBrandScreenLight),
-                    scale: size / kBrandViewBox,
-                  ),
-                ),
+          child: CustomPaint(
+            painter: SimplePosMarkPainter(
+              variant: variant,
+              plate: plate ?? kBrandInk,
+              glyph: glyph ?? kBrandPaper,
+              screen: screen ?? (isDark ? kBrandScreenDark : kBrandScreenLight),
+              scale: size / kBrandViewBox,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// The supplied full lockup for startup and other spacious brand moments.
+/// The vector mark and wordmark for spacious brand moments.
 class SimpleSalesLockup extends StatelessWidget {
   const SimpleSalesLockup({
     this.width = 280,
@@ -146,14 +135,78 @@ class SimpleSalesLockup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Color screenColor = theme.brightness == Brightness.dark
+        ? kBrandScreenDark
+        : kBrandScreenLight;
+    final double markSize = width * 0.55;
+    final double wordmarkSize = width * 0.1;
+
     return Semantics(
       image: true,
       label: semanticLabel,
-      child: Image.asset(
-        kBrandLockupAsset,
-        width: width,
-        fit: BoxFit.contain,
-        excludeFromSemantics: true,
+      child: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: width,
+          child: Padding(
+            padding: EdgeInsets.all(width * 0.08),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                SimplePosMark(size: markSize, decorative: true),
+                SizedBox(height: width * 0.04),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text.rich(
+                    TextSpan(
+                      children: <InlineSpan>[
+                        TextSpan(
+                          text: 'Simple',
+                          style: TextStyle(color: theme.colorScheme.onSurface),
+                        ),
+                        TextSpan(
+                          text: 'Sales',
+                          style: TextStyle(color: screenColor),
+                        ),
+                      ],
+                    ),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AppTypography.family,
+                      fontSize: wordmarkSize,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: wordmarkSize * 0.08,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+                SizedBox(height: width * 0.02),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Container(height: 1, color: screenColor),
+                    ),
+                    SizedBox(width: width * 0.03),
+                    Text(
+                      'sell.manage.grow',
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontFamily: AppTypography.family,
+                        fontSize: width * 0.043,
+                        letterSpacing: width * 0.003,
+                        height: 1,
+                      ),
+                    ),
+                    SizedBox(width: width * 0.03),
+                    Expanded(
+                      child: Container(height: 1, color: screenColor),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -182,7 +235,7 @@ class SimplePosMarkPainter extends CustomPainter {
   final double scale;
 
   /// The plate's corner radius, in 512-space.
-  static const double _squircleRadius = 116;
+  static const double _squircleRadius = kBrandPlateCornerRadius;
 
   /// The "S": a bold geometric stroke matching the wordmark's type.
   ///

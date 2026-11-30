@@ -483,6 +483,10 @@ class _ReportsScreenState extends State<ReportsScreen>
     final List<ShiftReportRow> shifts = _visibleShifts;
     final List<Sale> sales = _visibleSales;
     final List<StaffTakings> staff = _visibleStaff;
+    Widget inset(Widget child) => Padding(
+          padding: EdgeInsetsDirectional.symmetric(horizontal: spacing.md),
+          child: child,
+        );
 
     if (data.isUnrecorded) {
       return AdaptivePage(
@@ -524,8 +528,6 @@ class _ReportsScreenState extends State<ReportsScreen>
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsetsDirectional.only(
-            start: spacing.md,
-            end: spacing.md,
             top: spacing.md,
             bottom: spacing.xxl,
           ),
@@ -536,38 +538,44 @@ class _ReportsScreenState extends State<ReportsScreen>
             // name twice — once in the shell's bar and once here — and said
             // nothing about which screen this was. The brand mark lives in the
             // shell bar now; the title belongs to the screen.
-            ScreenTitle(
-              title: AppLocalizations.of(context).navAnalyticsShort,
-              // The list already insets its content by `md`; the title's own
-              // default inset would push it off the gutter the cards sit on.
-              padding: EdgeInsetsDirectional.only(bottom: spacing.md),
+            inset(
+              ScreenTitle(
+                title: AppLocalizations.of(context).navAnalyticsShort,
+                padding: EdgeInsetsDirectional.only(bottom: spacing.md),
+              ),
             ),
-            _ReportsActions(
-              onOpenShift: _showShiftSummary,
-              onExport: _exportSales,
-              onExportPdf: _exportPdf,
-              canExport: context
-                  .read<AppState>()
-                  .hasPermission(PermissionKey.exportData),
-            ),
-            SizedBox(height: spacing.md),
-            SegmentedButton<ReportsRange>(
-              segments: <ButtonSegment<ReportsRange>>[
-                for (final ReportsRange range in ReportsRange.values)
-                  ButtonSegment<ReportsRange>(
-                    value: range,
-                    label: Text(range.label),
-                  ),
-              ],
-              selected: <ReportsRange>{_range},
-              onSelectionChanged: (Set<ReportsRange> value) =>
-                  _setRange(value.first),
+            inset(
+              _ReportsActions(
+                onOpenShift: _showShiftSummary,
+                onExport: _exportSales,
+                onExportPdf: _exportPdf,
+                canExport: context
+                    .read<AppState>()
+                    .hasPermission(PermissionKey.exportData),
+              ),
             ),
             SizedBox(height: spacing.md),
-            SearchField(
-              controller: _search,
-              onChanged: _setQuery,
-              hintText: 'Filter by cashier',
+            inset(
+              SegmentedButton<ReportsRange>(
+                segments: <ButtonSegment<ReportsRange>>[
+                  for (final ReportsRange range in ReportsRange.values)
+                    ButtonSegment<ReportsRange>(
+                      value: range,
+                      label: Text(range.label),
+                    ),
+                ],
+                selected: <ReportsRange>{_range},
+                onSelectionChanged: (Set<ReportsRange> value) =>
+                    _setRange(value.first),
+              ),
+            ),
+            SizedBox(height: spacing.md),
+            inset(
+              SearchField(
+                controller: _search,
+                onChanged: _setQuery,
+                hintText: 'Filter by cashier',
+              ),
             ),
             SizedBox(height: spacing.md),
             ShiftReportsCard(
@@ -584,55 +592,51 @@ class _ReportsScreenState extends State<ReportsScreen>
             _StaffTakingsCard(rows: staff),
             SizedBox(height: spacing.lg),
             if (_cupSales.isNotEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(AppLocalizations.of(context).reportsCupSales,
-                          style: Theme.of(context).textTheme.titleMedium),
-                      for (final row in _cupSales)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                  child: Text(
-                                      '${row['label']} · ${row['product_name']}')),
-                              Text(
-                                  '${(row['units'] as num).toStringAsFixed(0)} · '
-                                  '${formatMoney(Money.fromMinor((row['revenue_minor'] as num).toInt()))}'),
-                            ],
-                          ),
+              SurfaceCard(
+                padding: EdgeInsets.all(spacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(AppLocalizations.of(context).reportsCupSales,
+                        style: Theme.of(context).textTheme.titleMedium),
+                    for (final row in _cupSales)
+                      Padding(
+                        padding: EdgeInsets.only(top: spacing.xs),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                                child: Text(
+                                    '${row['label']} · ${row['product_name']}')),
+                            Text(
+                                '${(row['units'] as num).toStringAsFixed(0)} · '
+                                '${formatMoney(Money.fromMinor((row['revenue_minor'] as num).toInt()))}'),
+                          ],
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
             SizedBox(height: spacing.lg),
             if (_topMovers.isNotEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(AppLocalizations.of(context).reportsTopMovers,
-                          style: Theme.of(context).textTheme.titleMedium),
-                      for (final row in _topMovers)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(child: Text(row.productName)),
-                              Text('${row.units} · '
-                                  '${formatMoney(Money.fromMinor(row.revenueMinor))}'),
-                            ],
-                          ),
+              SurfaceCard(
+                padding: EdgeInsets.all(spacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(AppLocalizations.of(context).reportsTopMovers,
+                        style: Theme.of(context).textTheme.titleMedium),
+                    for (final row in _topMovers)
+                      Padding(
+                        padding: EdgeInsets.only(top: spacing.xs),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(child: Text(row.productName)),
+                            Text('${row.units} · '
+                                '${formatMoney(Money.fromMinor(row.revenueMinor))}'),
+                          ],
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
             SizedBox(height: spacing.lg),

@@ -168,11 +168,11 @@ M-Pesa, Airtel Money, Equitel, and cash identity colors live in provider-specifi
 
 ## 5. Layout system
 
-**Spacing rhythm:** 4/8-point scale. Avoid one-off values. Compact: 16dp page gutter, 16dp card inset. Medium/large: 20–24dp card inset. 32dp only for spacious desktop layouts where measured content width supports it.
+**Spacing rhythm:** 4/8-point scale. Avoid one-off values. Compact: 16dp inset for screen titles and standalone controls; stacked card sections may extend edge-to-edge, with their content kept inset inside each card. Medium/large: 20–24dp card inset. 32dp only for spacious desktop layouts where measured content width supports it.
 
 | Component | Compact | Medium/Large | Spacious |
 |---|---|---|---|
-| Page gutter | 16dp | 20–24dp | up to 32dp |
+| Title/control inset | 16dp | 20–24dp | up to 32dp |
 | Card inset | 16dp | 20–24dp | 24–32dp |
 | Primary button height | 48dp min | 48dp min | grows for content |
 | Text field height | 56dp min | 56dp min | never fixed/clipped |
@@ -183,7 +183,8 @@ M-Pesa, Airtel Money, Equitel, and cash identity colors live in provider-specifi
 **Rules:**
 - No nested cards. A card groups content; a sheet/dialog floats above.
 - One elevation hierarchy: page base → raised card → floating sheet/dialog
-- Remove redundant nested insets. 16dp page gutter + 16dp card inset is the normal compact composition
+- Keep screen titles and standalone controls aligned to a page inset; stacked content cards may run edge-to-edge, with readable padding inside each card
+- Remove redundant nested insets; don't combine an outer page gutter with an additional inset around the same card content
 - Keep full-width reading layouts constrained on tablets; don't stretch short lists/forms across the entire display
 - Replace fixed-ratio grids with variable-height layouts that respect all cell content
 - No fixed `childAspectRatio` grids that clip text at large text scales

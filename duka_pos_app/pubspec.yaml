@@ -178,15 +178,12 @@ flutter:
         - asset: assets/fonts/PlusJakartaSans-Italic-Variable.ttf
           style: italic
 
-  # Brand artwork. `SimplePosMark` renders the mark as vectors (see
-  # lib/ui/brand/simple_pos_mark.dart), so these rasters exist for the surfaces
-  # that genuinely want a bitmap — the share/export header and the store listing
-  # — not for on-screen chrome.
+  # In-app SimpleSales marks are vector-rendered in
+  # lib/ui/brand/simple_pos_mark.dart. The startup animation remains local so
+  # first-run branding does not depend on the network.
   assets:
-    - assets/branding/Glossy SimpleSales App Icon.png
     - assets/branding/SimpleSales Logo Reveal Animation.gif
     - assets/branding/simple_sales_startup_animation.gif
-    - assets/branding/simple_sales_s_mark.png
     - assets/branding/simple_pos_icon_512.png
     - assets/branding/simple_pos_icon_1024.png
     - assets/branding/simple_pos_foreground_512.png

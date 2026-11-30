@@ -752,7 +752,11 @@ List<Widget> standardAnalyticsSections({
     SizedBox(height: spacingLg),
     if (!shown.totals.hasSales)
       Padding(
-        padding: EdgeInsetsDirectional.only(bottom: spacingMd),
+        padding: EdgeInsetsDirectional.only(
+          start: spacingMd,
+          end: spacingMd,
+          bottom: spacingMd,
+        ),
         child: Text(
           l10n.analyticsNothingTaken,
           style: AppTypography.of(context)

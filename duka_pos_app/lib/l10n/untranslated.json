@@ -401,7 +401,6 @@
     "statusDeletionPending",
     "statusBackupOverdue",
     "statusOffline",
-    "statusConnecting",
     "importRepairedTitle",
     "importRepairFailedTitle",
     "profileEditSavedTitle",

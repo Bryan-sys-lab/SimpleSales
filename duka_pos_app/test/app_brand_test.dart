@@ -177,7 +177,8 @@ void main() {
 // for. A malformed path fails at paint() rather than at build(), so this is the
 // cheapest place to catch a broken transcription of the S.
   group('the SimplePosMark', () {
-    testWidgets('paints in all three variants', (WidgetTester tester) async {
+    testWidgets('uses the vector painter in all three variants',
+        (WidgetTester tester) async {
       for (final variant in SimplePosMarkVariant.values) {
         await tester.pumpWidget(MaterialApp(
           home: Center(
@@ -187,8 +188,37 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull,
             reason: '$variant failed to paint');
-        expect(find.byType(SimplePosMark), findsOneWidget);
+        final Finder mark = find.byType(SimplePosMark);
+        expect(mark, findsOneWidget);
+        expect(find.descendant(of: mark, matching: find.byType(CustomPaint)),
+            findsOneWidget,
+            reason: '$variant should render as a vector');
+        expect(find.descendant(of: mark, matching: find.byType(Image)),
+            findsNothing,
+            reason: '$variant should not load a logo bitmap');
       }
+    });
+
+    testWidgets('renders the full wordmark lockup with vectors',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Center(child: SimpleSalesLockup(width: 220)),
+      ));
+
+      final Finder mark = find.descendant(
+        of: find.byType(SimpleSalesLockup),
+        matching: find.byType(SimplePosMark),
+      );
+      expect(mark, findsOneWidget);
+      expect(
+        find.descendant(of: mark, matching: find.byType(CustomPaint)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+            of: find.byType(SimpleSalesLockup), matching: find.byType(Image)),
+        findsNothing,
+      );
     });
 
     testWidgets('paints at the smallest size it is used at',
