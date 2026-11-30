@@ -8,6 +8,8 @@ process.env.NODE_ENV = 'test';
 const mocks = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(),
   profileFindMany: vi.fn(),
+  profileFindFirst: vi.fn(),
+  userFindUnique: vi.fn(),
   tenantSubscriptionFindUnique: vi.fn(),
   adminKeyFindUnique: vi.fn(),
 }));
@@ -17,7 +19,11 @@ vi.mock('../lib/jwt', () => ({
 }));
 vi.mock('../lib/prisma', () => ({
   prisma: {
-    profile: { findMany: mocks.profileFindMany },
+    profile: {
+      findMany: mocks.profileFindMany,
+      findFirst: mocks.profileFindFirst,
+    },
+    user: { findUnique: mocks.userFindUnique },
     tenantSubscription: { findUnique: mocks.tenantSubscriptionFindUnique },
     adminKey: { findUnique: mocks.adminKeyFindUnique },
   },
@@ -123,6 +129,101 @@ describe('auth middleware staff bootstrap', () => {
       expect(response.status).toBe(401);
       expect(response.body.error).toBe('Missing bearer token');
     });
+
+  it('distinguishes a revoked account from a first-time account without profiles',
+    async () => {
+      const { authMiddleware } = await import('../middleware/auth');
+      mocks.verifyAccessToken.mockReset().mockReturnValue({
+        sub: 'user-1',
+        token_use: 'access',
+      });
+      mocks.profileFindMany.mockReset().mockResolvedValue([]);
+      mocks.profileFindFirst.mockReset().mockResolvedValue({ id: 'old-profile' });
+      mocks.userFindUnique.mockReset().mockResolvedValue({ id: 'user-1' });
+
+      const app = express();
+      app.use('/api', authMiddleware);
+
+      const response = await supertest(app)
+        .get('/api/products')
+        .set('authorization', 'Bearer user-token');
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('ACCOUNT_ACCESS_REVOKED');
+
+      mocks.profileFindFirst.mockResolvedValue(null);
+      const firstTimeApp = express();
+      firstTimeApp.use('/api', authMiddleware);
+      const firstTime = await supertest(firstTimeApp)
+        .get('/api/products')
+        .set('authorization', 'Bearer user-token');
+
+      expect(firstTime.status).toBe(403);
+      expect(firstTime.body.code).toBe('PROFILE_REQUIRED');
+    });
+
+  it('reports a profile-specific revocation when another shop remains active',
+    async () => {
+      const { authMiddleware } = await import('../middleware/auth');
+      mocks.verifyAccessToken.mockReset().mockReturnValue({
+        sub: 'user-1',
+        token_use: 'access',
+      });
+      mocks.profileFindMany.mockReset().mockResolvedValue([{
+        id: 'profile-2',
+        tenantId: 'tenant-2',
+        role: 'admin',
+        name: 'Owner',
+        tenant: { shopName: 'Shop 2' },
+      }]);
+      mocks.profileFindFirst.mockReset().mockResolvedValue({ id: 'old-profile' });
+
+      const app = express();
+      app.use('/api', authMiddleware);
+      app.get('/api/products', (_req, res) => res.status(204).end());
+
+      const response = await supertest(app)
+        .get('/api/products')
+        .set('authorization', 'Bearer user-token')
+        .set('x-tenant-id', 'tenant-1');
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('PROFILE_ACCESS_REVOKED');
+      expect(mocks.profileFindFirst).toHaveBeenCalledWith({
+        where: { userId: 'user-1', tenantId: 'tenant-1' },
+        select: { id: true },
+      });
+    });
+
+  it('rejects an existing access token after its tenant has been archived', async () => {
+    const { authMiddleware } = await import('../middleware/auth');
+    mocks.verifyAccessToken.mockReset().mockReturnValue({
+      sub: 'user-1',
+      token_use: 'access',
+    });
+    mocks.profileFindMany.mockReset().mockResolvedValue([{
+      id: 'active-profile',
+      tenantId: 'active-tenant',
+      role: 'admin',
+      name: 'Owner',
+      tenant: { shopName: 'Active Shop' },
+    }]);
+    mocks.profileFindFirst.mockReset().mockResolvedValue({ id: 'archived-profile' });
+
+    const app = express();
+    app.use('/api', authMiddleware);
+
+    const response = await supertest(app)
+      .get('/api/products')
+      .set('authorization', 'Bearer still-valid-signature')
+      .set('x-tenant-id', 'archived-tenant');
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('PROFILE_ACCESS_REVOKED');
+    expect(mocks.profileFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenant: { deletedAt: null } }),
+    }));
+  });
 
   it('keeps the bootstrap exception when middleware is applied twice',
     async () => {

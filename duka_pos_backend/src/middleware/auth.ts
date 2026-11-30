@@ -148,10 +148,22 @@ export const authMiddleware = async (req: express.Request, res: express.Response
     });
   }
 
+  // Account deletion is authenticated by the signed subject, not by an
+  // active shop profile: users must still be able to erase an account whose
+  // profile has already been suspended.
+  if (req.method === 'DELETE' && normalizedOriginalPath === '/auth/account') {
+    return next();
+  }
+
   const voucherBillingPath = normalizedOriginalPath === '/auth/voucher/redeem' ||
     normalizedOriginalPath === '/auth/voucher/claim';
 
-  // Provisioning / shop listing allowed for any authenticated account.
+  // These account-bootstrap routes enforce their own profile eligibility
+  // rules, so a first-time user can reach them without an existing profile.
+  // Existing suspended/deleted users are rejected by the route handlers.
+  if (req.method === 'POST' && normalizedOriginalPath === '/tenant/provision') return next();
+  if (req.method === 'GET' && normalizedOriginalPath === '/tenant/shops') return next();
+
   if (req.method === 'POST' && req.path === '/tenant/provision') return next();
   if (req.method === 'GET' && req.path === '/tenant/shops') return next();
 
@@ -162,20 +174,49 @@ export const authMiddleware = async (req: express.Request, res: express.Response
 
   try {
     const profiles = await prisma.profile.findMany({
-      where: { userId: claims.sub, active: true, deletedAt: null },
+      where: {
+        userId: claims.sub,
+        active: true,
+        deletedAt: null,
+        tenant: { deletedAt: null },
+      },
       include: { tenant: true },
       orderBy: { createdAt: 'asc' },
     });
     if (profiles.length === 0) {
-      // Allow provisioning path already handled; otherwise 403.
-      if (req.method === 'POST' && req.path === '/tenant/provision') return next();
-      return res.status(403).json({ error: 'No active profile found', requestId: req.requestId });
+      const [historicalProfile, user] = await Promise.all([
+        prisma.profile.findFirst({
+          where: { userId: claims.sub },
+          select: { id: true },
+        }),
+        prisma.user.findUnique({
+          where: { id: claims.sub },
+          select: { id: true },
+        }),
+      ]);
+      const revoked = historicalProfile !== null || user === null;
+      return res.status(403).json({
+        error: revoked ? 'Account access has been revoked' : 'No active profile found',
+        code: revoked ? 'ACCOUNT_ACCESS_REVOKED' : 'PROFILE_REQUIRED',
+        requestId: req.requestId,
+      });
     }
     const requestedTenantId = req.header('x-tenant-id');
     const profile = requestedTenantId
       ? profiles.find((c) => c.tenantId === requestedTenantId)
       : profiles.length === 1 ? profiles[0] : undefined;
     if (requestedTenantId && !profile) {
+      const historicalProfile = await prisma.profile.findFirst({
+        where: { userId: claims.sub, tenantId: requestedTenantId },
+        select: { id: true },
+      });
+      if (historicalProfile) {
+        return res.status(403).json({
+          error: 'Shop profile access has been revoked',
+          code: 'PROFILE_ACCESS_REVOKED',
+          requestId: req.requestId,
+        });
+      }
       return res.status(403).json({ error: 'Tenant not accessible', code: 'TENANT_FORBIDDEN', requestId: req.requestId });
     }
     if (!profile) {

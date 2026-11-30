@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
       create: vi.fn(),
       update: vi.fn().mockResolvedValue({}),
     },
+    user: {
+      findUnique: vi.fn(),
+    },
     tenantSubscription: {
       findUnique: vi.fn(),
     },
@@ -121,6 +124,8 @@ describe('staff registration, pull and bootstrap contracts', () => {
         work(mocks.tx),
     );
     mocks.prisma.profile.findMany.mockResolvedValue([]);
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: 'owner-1' });
+    mocks.prisma.profile.findFirst.mockResolvedValue(null);
     mocks.tx.profile.findFirst.mockResolvedValue(null);
     mocks.tx.profile.create.mockResolvedValue({
       id: 'remote-staff-1',
@@ -158,6 +163,16 @@ describe('staff registration, pull and bootstrap contracts', () => {
     }));
   });
 
+  it('does not present a previously archived account as a fresh setup', async () => {
+    mocks.prisma.profile.findMany.mockResolvedValue([]);
+    mocks.prisma.profile.findFirst.mockResolvedValue({ id: 'archived-profile' });
+
+    const response = await supertest(app).get('/tenant/shops');
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('ACCOUNT_ACCESS_REVOKED');
+  });
+
   it('refuses provisioning when the requested owner email differs from OIDC', async () => {
     const response = await supertest(app).post('/tenant/provision').send({
       shopName: 'Shop',
@@ -190,6 +205,22 @@ describe('staff registration, pull and bootstrap contracts', () => {
     ]);
     expect(mocks.d1.statements[1].sql).toContain('WHERE changes() = 1');
     expect(mocks.d1.statements[2].sql).toContain("SELECT ?, ?, ?, ?, ?, 'admin', ?");
+  });
+
+  it('rejects provisioning when the account has only inactive profiles', async () => {
+    mocks.prisma.profile.findMany.mockResolvedValue([]);
+    mocks.prisma.profile.findFirst.mockResolvedValue({ id: 'archived-profile' });
+
+    const response = await supertest(app).post('/tenant/provision').send({
+      shopName: 'Another Shop',
+      ownerName: 'Owner',
+      email: 'owner@example.com',
+      businessProfile: 'duka',
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('ACCOUNT_ACCESS_REVOKED');
+    expect(mocks.d1.batch).not.toHaveBeenCalled();
   });
 
   it('updates tenant settings and business context in one D1 batch', async () => {

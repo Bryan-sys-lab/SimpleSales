@@ -63,9 +63,17 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   redeemVoucherAtomically: vi.fn(),
   emailConfigured: true,
+  d1: {
+    statements: [] as Array<{ sql: string; values: unknown[] }>,
+    prepare: vi.fn(),
+    batch: vi.fn(),
+  },
 }));
 
-vi.mock('../lib/prisma', () => ({ prisma: mocks.prisma }));
+vi.mock('../lib/prisma', () => ({
+  prisma: mocks.prisma,
+  getD1DatabaseBinding: () => mocks.d1,
+}));
 vi.mock('../lib/email_sender', () => ({
   createCloudflareEmailTransport: () => ({ configured: mocks.emailConfigured, send: mocks.sendEmail }),
 }));
@@ -104,6 +112,16 @@ describe('auth http', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.d1.statements.length = 0;
+    mocks.d1.prepare.mockImplementation((sql: string) => ({
+      bind: (...values: unknown[]) => {
+        const statement = { sql, values };
+        mocks.d1.statements.push(statement);
+        return statement;
+      },
+    }));
+    mocks.d1.batch.mockImplementation(async (statements: unknown[]) =>
+      statements.map(() => ({ meta: { changes: 1 } })));
     mocks.emailConfigured = true;
     mocks.sendEmail.mockResolvedValue(undefined);
     process.env.AUTH_TEST_CODE = '123456';
@@ -111,6 +129,23 @@ describe('auth http', () => {
     mocks.prisma.verificationChallenge.count.mockResolvedValue(0);
     mocks.prisma.verificationChallenge.updateMany.mockResolvedValue({ count: 0 });
     mocks.prisma.accessVoucher.updateMany.mockResolvedValue({ count: 0 });
+  });
+
+  it('deletes the authenticated account by token subject, not a supplied email', async () => {
+    const response = await supertest(app)
+      .delete('/auth/account')
+      .send({ email: 'someone-else@example.com' });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ deleted: true });
+    expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
+    expect(mocks.d1.statements).toHaveLength(4);
+    expect(mocks.d1.statements[0].sql).toContain('UPDATE profiles');
+    expect(mocks.d1.statements[0].values).toContain('user-1');
+    expect(mocks.d1.statements[2].sql).toContain('UPDATE auth_sessions');
+    expect(mocks.d1.statements[3].sql).toContain('DELETE FROM users');
+    expect(mocks.d1.statements[3].values).toEqual(['user-1', 'user-1']);
+    expect(JSON.stringify(mocks.d1.statements)).not.toContain('someone-else@example.com');
   });
 
   it('sends only an email code and waits for an administrator to issue a voucher', async () => {

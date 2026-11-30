@@ -679,6 +679,23 @@ router.post(
     if (!userId) {
       return res.status(401).json({ error: 'Authenticated user required' });
     }
+    const [user, activeProfiles, historicalProfile] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true } }),
+      prisma.profile.findMany({
+        where: { userId, active: true, deletedAt: null },
+        select: { id: true },
+      }),
+      prisma.profile.findFirst({
+        where: { userId },
+        select: { id: true },
+      }),
+    ]);
+    if (!user || (activeProfiles.length === 0 && historicalProfile !== null)) {
+      return res.status(403).json({
+        error: 'Account access has been revoked',
+        code: 'ACCOUNT_ACCESS_REVOKED',
+      });
+    }
     if (!isVerifiedEmailMatch(req.auth, email)) {
       return res.status(403).json({
         error: 'A verified account email matching the shop owner email is required',
@@ -749,6 +766,29 @@ router.get(
       include: { tenant: true },
       orderBy: { createdAt: 'asc' },
     });
+    if (profiles.length === 0 && identity.sub) {
+      const [user, historicalProfile] = await Promise.all([
+        prisma.user.findUnique({
+          where: { id: identity.sub },
+          select: { id: true },
+        }),
+        prisma.profile.findFirst({
+          where: {
+            OR: [
+              { userId: identity.sub },
+              ...(identity.email ? [{ email: identity.email }] : []),
+            ],
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (!user || historicalProfile) {
+        return res.status(403).json({
+          error: 'Account access has been revoked',
+          code: 'ACCOUNT_ACCESS_REVOKED',
+        });
+      }
+    }
     return res.json({
       shops: profiles.map((profile: any) => ({
         tenantId: profile.tenantId,
@@ -2260,7 +2300,10 @@ router.post(
       return res.status(401).json({ error: 'Staff session revoked' });
     }
     if (!await verifyStaffPin(currentPin, profile.pinHash)) {
-      return res.status(401).json({ error: 'Current PIN is incorrect' });
+      return res.status(401).json({
+        error: 'Current PIN is incorrect',
+        code: 'INVALID_CREDENTIALS',
+      });
     }
     const newPinHash = await hashStaffPin(newPin);
     const pinMeta = describeStaffPinHash(newPinHash);

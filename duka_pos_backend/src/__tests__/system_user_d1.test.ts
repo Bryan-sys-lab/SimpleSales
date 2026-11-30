@@ -52,6 +52,7 @@ describe('system user update D1 batch', () => {
         results: [{ id: 'profile-1', tenant_id: 'tenant-1', name: 'Cashier', role: 'cashier', active: 0 }],
       },
       { meta: { changes: 1 } },
+      { meta: { changes: 1 } },
     ]);
   });
 
@@ -68,16 +69,20 @@ describe('system user update D1 batch', () => {
       active: false,
     });
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
-    expect(mocks.d1.statements).toHaveLength(2);
+    expect(mocks.d1.statements).toHaveLength(3);
     expect(mocks.d1.statements[0].sql).toContain('RETURNING id, tenant_id, role, active');
     expect(mocks.d1.statements[0].sql).toContain('refresh_token_previous_hash');
     expect(mocks.d1.statements[1].sql).toContain('WHERE changes() = 1');
     expect(mocks.d1.statements[1].values).toContain('system-admin-1');
+    expect(mocks.d1.statements[2].sql).toContain('UPDATE auth_sessions');
+    expect(mocks.d1.statements[2].sql).toContain("'profile_suspended'");
+    expect(mocks.d1.statements[2].values).toContain(1);
   });
 
   it('does not write an audit record if the profile was removed before update', async () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 0 }, results: [] },
+      { meta: { changes: 0 } },
       { meta: { changes: 0 } },
     ]);
 
@@ -87,6 +92,7 @@ describe('system user update D1 batch', () => {
 
     expect(response.status).toBe(404);
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
+    expect(mocks.d1.statements).toHaveLength(3);
     expect(mocks.d1.statements[1].sql).toContain('WHERE changes() = 1');
   });
 

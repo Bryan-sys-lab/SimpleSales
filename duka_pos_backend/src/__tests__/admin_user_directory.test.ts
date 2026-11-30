@@ -203,10 +203,10 @@ describe('admin user directories', () => {
     }));
   });
 
-  it('includes registered accounts that have not provisioned any shop profiles', async () => {
+  it('includes unverified registered accounts before shop provisioning', async () => {
     mocks.prisma.user.findMany.mockResolvedValue([{
       id: 'user-unprovisioned',
-      emailVerifiedAt: new Date('2026-11-25T00:00:00.000Z'),
+      emailVerifiedAt: null,
       createdAt: new Date('2026-11-24T00:00:00.000Z'),
       profiles: [],
     }]);
@@ -216,7 +216,7 @@ describe('admin user directories', () => {
     expect(response.status).toBe(200);
     expect(response.body.users).toEqual([{
       id: 'user-unprovisioned',
-      emailVerifiedAt: '2026-11-25T00:00:00.000Z',
+      emailVerifiedAt: null,
       createdAt: '2026-11-24T00:00:00.000Z',
       profiles: [],
     }]);

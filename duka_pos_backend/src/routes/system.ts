@@ -65,12 +65,18 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
       SET active = COALESCE(?, active),
           role = COALESCE(?, role),
           refresh_token_hash = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_hash END,
-          refresh_token_previous_hash = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_previous_hash END
+          refresh_token_previous_hash = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_previous_hash END,
+          refresh_token_expires_at = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_expires_at END,
+          refresh_token_tier = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_tier END,
+          refresh_token_rotated_at = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_rotated_at END
       WHERE id = ? AND deleted_at IS NULL
       RETURNING id, tenant_id, role, active
     `).bind(
       input.active ?? null,
       input.role ?? null,
+      input.active === false ? 1 : 0,
+      input.active === false ? 1 : 0,
+      input.active === false ? 1 : 0,
       input.active === false ? 1 : 0,
       input.active === false ? 1 : 0,
       profileId,
@@ -87,6 +93,22 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
       profileId,
       profile.tenantId,
       now,
+    ),
+    db.prepare(`
+      UPDATE auth_sessions
+      SET revoked_at = ?,
+          revoked_reason = 'profile_suspended',
+          refresh_token_hash = NULL,
+          previous_token_hash = NULL,
+          updated_at = ?
+      WHERE profile_id = ?
+        AND revoked_at IS NULL
+        AND ? = 1
+    `).bind(
+      now,
+      now,
+      profileId,
+      input.active === false ? 1 : 0,
     ),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {

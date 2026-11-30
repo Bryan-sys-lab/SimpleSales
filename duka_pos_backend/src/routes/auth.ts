@@ -4,7 +4,7 @@
 import { Router, Request, Response } from 'express';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { simpleRateLimit } from '../lib/simple_rate_limit';
-import { prisma } from '../lib/prisma';
+import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { asyncHandler } from '../lib/http';
 import {
   authLinkSchema,
@@ -162,14 +162,19 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
   // 1. exact account + shop name
   if (input.shopName?.trim()) {
     const exact = await prisma.profile.findFirst({
-      where: { userId: input.userId, tenant: { shopName: input.shopName.trim() }, active: true, deletedAt: null },
+      where: {
+        userId: input.userId,
+        tenant: { shopName: input.shopName.trim(), deletedAt: null },
+        active: true,
+        deletedAt: null,
+      },
       include: { tenant: true },
     });
     if (exact) return { tenantId: exact.tenantId, shopName: exact.tenant.shopName, profileId: exact.id, created: false };
   }
   // 2. any owned shop
   const owned = await prisma.profile.findFirst({
-    where: { userId: input.userId, active: true, deletedAt: null },
+    where: { userId: input.userId, active: true, deletedAt: null, tenant: { deletedAt: null } },
     include: { tenant: true },
     orderBy: { createdAt: 'asc' },
   });
@@ -177,7 +182,7 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
 
   // 3. unclaimed profile by email
   const unclaimed = await prisma.profile.findFirst({
-    where: { email: input.email, userId: null, active: true, deletedAt: null },
+    where: { email: input.email, userId: null, active: true, deletedAt: null, tenant: { deletedAt: null } },
     include: { tenant: true },
   });
   if (unclaimed) {
@@ -511,7 +516,10 @@ router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Respo
   // success: reset counters
   await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } });
 
-  const profiles = await prisma.profile.findMany({ where: { userId: user.id, active: true, deletedAt: null }, include: { tenant: true } });
+  const profiles = await prisma.profile.findMany({
+    where: { userId: user.id, active: true, deletedAt: null, tenant: { deletedAt: null } },
+    include: { tenant: true },
+  });
   if (profiles.length === 0) {
     return res.status(403).json({ error: 'No shop linked', code: 'NO_SHOP_LINKED', requestId });
   }
@@ -639,6 +647,7 @@ router.post('/refresh', refreshLimiter, asyncHandler(async (req: Request, res: R
     where: {
       active: true,
       deletedAt: null,
+      tenant: { deletedAt: null },
       OR: [
         { refreshTokenHash: hash },
         { refreshTokenPreviousHash: hash },
@@ -815,6 +824,67 @@ router.post('/logout', authMiddleware, asyncHandler(async (req: Request, res: Re
   res.json({ status: 'logged_out' });
 }));
 
+// DELETE /auth/account (authenticated, idempotent)
+router.delete('/account', authMiddleware, asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.auth?.sub;
+  if (!userId) return res.status(401).json({ error: 'Unauthorized', requestId: req.requestId });
+
+  const now = new Date().toISOString();
+  const db = getD1DatabaseBinding();
+  await db.batch([
+    db.prepare(`
+      UPDATE profiles
+      SET active = 0,
+          deleted_at = COALESCE(deleted_at, ?),
+          refresh_token_hash = NULL,
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
+      WHERE user_id = ?
+    `).bind(now, userId),
+    db.prepare(`
+      UPDATE tenants
+      SET deleted_at = ?
+      WHERE deleted_at IS NULL
+        AND id IN (SELECT tenant_id FROM profiles WHERE user_id = ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles
+          WHERE tenant_id = tenants.id AND deleted_at IS NULL
+        )
+    `).bind(now, userId),
+    db.prepare(`
+      UPDATE auth_sessions
+      SET revoked_at = ?,
+          revoked_reason = 'account_deleted',
+          refresh_token_hash = NULL,
+          previous_token_hash = NULL,
+          updated_at = ?
+      WHERE revoked_at IS NULL
+        AND (
+          user_id = ?
+          OR profile_id IN (SELECT id FROM profiles WHERE user_id = ?)
+          OR (
+            tenant_id IN (SELECT tenant_id FROM profiles WHERE user_id = ?)
+            AND NOT EXISTS (
+              SELECT 1 FROM profiles
+              WHERE tenant_id = auth_sessions.tenant_id AND deleted_at IS NULL
+            )
+          )
+        )
+    `).bind(now, now, userId, userId, userId),
+    db.prepare(`
+      DELETE FROM users
+      WHERE id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles
+          WHERE user_id = ? AND deleted_at IS NULL
+        )
+    `).bind(userId, userId),
+  ]);
+  return res.json({ deleted: true });
+}));
+
 // GET /auth/me
 router.get('/me', authMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
@@ -822,7 +892,10 @@ router.get('/me', authMiddleware, asyncHandler(async (req: Request, res: Respons
   if (!userId) return res.status(401).json({ error: 'Unauthorized', requestId });
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return res.status(401).json({ error: 'Unauthorized', requestId });
-  const profiles = await prisma.profile.findMany({ where: { userId, active: true, deletedAt: null }, include: { tenant: true } });
+  const profiles = await prisma.profile.findMany({
+    where: { userId, active: true, deletedAt: null, tenant: { deletedAt: null } },
+    include: { tenant: true },
+  });
   res.json({
     userId: user.id,
     email: user.email,
