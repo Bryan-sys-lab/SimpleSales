@@ -3,6 +3,13 @@ import supertest from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../lib/http';
 
+type MockD1Statement = {
+  sql: string;
+  values: unknown[];
+  bind: (...values: unknown[]) => MockD1Statement;
+  all: () => Promise<{ results: Array<{ key: string; value: string }> }>;
+};
+
 const mocks = vi.hoisted(() => ({
   prisma: {
     accessVoucher: {
@@ -27,7 +34,9 @@ const mocks = vi.hoisted(() => ({
   database: {
     prepare: vi.fn(),
     batch: vi.fn(),
+    settings: new Map<string, string>(),
   },
+  isSuperAdmin: true,
 }));
 
 vi.mock('../lib/prisma', () => ({
@@ -54,6 +63,7 @@ vi.mock('../middleware/auth', () => ({
   requireRole: () => (_req: any, _res: any, next: () => void) => next(),
   systemAdminMiddleware: (req: any, _res: any, next: () => void) => {
     req.auth = { sub: 'admin-1' };
+    req.adminAccess = { isSuperAdmin: mocks.isSuperAdmin };
     next();
   },
 }));
@@ -71,10 +81,31 @@ describe('admin access voucher issuance', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.database.prepare.mockImplementation((sql: string) => ({
-      bind: (...values: unknown[]) => ({ sql, values }),
-    }));
-    mocks.database.batch.mockResolvedValue([]);
+    mocks.database.settings.clear();
+    mocks.isSuperAdmin = true;
+    mocks.database.prepare.mockImplementation((sql: string) => {
+      const statement: MockD1Statement = {
+        sql,
+        values: [],
+        bind(...values) {
+          statement.values = values;
+          return statement;
+        },
+        all: async () => ({
+          results: [...mocks.database.settings.entries()].map(([key, value]) => ({ key, value })),
+        }),
+      };
+      return statement;
+    });
+    mocks.database.batch.mockImplementation(async (statements: MockD1Statement[]) => {
+      for (const statement of statements) {
+        const [, key, value] = statement.values;
+        if (typeof key === 'string' && typeof value === 'string') {
+          mocks.database.settings.set(key, value);
+        }
+      }
+      return [];
+    });
     mocks.generateVoucher.mockReturnValue({
       code: 'SS-TEST-CLAIM-CODE',
       hash: 'voucher-hash',
@@ -240,10 +271,71 @@ describe('admin access voucher issuance', () => {
       shortCode: '12345',
     });
     expect(mocks.database.batch).toHaveBeenCalledTimes(1);
-    expect(mocks.database.batch.mock.calls[0][0]).toHaveLength(4);
+    expect(mocks.database.batch.mock.calls[0][0]).toHaveLength(6);
     expect(mocks.prisma.adminAuditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ action: 'update_billing_provider' }),
     });
+  });
+
+  it('migrates the existing destination and keeps multiple methods selectable', async () => {
+    mocks.database.settings.set('billing_channel_type', 'till');
+    mocks.database.settings.set('billing_channel_id', '12345');
+    mocks.database.settings.set('billing_short_code', '12345');
+    mocks.database.settings.set('billing_account_number', '');
+
+    const migrated = await supertest(app).get('/admin/billing/provider');
+    expect(migrated.status).toBe(200);
+    expect(migrated.body).toMatchObject({
+      selectedPaymentMethodId: 'legacy-12345',
+      paymentMethods: [{ id: 'legacy-12345', channelId: 12345 }],
+    });
+
+    mocks.registerPaymentChannel
+      .mockResolvedValueOnce({ id: 67890 });
+    const added = await supertest(app).post('/admin/billing/provider').send({
+      channelType: 'paybill',
+      shortCode: '67890',
+      label: 'Main paybill',
+    });
+    expect(added.status).toBe(201);
+    expect(added.body.paymentMethods).toHaveLength(2);
+    expect(added.body.selectedPaymentMethodId).toBe('legacy-12345');
+
+    mocks.registerPaymentChannel.mockResolvedValueOnce({ id: 67891 });
+    const secondMethod = await supertest(app).post('/admin/billing/provider').send({
+      channelType: 'bank',
+      shortCode: '98765',
+      accountNumber: '34567890',
+      label: 'Bank account',
+    });
+    expect(secondMethod.status).toBe(201);
+    expect(secondMethod.body.paymentMethods).toHaveLength(3);
+    expect(secondMethod.body.selectedPaymentMethodId).toBe('legacy-12345');
+
+    const selected = await supertest(app).patch('/admin/billing/provider').send({
+      paymentMethodId: '67890',
+    });
+    expect(selected.status).toBe(200);
+    expect(selected.body.selectedPaymentMethodId).toBe('67890');
+    expect(selected.body.provider).toMatchObject({
+      channelType: 'paybill',
+      channelId: 67890,
+      label: 'Main paybill',
+    });
+    expect(mocks.database.settings.get('billing_channel_id')).toBe('67890');
+    expect(mocks.database.settings.get('billing_channel_type')).toBe('paybill');
+  });
+
+  it('restricts adding and selecting payment methods to super admins', async () => {
+    mocks.isSuperAdmin = false;
+    const response = await supertest(app).post('/admin/billing/provider').send({
+      channelType: 'till',
+      shortCode: '12345',
+    });
+
+    expect(response.status).toBe(403);
+    expect(mocks.registerPaymentChannel).not.toHaveBeenCalled();
+    expect(mocks.database.batch).not.toHaveBeenCalled();
   });
 
   it('writes announcement settings with required D1 fields', async () => {

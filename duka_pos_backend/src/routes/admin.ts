@@ -9,7 +9,7 @@ import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { asyncHandler } from '../lib/http';
-import { adminAuditSchema, adminListQuerySchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema, billingProviderSchema } from '../lib/validation';
+import { adminAuditSchema, adminListQuerySchema, billingProviderSchema, billingProviderSelectionSchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema } from '../lib/validation';
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { prepareAdminAudit } from '../lib/admin_audit_d1';
 import { requiredD1String } from '../lib/d1_results';
@@ -54,6 +54,129 @@ function buildMailer() {
 const tenantIdentifier = z.string().trim().min(1).max(120).regex(
   /^[A-Za-z0-9_-]+$/,
 );
+
+const paymentMethodSettingPrefix = 'billing_payment_method:';
+const selectedPaymentMethodKey = 'billing_selected_payment_method_id';
+const legacyPaymentMethodKeys = [
+  'billing_channel_type',
+  'billing_channel_id',
+  'billing_short_code',
+  'billing_account_number',
+] as const;
+const platformPaymentMethodSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(120),
+  channelType: z.enum(['till', 'paybill', 'bank']),
+  channelId: z.number().int().positive(),
+  shortCode: z.string().regex(/^\d{5,12}$/),
+  accountNumber: z.string().nullable(),
+}).strict();
+type PlatformPaymentMethod = z.infer<typeof platformPaymentMethodSchema>;
+type PlatformPaymentMethodConfiguration = {
+  paymentMethods: PlatformPaymentMethod[];
+  selectedPaymentMethodId: string | null;
+  provider: PlatformPaymentMethod | null;
+};
+
+function activePaymentMethodSettings(method: PlatformPaymentMethod): Record<string, string> {
+  return {
+    [selectedPaymentMethodKey]: method.id,
+    billing_channel_type: method.channelType,
+    billing_channel_id: String(method.channelId),
+    billing_short_code: method.shortCode,
+    billing_account_number: method.accountNumber ?? '',
+  };
+}
+
+function parseStoredPaymentMethod(value: string): PlatformPaymentMethod {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(value);
+  } catch (error) {
+    throw new Error('Stored platform payment method is not valid JSON', { cause: error });
+  }
+  return platformPaymentMethodSchema.parse(decoded);
+}
+
+async function getPlatformPaymentMethodConfiguration(): Promise<PlatformPaymentMethodConfiguration> {
+  const rows = await getD1DatabaseBinding().prepare(`
+    SELECT key, value
+    FROM system_settings
+    WHERE key LIKE ? OR key IN (?, ?, ?, ?, ?)
+  `).bind(
+    `${paymentMethodSettingPrefix}%`,
+    selectedPaymentMethodKey,
+    ...legacyPaymentMethodKeys,
+  ).all<{ key: string; value: string }>();
+  const settings = new Map((rows.results ?? []).map((row) => [row.key, row.value]));
+  const paymentMethods = [...settings.entries()]
+    .filter(([key]) => key.startsWith(paymentMethodSettingPrefix))
+    .map(([, value]) => parseStoredPaymentMethod(value));
+
+  if (paymentMethods.length === 0 && settings.has('billing_channel_id')) {
+    const channelId = Number(settings.get('billing_channel_id'));
+    if (!Number.isSafeInteger(channelId) || channelId <= 0) {
+      throw new Error('Stored platform payment channel ID is invalid');
+    }
+    const channelType = settings.get('billing_channel_type');
+    const typeLabel = channelType === 'bank'
+      ? 'Bank'
+      : channelType === 'till'
+        ? 'M-Pesa till'
+        : 'M-Pesa paybill';
+    paymentMethods.push(platformPaymentMethodSchema.parse({
+      id: `legacy-${channelId}`,
+      label: `${typeLabel} ${settings.get('billing_short_code') ?? ''}`.trim(),
+      channelType,
+      channelId,
+      shortCode: settings.get('billing_short_code'),
+      accountNumber: settings.get('billing_account_number') || null,
+    }));
+  }
+
+  paymentMethods.sort((left, right) =>
+    left.label.localeCompare(right.label) || left.id.localeCompare(right.id),
+  );
+  const storedSelection = settings.get(selectedPaymentMethodKey);
+  if (storedSelection && !paymentMethods.some((method) => method.id === storedSelection)) {
+    throw new Error('Selected platform payment method does not exist');
+  }
+  const selectedPaymentMethodId = storedSelection ?? paymentMethods[0]?.id ?? null;
+  return {
+    paymentMethods,
+    selectedPaymentMethodId,
+    provider: paymentMethods.find((method) => method.id === selectedPaymentMethodId) ?? null,
+  };
+}
+
+async function savePlatformPaymentMethods(
+  methods: PlatformPaymentMethod[],
+  activeMethod: PlatformPaymentMethod,
+): Promise<void> {
+  const settings = Object.fromEntries([
+    ...methods.map((method) => [
+      `${paymentMethodSettingPrefix}${method.id}`,
+      JSON.stringify(method),
+    ]),
+    ...Object.entries(activePaymentMethodSettings(activeMethod)),
+  ]);
+  const updatedAt = new Date().toISOString();
+  const db = getD1DatabaseBinding();
+  await db.batch(Object.entries(settings).map(([key, value]) =>
+    db.prepare(`
+      INSERT INTO system_settings (id, key, value, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).bind(crypto.randomUUID(), key, value, updatedAt),
+  ));
+}
+
+async function selectPlatformPaymentMethod(id: string): Promise<PlatformPaymentMethodConfiguration | null> {
+  const current = await getPlatformPaymentMethodConfiguration();
+  const method = current.paymentMethods.find((item) => item.id === id);
+  if (!method) return null;
+  await savePlatformPaymentMethods(current.paymentMethods, method);
+  return getPlatformPaymentMethodConfiguration();
+}
 
 let platformAnnouncementNotifier: ((announcement: {
   id: string;
@@ -502,9 +625,7 @@ router.get('/billing/shop-options', asyncHandler(async (_req: Request, res: Resp
 }));
 
 router.get('/billing/provider', asyncHandler(async (_req: Request, res: Response) => {
-  const rows = await prisma.systemSettings.findMany({ where: { key: { in: ['billing_channel_type', 'billing_channel_id', 'billing_short_code', 'billing_account_number'] } } });
-  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-  return res.json({ provider: { channelType: values.billing_channel_type ?? null, channelId: values.billing_channel_id ? Number(values.billing_channel_id) : null, shortCode: values.billing_short_code ?? null, accountNumber: values.billing_account_number ?? null } });
+  return res.json(await getPlatformPaymentMethodConfiguration());
 }));
 
 router.get('/billing/channel-registrations', asyncHandler(async (req: Request, res: Response) => {
@@ -540,18 +661,128 @@ router.get('/billing/channel-registrations', asyncHandler(async (req: Request, r
   });
 }));
 
-router.patch('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
+router.post('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
+  if (!req.adminAccess?.isSuperAdmin) {
+    return res.status(403).json({ error: 'Only a super administrator can add payment methods' });
+  }
   const input = parseBody(billingProviderSchema, req.body);
-  const channel = await registerPaymentChannel(input);
-  const values = { billing_channel_type: input.channelType, billing_channel_id: String(channel.id), billing_short_code: input.shortCode, billing_account_number: input.accountNumber ?? '' };
-  const db = getD1DatabaseBinding();
-  await db.batch(Object.entries(values).map(([key, value]) => db.prepare(`
-    INSERT INTO system_settings (key, value) VALUES (?, ?)
-    ON CONFLICT (key) DO UPDATE SET value = excluded.value
-  `).bind(key, value)));
-  await prisma.adminAuditLog.create({ data: { adminId: req.auth?.sub ?? 'unknown', action: 'update_billing_provider', targetType: 'system_settings', tenantId: null } });
-  await recordAuthAuditEvent({ actorType: 'admin', actorId: req.auth?.sub ?? null, action: 'admin.billing_provider.update', outcome: 'success', ip: req.ip, userAgent: req.get('user-agent'), metadata: { channelType: input.channelType, channelId: String(channel.id) } });
-  return res.json({ provider: { ...input, channelId: channel.id } });
+  const { label, ...channelInput } = input;
+  const channel = await registerPaymentChannel({
+    ...channelInput,
+    ...(label ? { description: label } : {}),
+  });
+  const current = await getPlatformPaymentMethodConfiguration();
+  if (current.paymentMethods.some((method) => method.channelId === channel.id)) {
+    return res.status(409).json({ error: 'Payment method already exists' });
+  }
+  const typeLabel = input.channelType === 'bank'
+    ? 'Bank'
+    : input.channelType === 'till'
+      ? 'M-Pesa till'
+      : 'M-Pesa paybill';
+  const method = platformPaymentMethodSchema.parse({
+    id: String(channel.id),
+    label: input.label || `${typeLabel} ${input.shortCode}`,
+    channelType: input.channelType,
+    channelId: channel.id,
+    shortCode: input.shortCode,
+    accountNumber: input.accountNumber ?? null,
+  });
+  const methods = [...current.paymentMethods, method];
+  await savePlatformPaymentMethods(methods, current.provider ?? method);
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'add_billing_payment_method',
+      targetType: 'system_settings',
+      targetId: method.id,
+      tenantId: null,
+    },
+  });
+  await recordAuthAuditEvent({
+    actorType: 'admin',
+    actorId: req.auth?.sub ?? null,
+    action: 'admin.billing_provider.add',
+    outcome: 'success',
+    ip: req.ip,
+    userAgent: req.get('user-agent'),
+    metadata: { channelType: method.channelType, channelId: method.id },
+  });
+  return res.status(201).json(await getPlatformPaymentMethodConfiguration());
+}));
+
+router.patch('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
+  if (!req.adminAccess?.isSuperAdmin) {
+    return res.status(403).json({ error: 'Only a super administrator can change the active payment method' });
+  }
+  if (
+    req.body &&
+    typeof req.body === 'object' &&
+    'paymentMethodId' in req.body
+  ) {
+    const input = parseBody(billingProviderSelectionSchema, req.body);
+    const configuration = await selectPlatformPaymentMethod(input.paymentMethodId);
+    if (!configuration) return res.status(404).json({ error: 'Payment method not found' });
+    await prisma.adminAuditLog.create({
+      data: {
+        adminId: req.auth?.sub ?? 'unknown',
+        action: 'select_billing_payment_method',
+        targetType: 'system_settings',
+        targetId: input.paymentMethodId,
+        tenantId: null,
+      },
+    });
+    await recordAuthAuditEvent({
+      actorType: 'admin',
+      actorId: req.auth?.sub ?? null,
+      action: 'admin.billing_provider.select',
+      outcome: 'success',
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+      metadata: { paymentMethodId: input.paymentMethodId },
+    });
+    return res.json(configuration);
+  }
+
+  const input = parseBody(billingProviderSchema, req.body);
+  const { label, ...channelInput } = input;
+  const channel = await registerPaymentChannel({
+    ...channelInput,
+    ...(label ? { description: label } : {}),
+  });
+  const current = await getPlatformPaymentMethodConfiguration();
+  const method = current.paymentMethods.find((item) => item.channelId === channel.id) ??
+    platformPaymentMethodSchema.parse({
+      id: String(channel.id),
+      label: input.label || `${input.channelType === 'bank' ? 'Bank' : input.channelType === 'till' ? 'M-Pesa till' : 'M-Pesa paybill'} ${input.shortCode}`,
+      channelType: input.channelType,
+      channelId: channel.id,
+      shortCode: input.shortCode,
+      accountNumber: input.accountNumber ?? null,
+    });
+  const methods = current.paymentMethods.some((item) => item.id === method.id)
+    ? current.paymentMethods
+    : [...current.paymentMethods, method];
+  await savePlatformPaymentMethods(methods, method);
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'update_billing_provider',
+      targetType: 'system_settings',
+      targetId: method.id,
+      tenantId: null,
+    },
+  });
+  await recordAuthAuditEvent({
+    actorType: 'admin',
+    actorId: req.auth?.sub ?? null,
+    action: 'admin.billing_provider.update',
+    outcome: 'success',
+    ip: req.ip,
+    userAgent: req.get('user-agent'),
+    metadata: { channelType: method.channelType, channelId: method.id },
+  });
+  return res.json(await getPlatformPaymentMethodConfiguration());
 }));
 
 // Subscription terms are negotiated per shop. Only system administrators can
