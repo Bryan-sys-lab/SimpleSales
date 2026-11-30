@@ -473,6 +473,7 @@
   "receiveStockUnmatched": "Haijaoanishwa",
   "staffLoginChooseShop": "Chagua duka",
   "staffLoginCancel": "Ghairi",
+  "loginAccountAccessRevoked": "Wasifu wa duka hili hauna ruhusa tena. Unganisha kwenye seva au wasiliana na msimamizi kabla ya kuingia.",
   "stocktakeEnterAllCounts": "Ingiza kila hesabu kabla ya kutumia",
   "stocktakeCancel": "Ghairi",
   "stocktakeSave": "Hifadhi",

@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../db/database_helper.dart';
 import 'analytics.dart';
 import 'failure_recorder.dart';
+import 'account_access_revocation_service.dart';
 import 'identity_service.dart';
 import 'roles.dart';
 import 'staff_credential_cache.dart';
@@ -19,6 +20,14 @@ import '../profile/shop_profile.dart';
 /// attributed to whoever last used the phone rather than whoever is holding
 /// it now.
 class AppState extends ChangeNotifier {
+  AppState() {
+    _revocationSubscription =
+        AccountAccessRevocationService.changes.listen(_handleRevocation);
+  }
+
+  late final StreamSubscription<AccountAccessRevocation>
+      _revocationSubscription;
+
   Owner? owner;
   String? currentStaffName;
   bool isOwnerSession = false;
@@ -156,6 +165,51 @@ class AppState extends ChangeNotifier {
 
   bool _disposed = false;
 
+  void _handleRevocation(AccountAccessRevocation revocation) {
+    final staffId = revocation.staffId;
+    final tenantId = revocation.tenantId;
+    if (staffId != null && tenantId != null) {
+      unawaited(_signOutIfRevokedStaff(tenantId, staffId));
+      return;
+    }
+    if (revocation.tenantId == null) {
+      if (isSignedIn) signOut();
+      return;
+    }
+    unawaited(_signOutIfRevokedTenant(revocation.tenantId!));
+  }
+
+  Future<void> _signOutIfRevokedTenant(String tenantId) async {
+    if (_disposed || !isSignedIn) return;
+    try {
+      final activeTenantId = await WorkspaceService.activeTenantId();
+      if (!_disposed && isSignedIn && activeTenantId == tenantId) {
+        signOut();
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Could not verify the active shop after access revocation: '
+          '$error\n$stackTrace');
+      if (!_disposed && isSignedIn) signOut();
+    }
+  }
+
+  Future<void> _signOutIfRevokedStaff(String tenantId, int staffId) async {
+    if (_disposed || !isSignedIn || currentStaffId != staffId) return;
+    try {
+      final activeTenantId = await WorkspaceService.activeTenantId();
+      if (!_disposed &&
+          isSignedIn &&
+          currentStaffId == staffId &&
+          activeTenantId == tenantId) {
+        signOut();
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Could not verify the active shop after staff revocation: '
+          '$error\n$stackTrace');
+      if (!_disposed && isSignedIn && currentStaffId == staffId) signOut();
+    }
+  }
+
   /// Whether this session has been torn down.
   ///
   /// Exists because [loadOwner] awaits real I/O and its caller — the boot gate —
@@ -215,6 +269,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_revocationSubscription.cancel());
     super.dispose();
   }
 
@@ -320,7 +375,7 @@ class AppState extends ChangeNotifier {
       // SharedPreferences is unavailable in some test environments; the
       // in-memory fields are enough.
     }
-    if (notify) notifyListeners();
+    if (notify && !_disposed) notifyListeners();
   }
 
   /// Moves to another shop on this device, and signs in to it.

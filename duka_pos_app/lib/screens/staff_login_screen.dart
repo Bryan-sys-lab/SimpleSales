@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../routing/routes.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
+import '../services/account_access_revocation_service.dart';
 import '../services/backend_service.dart';
 import '../services/staff_credential_cache.dart';
 import '../widgets/staff_pin_change_dialog.dart';
@@ -267,6 +268,17 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       }
       final String? requestedTenant =
           activeTenant ?? (shopIdField.isNotEmpty ? shopIdField : null);
+      final accessAllowed =
+          await AccountAccessRevocationService.maySignInToWorkspace(
+        workspaceKey: await WorkspaceService.activeWorkspaceKey(),
+        tenantIdOverride: requestedTenant,
+      );
+      if (!mounted) return;
+      if (!accessAllowed) {
+        setState(() =>
+            _error = AppLocalizations.of(context).loginAccountAccessRevoked);
+        return;
+      }
       if (kDebugMode) {
         debugPrint(
           '[StaffLogin] submit mode=${kIsWeb ? 'web' : 'native'}',
@@ -288,7 +300,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
             BackendService.isAuthoritativeStaffAuthenticationRejection(
           backendResponse,
         );
-        final bool transportFailure = backendResponse?['_transportFailure'] == true;
+        final bool transportFailure =
+            backendResponse?['_transportFailure'] == true;
         final bool success = !rejected &&
             !transportFailure &&
             backendResponse != null &&
@@ -361,13 +374,34 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
             onlineResponse = backendResponse;
             if (BackendService.isAuthoritativeStaffAuthenticationRejection(
                 backendResponse)) {
+              final diagnostics = backendResponse?['_diagnostics'];
+              final statusCode =
+                  diagnostics is Map ? diagnostics['statusCode'] : null;
+              if (localPinVerified && statusCode == 401 && staff.id != null) {
+                await AccountAccessRevocationService.recordStaffRevocation(
+                  tenantId: requestedTenant,
+                  staffId: staff.id!,
+                );
+                onlineResponse?['_accessRevoked'] = true;
+              }
               staff = null;
             } else if (backendResponse?['_transportFailure'] == true ||
                 backendResponse == null ||
                 backendResponse.isEmpty) {
-              final lease = staff.id == null ? null : await StaffCredentialCache.readOfflineLease(staff.id!);
-              final leaseExpiresAt = DateTime.tryParse((lease?['expiresAt'] as String?) ?? '');
-              final leaseValid = lease == null || (leaseExpiresAt != null && leaseExpiresAt.isAfter(DateTime.now()));
+              final lease = staff.id == null
+                  ? null
+                  : await StaffCredentialCache.readOfflineLease(staff.id!);
+              final leaseExpiresAt =
+                  DateTime.tryParse((lease?['expiresAt'] as String?) ?? '');
+              final staffRevoked = staff.id != null &&
+                  await AccountAccessRevocationService.isStaffRevoked(
+                    tenantId: requestedTenant,
+                    staffId: staff.id!,
+                  );
+              final leaseValid = !staffRevoked &&
+                  lease != null &&
+                  leaseExpiresAt != null &&
+                  leaseExpiresAt.isAfter(DateTime.now());
               if (!leaseValid) {
                 staff = null;
                 await AuthService.recordFailure(userKey);
@@ -377,7 +411,15 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                   username: username,
                   pin: password,
                   requestedTenant: requestedTenant);
-              if (merged != null) staff = merged;
+              if (merged != null) {
+                staff = merged;
+                if (staff.id != null) {
+                  await AccountAccessRevocationService.clearStaffRevocation(
+                    tenantId: requestedTenant,
+                    staffId: staff.id!,
+                  );
+                }
+              }
             }
           } catch (error, stack) {
             if (kDebugMode) {
@@ -407,6 +449,12 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
             await AuthService.recordFailure(userKey);
           } else {
             await AuthService.recordSuccess(userKey);
+            if (requestedTenant != null && staff.id != null) {
+              await AccountAccessRevocationService.clearStaffRevocation(
+                tenantId: requestedTenant,
+                staffId: staff.id!,
+              );
+            }
           }
         }
       }
@@ -414,9 +462,11 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       if (staff == null) {
         if (!mounted) return;
         setState(() {
-          _error = onlineResponse?['_transportFailure'] == true
-              ? AppLocalizations.of(context).loginNetworkError
-              : AppLocalizations.of(context).loginWrongCredentials;
+          _error = onlineResponse?['_accessRevoked'] == true
+              ? AppLocalizations.of(context).loginAccountAccessRevoked
+              : onlineResponse?['_transportFailure'] == true
+                  ? AppLocalizations.of(context).loginNetworkError
+                  : AppLocalizations.of(context).loginWrongCredentials;
         });
         return;
       }
@@ -584,7 +634,8 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
                       autofillHints: const <String>[AutofillHints.password],
                       inputFormatters: <TextInputFormatter>[
                         FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(PinRules.staffLoginMaxLength),
+                        LengthLimitingTextInputFormatter(
+                            PinRules.staffLoginMaxLength),
                       ],
                       decoration: InputDecoration(
                         labelText: l10n.staffPasswordLabel,

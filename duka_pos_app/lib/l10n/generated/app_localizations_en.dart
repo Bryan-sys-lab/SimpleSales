@@ -4679,6 +4679,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginNetworkError => 'Could not reach the shop server. Try again.';
 
   @override
+  String get loginAccountAccessRevoked =>
+      'This shop profile is no longer authorized. Connect to the server or contact an administrator before signing in.';
+
+  @override
   String get permissionsTitle => 'Set up your till';
 
   @override

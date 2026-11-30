@@ -257,9 +257,11 @@ class AccountDeletionService {
     // locally AFTER the request, not before it.
     var remoteDeleted = false;
     try {
-      remoteDeleted = await _deleteRemoteAccount(email: owner.email);
+      remoteDeleted = await _deleteRemoteAccount();
     } catch (_) {
       remoteDeleted = false;
+    }
+    if (!remoteDeleted) {
       // Persist a pending-deletion record so the next launch retries until the
       // online account is gone — required for Play Store data-deletion compliance.
       try {
@@ -671,12 +673,8 @@ class AccountDeletionService {
     }
   }
 
-  static Future<bool> _deleteRemoteAccount({required String email}) async {
-    if (email.trim().isEmpty) return false;
-    final response = await BackendService.deleteRequest('auth/account', {
-      'email': email.trim(),
-    });
-    return response;
+  static Future<bool> _deleteRemoteAccount() async {
+    return BackendService.deleteRequest('auth/account', const {});
   }
 
   static const _pendingDeletionKey = 'duka_pending_account_deletion';
@@ -713,7 +711,7 @@ class AccountDeletionService {
     final email = await pendingDeletionEmail();
     if (email == null || email.trim().isEmpty) return false;
     try {
-      final ok = await _deleteRemoteAccount(email: email);
+      final ok = await _deleteRemoteAccount();
       if (ok) {
         await _storage.delete(key: _pendingDeletionKey);
       }

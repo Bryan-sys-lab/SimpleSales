@@ -15,6 +15,7 @@ import 'etims/etims_service.dart';
 import 'encrypted_backup_service.dart';
 import 'identity_service.dart';
 import 'row_scope.dart';
+import 'account_access_revocation_service.dart';
 import 'workspace_service.dart';
 import 'staff_credential_cache.dart';
 import 'auth_service.dart';
@@ -943,6 +944,7 @@ class BackendService {
         if (!_isBackendRequest(error.requestOptions.uri)) {
           return handler.next(error);
         }
+        await _recordRevokedAccountAccess(error);
         if (error.response?.statusCode == 401 &&
             error.requestOptions.extra['staffSessionToken'] == null &&
             error.requestOptions.extra[_authRetriedKey] != true) {
@@ -982,6 +984,47 @@ class BackendService {
     _initialized = true;
     // Warm up the backend (Neon cold start) so the first real request is fast.
     unawaited(_dio.get('$backendUrl/ready').then((_) {}, onError: (_) {}));
+  }
+
+  static Future<void> _recordRevokedAccountAccess(DioException error) async {
+    final responseData = error.response?.data;
+    final responseCode = responseData is Map ? responseData['code'] : null;
+    final statusCode = error.response?.statusCode;
+    final isProfileRevocation = statusCode == 403 &&
+        (responseCode == 'ACCOUNT_ACCESS_REVOKED' ||
+            responseCode == 'PROFILE_ACCESS_REVOKED');
+    final isRevokedStaffSession = statusCode == 401 &&
+        error.requestOptions.extra['staffSessionToken'] is String &&
+        responseCode != 'INVALID_CREDENTIALS';
+    if (!isProfileRevocation && !isRevokedStaffSession) return;
+
+    final overrideTenant = error.requestOptions.extra['staffTenantOverride'];
+    final headerTenant = error.requestOptions.headers['x-tenant-id'] ??
+        error.requestOptions.headers['X-Tenant-Id'];
+    final tenantId = overrideTenant is String && overrideTenant.isNotEmpty
+        ? overrideTenant
+        : headerTenant is String && headerTenant.isNotEmpty
+            ? headerTenant
+            : await WorkspaceService.activeTenantId();
+    try {
+      final staffId = error.requestOptions.extra['staffLocalId'];
+      if (isRevokedStaffSession &&
+          staffId is int &&
+          tenantId != null &&
+          tenantId.isNotEmpty) {
+        await AccountAccessRevocationService.recordStaffRevocation(
+          tenantId: tenantId,
+          staffId: staffId,
+        );
+      } else {
+        await AccountAccessRevocationService.recordRevocation(
+            tenantId: tenantId);
+      }
+    } catch (recordError, stackTrace) {
+      debugPrint(
+        'Could not persist revoked account access: $recordError\n$stackTrace',
+      );
+    }
   }
 
   /// Points the till at the shop the verify flow just linked.
@@ -1489,12 +1532,10 @@ class BackendService {
     );
   }
 
-  /// A `DELETE` that returns true for any 2xx.
+  /// A `DELETE` that returns true only when the server confirms a 2xx.
   ///
-  /// Dio has no `delete` that both sends a body and swallows a 404 the way the
-  /// callers here want, so the shape is stated once. A 404 is `true`: the
-  /// account the caller is deleting is already gone, which for a deletion is
-  /// success, and re-reporting it would have the owner delete twice.
+  /// A 404 is not success: it can mean the server does not implement the
+  /// deletion route, leaving remote access active while the app reports success.
   ///
   /// Takes the PATH ONLY and builds the absolute URL itself. A caller that
   /// could pass its own path slipped through with a relative one —
@@ -1512,7 +1553,7 @@ class BackendService {
       return response.statusCode == null ||
           (response.statusCode! >= 200 && response.statusCode! < 300);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) return true;
+      if (e.response?.statusCode == 404) return false;
       rethrow;
     }
   }
@@ -2137,7 +2178,8 @@ class BackendService {
       options: Options(
         extra: <String, Object>{
           'staffSessionToken': token,
-          'staffTenantOverride': tenantId
+          'staffTenantOverride': tenantId,
+          'staffLocalId': staffId,
         },
         headers: <String, String>{'x-tenant-id': tenantId},
       ),

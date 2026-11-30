@@ -1419,6 +1419,7 @@
   "staffPasswordLabel": "Password",
   "loginWrongCredentials": "Wrong username or password",
   "loginNetworkError": "Could not reach the shop server. Try again.",
+  "loginAccountAccessRevoked": "This shop profile is no longer authorized. Connect to the server or contact an administrator before signing in.",
   "permissionsTitle": "Set up your till",
   "permissionsSubtitle": "These two let the till do its job. You can skip either one and change it later in Settings.",
   "permissionsCameraTitle": "Camera",

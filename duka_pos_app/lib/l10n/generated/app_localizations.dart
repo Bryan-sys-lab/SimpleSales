@@ -7790,6 +7790,12 @@ abstract class AppLocalizations {
   /// **'Could not reach the shop server. Try again.'**
   String get loginNetworkError;
 
+  /// No description provided for @loginAccountAccessRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'This shop profile is no longer authorized. Connect to the server or contact an administrator before signing in.'**
+  String get loginAccountAccessRevoked;
+
   /// No description provided for @permissionsTitle.
   ///
   /// In en, this message translates to:

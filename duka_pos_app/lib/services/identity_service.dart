@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -22,7 +23,13 @@ class IdentityService {
   /// Shared HTTP client owned by this service. All identity requests go through
   /// it so connect/send/receive timeouts are consistent and the client is
   /// closed when the service is disposed.
-  static final http.Client _client = http.Client();
+  static http.Client _client = http.Client();
+
+  @visibleForTesting
+  static void setHttpClientForTesting(http.Client? client) {
+    _client.close();
+    _client = client ?? http.Client();
+  }
 
   static const Duration _responseTimeout = Duration(seconds: 15);
 
@@ -136,7 +143,7 @@ class IdentityService {
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       final access = data['access_token'] as String?;
       final refresh = data['refresh_token'] as String?;
-      final expiresIn = data['expires_in_seconds'] as int? ?? 3600;
+      final expiresIn = data['expires_in_seconds'] as int? ?? (12 * 3600);
       await _storeTokens(
         accessToken: access,
         refreshToken: refresh,
@@ -323,12 +330,15 @@ class IdentityService {
     await _clearStoredTokens();
   }
 
-  static Future<Map<String, dynamic>?> me() async {
+  static Future<Map<String, dynamic>?> me({String? tenantId}) async {
     try {
       final token = await accessToken;
       final resp = await _client.get(
         Uri.parse('$backendUrl/auth/me'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: {
+          'Authorization': 'Bearer $token',
+          if (tenantId != null && tenantId.isNotEmpty) 'x-tenant-id': tenantId,
+        },
       ).timeout(_responseTimeout,
           onTimeout: () => throw TimeoutException('profile fetch timed out'));
       if (resp.statusCode == 200) {
@@ -346,6 +356,18 @@ class IdentityService {
 
   static Future<SessionRenewal> renew() async {
     return _refreshing ??= _renew().whenComplete(() => _refreshing = null);
+  }
+
+  static Future<void> refreshIfNeeded({DateTime? now}) async {
+    final refreshToken = await _storage.read(key: _refreshTokenKey);
+    final rawExpiry = await _storage.read(key: _expiryKey);
+    final expiry = rawExpiry == null ? null : DateTime.tryParse(rawExpiry);
+    if (refreshToken == null ||
+        expiry == null ||
+        expiry.isAfter((now ?? DateTime.now()).add(const Duration(hours: 6)))) {
+      return;
+    }
+    await renew();
   }
 
   static Future<SessionRenewal> _renew() async {
@@ -366,7 +388,7 @@ class IdentityService {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final access = data['access_token'] as String?;
         final refresh = data['refresh_token'] as String? ?? refreshToken;
-        final expiresIn = data['expires_in_seconds'] as int? ?? 3600;
+        final expiresIn = data['expires_in_seconds'] as int? ?? (12 * 3600);
         final tier = await tokenTier ?? 'access';
         await _storeTokens(
           accessToken: access,

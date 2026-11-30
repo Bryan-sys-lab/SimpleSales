@@ -12,6 +12,7 @@ import '../routing/routes.dart';
 import '../services/app_stage.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
+import '../services/account_access_revocation_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_haptics.dart';
 import '../theme/app_shapes.dart';
@@ -229,6 +230,15 @@ class _LoginScreenState extends State<LoginScreen> {
       final bool ok = await AuthService.verifyPin(pin, owner.pinHash);
       if (!mounted) return;
       if (ok) {
+        final accessAllowed =
+            await AccountAccessRevocationService.maySignInToWorkspace(
+          workspaceKey: state.workspaceKey,
+        );
+        if (!mounted) return;
+        if (!accessAllowed) {
+          _refuse(AppLocalizations.of(context).loginAccountAccessRevoked);
+          return;
+        }
         await AuthService.recordSuccess(userKey);
         final String hash = owner.pinHash;
         if (AuthService.needsUpgrade(hash)) {

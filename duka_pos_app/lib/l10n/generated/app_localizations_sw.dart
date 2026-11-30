@@ -4684,6 +4684,10 @@ class AppLocalizationsSw extends AppLocalizations {
   String get loginNetworkError => 'Could not reach the shop server. Try again.';
 
   @override
+  String get loginAccountAccessRevoked =>
+      'Wasifu wa duka hili hauna ruhusa tena. Unganisha kwenye seva au wasiliana na msimamizi kabla ya kuingia.';
+
+  @override
   String get permissionsTitle => 'Set up your till';
 
   @override

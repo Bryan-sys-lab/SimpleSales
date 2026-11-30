@@ -396,6 +396,7 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
   late AppState _appState;
   int _lastSeenGeneration = -1;
   bool _lastIdentityVerified = false;
+  Timer? _sessionRefreshTimer;
 
   /// Generation counter for snapshot requests. Incremented on every explicit
   /// transition that warrants a fresh snapshot (init, foreground resume, link
@@ -416,10 +417,17 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
     _lastIdentityVerified = _appState.identityVerified;
     _appState.addListener(_onSessionChanged);
     WidgetsBinding.instance.addObserver(this);
+    _sessionRefreshTimer = Timer.periodic(
+      const Duration(minutes: 15),
+      (_) => unawaited(_refreshIdentitySession()),
+    );
     // Read in the first frame, not in initState: the session completes its own
     // bootstrap before this widget is mounted, but reading a provider before
     // the first build is the kind of thing that works by accident.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sync();
+      unawaited(_refreshIdentitySession());
+    });
   }
 
   @override
@@ -427,6 +435,7 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
     _channel.removeListener(_onLiveMessage);
     _appState.removeListener(_onSessionChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _sessionRefreshTimer?.cancel();
     super.dispose();
   }
 
@@ -479,10 +488,22 @@ class _LiveChannelGateState extends State<_LiveChannelGate>
     final foreground = state == AppLifecycleState.resumed;
     context.read<LiveChannelService>().setForeground(foreground);
     if (foreground) {
+      unawaited(_refreshIdentitySession());
       // A foreground transition is an explicit sync trigger: advance the
       // generation so exactly one snapshot is requested.
       _snapshotGeneration++;
       unawaited(_sync());
+    }
+  }
+
+  Future<void> _refreshIdentitySession() async {
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    try {
+      await IdentityService.refreshIfNeeded();
+    } catch (error, stack) {
+      debugPrint('Could not refresh the active app session: $error\n$stack');
     }
   }
 
