@@ -459,14 +459,9 @@ export const billingProviderSchema = z.object({
   channelType: z.enum(['till', 'paybill', 'bank']),
   shortCode: z.string().trim().regex(/^\d{5,12}$/),
   accountNumber: z.string().trim().regex(/^\d{3,30}$/).optional(),
-  label: z.string().trim().min(1).max(120).optional(),
 }).strict().superRefine((value, context) => {
   if (value.channelType === 'bank' && !value.accountNumber) context.addIssue({ code: 'custom', path: ['accountNumber'], message: 'Bank account number is required' });
 });
-
-export const billingProviderSelectionSchema = z.object({
-  paymentMethodId: z.string().trim().min(1).max(64),
-}).strict();
 
 export const subscriptionPaymentSchema = z.object({
   phoneNumber: z.string().trim().regex(/^\+?\d{9,15}$/),

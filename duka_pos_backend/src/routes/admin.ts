@@ -8,7 +8,7 @@ import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { asyncHandler, requireUser } from '../lib/http';
-import { adminAuditSchema, adminListQuerySchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema, billingProviderSchema, billingProviderSelectionSchema } from '../lib/validation';
+import { adminAuditSchema, adminListQuerySchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema, billingProviderSchema } from '../lib/validation';
 import { prisma } from '../lib/prisma';
 import { runRetention } from '../lib/retention';
 import { log } from '../lib/observability';
@@ -18,7 +18,7 @@ import { commercialContributionSelect, projectCommercialContribution } from '../
 import { aggregateCommercialRows, COMMERCIAL_DISCLOSURE_THRESHOLDS, commercialRetentionCutoff, isEligibleForCommercialOutput, prepareCommercialAggregateOutput } from '../lib/commercial_controls';
 import { buildCommercialQualityReport, dedupeCommercialRows } from '../lib/commercial_quality';
 import { generateVoucher } from '../lib/entitlements';
-import { addPlatformPaymentMethod, getPlatformPaymentMethodConfiguration, registerPaymentChannel, selectPlatformPaymentMethod } from '../services/payhero';
+import { registerPaymentChannel } from '../services/payhero';
 
 const router = Router();
 
@@ -124,78 +124,18 @@ router.post('/diagnostics', requireRole('admin', 'manager', 'cashier'), asyncHan
 router.use(systemAdminMiddleware);
 
 router.get('/billing/provider', asyncHandler(async (_req: Request, res: Response) => {
-  const configuration = await getPlatformPaymentMethodConfiguration();
-  return res.json(configuration);
-}));
-
-router.post('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
-  const input = parseBody(billingProviderSchema, req.body);
-  const channel = await registerPaymentChannel(input);
-  const result = await addPlatformPaymentMethod({
-    ...input,
-    channelId: channel.id,
-  });
-  if (!result.added) {
-    return res.status(409).json({ error: 'Payment method already exists' });
-  }
-  await prisma.adminAuditLog.create({
-    data: {
-      adminId: req.auth?.sub ?? 'unknown',
-      action: 'add_billing_payment_method',
-      targetType: 'system_settings',
-      targetId: result.method.id,
-      tenantId: null,
-    },
-  });
-  const configuration = await getPlatformPaymentMethodConfiguration();
-  return res.status(201).json(configuration);
+  const rows = await prisma.systemSettings.findMany({ where: { key: { in: ['billing_channel_type', 'billing_channel_id', 'billing_short_code', 'billing_account_number'] } } });
+  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  return res.json({ provider: { channelType: values.billing_channel_type ?? null, channelId: values.billing_channel_id ? Number(values.billing_channel_id) : null, shortCode: values.billing_short_code ?? null, accountNumber: values.billing_account_number ?? null } });
 }));
 
 router.patch('/billing/provider', asyncHandler(async (req: Request, res: Response) => {
-  if (
-    req.body &&
-    typeof req.body === 'object' &&
-    'paymentMethodId' in req.body
-  ) {
-    const input = parseBody(billingProviderSelectionSchema, req.body);
-    const configuration = await selectPlatformPaymentMethod(input.paymentMethodId);
-    if (!configuration) {
-      return res.status(404).json({ error: 'Payment method not found' });
-    }
-    await prisma.adminAuditLog.create({
-      data: {
-        adminId: req.auth?.sub ?? 'unknown',
-        action: 'select_billing_payment_method',
-        targetType: 'system_settings',
-        targetId: input.paymentMethodId,
-        tenantId: null,
-      },
-    });
-    return res.json(configuration);
-  }
-
-  // Keep the older single-destination update contract working by adding the
-  // supplied destination and making it active.
   const input = parseBody(billingProviderSchema, req.body);
   const channel = await registerPaymentChannel(input);
-  const result = await addPlatformPaymentMethod({
-    ...input,
-    channelId: channel.id,
-  });
-  const configuration = await selectPlatformPaymentMethod(result.method.id);
-  if (!configuration) {
-    throw new Error('Saved platform payment method could not be selected');
-  }
-  await prisma.adminAuditLog.create({
-    data: {
-      adminId: req.auth?.sub ?? 'unknown',
-      action: 'update_billing_provider',
-      targetType: 'system_settings',
-      targetId: result.method.id,
-      tenantId: null,
-    },
-  });
-  return res.json(configuration);
+  const values = { billing_channel_type: input.channelType, billing_channel_id: String(channel.id), billing_short_code: input.shortCode, billing_account_number: input.accountNumber ?? '' };
+  await prisma.$transaction(Object.entries(values).map(([key, value]) => prisma.systemSettings.upsert({ where: { key }, update: { value }, create: { key, value } })));
+  await prisma.adminAuditLog.create({ data: { adminId: req.auth?.sub ?? 'unknown', action: 'update_billing_provider', targetType: 'system_settings', tenantId: null } });
+  return res.json({ provider: { ...input, channelId: channel.id } });
 }));
 
 // Subscription terms are negotiated per shop. Only system administrators can
