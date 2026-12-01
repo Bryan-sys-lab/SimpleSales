@@ -221,7 +221,10 @@ describe('admin observability summaries', () => {
       shopName: 'Shop One',
       createdAt: '2026-11-20T00:00:00.000Z',
       deletedAt: null,
+      ownerName: null,
       ownerProfilePhotoUrl: null,
+      ownerAccountLinked: false,
+      ownerAccountRestorable: false,
       _count: { profiles: 3, sales: 42 },
       activity30d: { salesCount: 5, lastSaleAt: '2026-11-25T10:00:00.000Z' },
     }]);
@@ -278,7 +281,10 @@ describe('admin observability summaries', () => {
       shopName: 'Archived Shop',
       createdAt: '2026-11-20T00:00:00.000Z',
       deletedAt: '2026-11-24T00:00:00.000Z',
+      ownerName: null,
       ownerProfilePhotoUrl: null,
+      ownerAccountLinked: false,
+      ownerAccountRestorable: false,
       _count: { profiles: 0, sales: 12 },
     }]);
     expect(response.body.nextCursor).toBe('tenant-older');

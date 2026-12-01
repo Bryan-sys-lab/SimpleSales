@@ -64,10 +64,12 @@ describe('admin user directories', () => {
       createdAt: new Date(`2026-11-25T00:${String(index).padStart(2, '0')}:00.000Z`),
       profiles: [{
         id: `profile-${index}`,
+        name: `Owner ${index}`,
         role: 'admin',
         active: true,
         photoUrl: `https://images.example.test/profile-${index}.jpg`,
-        tenant: { id: `tenant-${index}`, shopName: `Shop ${index}` },
+        deletedAt: null,
+        tenant: { id: `tenant-${index}`, shopName: `Shop ${index}`, deletedAt: null },
       }],
     });
     mocks.prisma.user.findMany.mockImplementation(({ cursor }: { cursor?: { id: string } }) =>
@@ -83,6 +85,7 @@ describe('admin user directories', () => {
     expect(response.body.users[0].id).toBe('user-26');
     expect(response.body.users[25].id).toBe('user-1');
     expect(response.body.users[0].profiles[0].tenant.shopName).toBe('Shop 26');
+    expect(response.body.users[0].displayName).toBe('Owner 26');
     expect(response.body.users[0].profiles[0].photoUrl).toBe('https://images.example.test/profile-26.jpg');
     expect(response.body.users[0]).not.toHaveProperty('email');
     expect(response.body.users[0].profiles[0].active).toBe(true);
@@ -99,8 +102,7 @@ describe('admin user directories', () => {
     expect(mocks.prisma.user.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       select: expect.objectContaining({
         profiles: expect.objectContaining({
-          where: { deletedAt: null },
-          select: expect.objectContaining({ active: true, photoUrl: true }),
+          select: expect.objectContaining({ active: true, name: true, photoUrl: true }),
         }),
       }),
     }));
@@ -114,8 +116,10 @@ describe('admin user directories', () => {
       active: true,
       createdAt: new Date(`2026-11-25T00:${String(index).padStart(2, '0')}:00.000Z`),
       photoUrl: `https://images.example.test/profile-${index}.jpg`,
-      user: { email: `user-${index}@example.com` },
-      tenant: { id: `tenant-${index}`, shopName: `Shop ${index}`, createdAt: new Date('2026-11-20T00:00:00.000Z') },
+      deletedAt: null,
+      userId: `user-${index}`,
+      user: { id: `user-${index}`, email: `user-${index}@example.com` },
+      tenant: { id: `tenant-${index}`, shopName: `Shop ${index}`, createdAt: new Date('2026-11-20T00:00:00.000Z'), deletedAt: null },
     });
     mocks.prisma.profile.findMany.mockImplementation(({ cursor }: { cursor?: { id: string } }) =>
       Promise.resolve(cursor
@@ -132,7 +136,8 @@ describe('admin user directories', () => {
     expect(response.body.users[0].tenant.shopName).toBe('Shop 26');
     expect(response.body.users[0].tenant.createdAt).toBe('2026-11-20T00:00:00.000Z');
     expect(response.body.users[0].photoUrl).toBe('https://images.example.test/profile-26.jpg');
-    expect(response.body.users[0]).not.toHaveProperty('name');
+    expect(response.body.users[0].hasLoginAccount).toBe(true);
+    expect(response.body.users[0].name).toBe('Staff 26');
     expect(response.body.users[0]).not.toHaveProperty('user');
     expect(mocks.prisma.profile.findMany).toHaveBeenCalledTimes(2);
     expect(mocks.prisma.profile.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
@@ -140,6 +145,7 @@ describe('admin user directories', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: expect.objectContaining({ photoUrl: true }),
     }));
+    expect(mocks.prisma.profile.findMany.mock.calls[0][0]).not.toHaveProperty('where');
     expect(mocks.prisma.profile.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
       cursor: { id: 'profile-2' },
       skip: 1,
@@ -154,10 +160,12 @@ describe('admin user directories', () => {
       createdAt: new Date('2026-11-25T00:00:00.000Z'),
       profiles: [{
         id: 'profile-suspended',
+        name: 'Suspended Cashier',
         role: 'cashier',
         active: false,
         photoUrl: null,
-        tenant: { id: 'tenant-1', shopName: 'Shop One' },
+        deletedAt: null,
+        tenant: { id: 'tenant-1', shopName: 'Shop One', deletedAt: null },
       }],
     }]);
 
@@ -166,10 +174,12 @@ describe('admin user directories', () => {
     expect(response.status).toBe(200);
     expect(response.body.users[0].profiles).toEqual([{
       id: 'profile-suspended',
+      name: 'Suspended Cashier',
       role: 'cashier',
       active: false,
       photoUrl: null,
-      tenant: { id: 'tenant-1', shopName: 'Shop One' },
+      deletedAt: null,
+      tenant: { id: 'tenant-1', shopName: 'Shop One', deletedAt: null },
     }]);
   });
 
@@ -182,25 +192,65 @@ describe('admin user directories', () => {
       etimsEnabled: false,
       createdAt: new Date('2026-11-25T00:00:00.000Z'),
       deletedAt: null,
-      profiles: [{ photoUrl: 'https://images.example.test/owner.jpg' }],
+      profiles: [{
+        name: 'Owner Name',
+        email: 'owner@example.test',
+        photoUrl: 'https://images.example.test/owner.jpg',
+        user: { id: 'owner-1' },
+      }],
       _count: { profiles: 1, sales: 0 },
     }]);
 
     const response = await supertest(app).get('/admin/tenants?limit=1');
 
     expect(response.status).toBe(200);
+    expect(response.body.tenants[0].ownerName).toBe('Owner Name');
     expect(response.body.tenants[0].ownerProfilePhotoUrl).toBe('https://images.example.test/owner.jpg');
+    expect(response.body.tenants[0].ownerAccountLinked).toBe(true);
+    expect(response.body.tenants[0].ownerAccountRestorable).toBe(true);
     expect(response.body.tenants[0]).not.toHaveProperty('profiles');
     expect(mocks.prisma.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({
         profiles: {
-          where: { role: 'admin', deletedAt: null },
-          take: 1,
-          select: { photoUrl: true },
+          where: { role: 'admin' },
+          select: { name: true, email: true, photoUrl: true, user: { select: { id: true } } },
           orderBy: { createdAt: 'asc' },
         },
       }),
     }));
+  });
+
+  it('recognizes a verified re-registered owner by the archived profile email', async () => {
+    mocks.prisma.tenant.findMany.mockResolvedValue([{
+      id: 'tenant-archived',
+      shopName: 'Archived Shop',
+      businessProfile: 'duka',
+      mpesaEnabled: false,
+      etimsEnabled: false,
+      createdAt: new Date('2026-11-25T00:00:00.000Z'),
+      deletedAt: new Date('2026-11-26T00:00:00.000Z'),
+      profiles: [{
+        name: 'Original Owner',
+        email: 'owner@example.test',
+        photoUrl: null,
+        user: null,
+      }],
+      _count: { profiles: 0, sales: 0 },
+    }]);
+    mocks.prisma.user.findMany.mockResolvedValue([{ email: 'owner@example.test' }]);
+
+    const response = await supertest(app).get('/admin/tenants?status=archived&limit=1');
+
+    expect(response.status).toBe(200);
+    expect(response.body.tenants[0]).toMatchObject({
+      ownerName: 'Original Owner',
+      ownerAccountLinked: false,
+      ownerAccountRestorable: true,
+    });
+    expect(mocks.prisma.user.findMany).toHaveBeenCalledWith({
+      where: { email: { in: ['owner@example.test'] }, emailVerifiedAt: { not: null } },
+      select: { email: true },
+    });
   });
 
   it('includes unverified registered accounts before shop provisioning', async () => {
@@ -216,6 +266,7 @@ describe('admin user directories', () => {
     expect(response.status).toBe(200);
     expect(response.body.users).toEqual([{
       id: 'user-unprovisioned',
+      displayName: null,
       emailVerifiedAt: null,
       createdAt: '2026-11-24T00:00:00.000Z',
       profiles: [],

@@ -165,6 +165,7 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
       where: {
         userId: input.userId,
         tenant: { shopName: input.shopName.trim(), deletedAt: null },
+        role: 'admin',
         active: true,
         deletedAt: null,
       },
@@ -174,7 +175,7 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
   }
   // 2. any owned shop
   const owned = await prisma.profile.findFirst({
-    where: { userId: input.userId, active: true, deletedAt: null, tenant: { deletedAt: null } },
+    where: { userId: input.userId, role: 'admin', active: true, deletedAt: null, tenant: { deletedAt: null } },
     include: { tenant: true },
     orderBy: { createdAt: 'asc' },
   });
@@ -182,11 +183,21 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
 
   // 3. unclaimed profile by email
   const unclaimed = await prisma.profile.findFirst({
-    where: { email: input.email, userId: null, active: true, deletedAt: null, tenant: { deletedAt: null } },
+    where: {
+      email: input.email,
+      userId: null,
+      role: 'admin',
+      active: true,
+      deletedAt: null,
+      tenant: { deletedAt: null },
+    },
     include: { tenant: true },
   });
   if (unclaimed) {
-    const adopted = await prisma.profile.update({ where: { id: unclaimed.id }, data: { userId: input.userId, email: input.email } });
+    const adopted = await prisma.profile.update({
+      where: { id: unclaimed.id },
+      data: { userId: input.userId, email: input.email },
+    });
     return { tenantId: unclaimed.tenantId, shopName: unclaimed.tenant.shopName, profileId: adopted.id, created: false };
   }
 
@@ -196,8 +207,23 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
     data: {
       id: readableTenantId(input.ownerName!, input.shopName!),
       shopName: input.shopName!.trim(),
+      profiles: {
+        create: {
+          userId: input.userId,
+          name: input.ownerName!.trim(),
+          email: input.email,
+          role: 'admin',
+        },
+      },
+    },
+    select: {
+      id: true,
+      shopName: true,
+      profiles: { select: { id: true }, take: 1 },
     },
   });
+  const profile = tenant.profiles[0];
+  if (!profile) throw new Error('Tenant creation did not return its owner profile');
   try {
     await prisma.tenantSubscription.create({
       data: { tenantId: tenant.id, status: 'pending' },
@@ -205,11 +231,7 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
   } catch (error) {
     console.error('tenant_subscription_create_failed', error);
   }
-  const profile = await prisma.profile.create({
-    data: { userId: input.userId, tenantId: tenant.id, name: input.ownerName!.trim(), email: input.email, role: 'admin' },
-  });
-  const created = { tenant, profile };
-  return { tenantId: created.tenant.id, shopName: created.tenant.shopName, profileId: created.profile.id, created: true };
+  return { tenantId: tenant.id, shopName: tenant.shopName, profileId: profile.id, created: true };
 }
 
 async function issueRefreshToken(
@@ -847,16 +869,44 @@ router.delete('/account', authMiddleware, asyncHandler(async (req: Request, res:
       UPDATE tenants
       SET deleted_at = ?
       WHERE deleted_at IS NULL
-        AND id IN (SELECT tenant_id FROM profiles WHERE user_id = ?)
-        AND NOT EXISTS (
-          SELECT 1 FROM profiles
-          WHERE tenant_id = tenants.id AND deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM profiles removed_owner
+          WHERE removed_owner.tenant_id = tenants.id
+            AND removed_owner.user_id = ?
+            AND removed_owner.role = 'admin'
         )
-    `).bind(now, userId),
+        AND NOT EXISTS (
+          SELECT 1 FROM profiles owner
+          WHERE owner.tenant_id = tenants.id
+            AND owner.user_id IS NOT NULL
+            AND owner.user_id <> ?
+            AND owner.role = 'admin'
+            AND owner.active = 1
+            AND owner.deleted_at IS NULL
+        )
+    `).bind(now, userId, userId),
+    db.prepare(`
+      UPDATE profiles
+      SET active = 0,
+          deleted_at = COALESCE(deleted_at, ?),
+          refresh_token_hash = NULL,
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
+      WHERE tenant_id IN (
+        SELECT tenant_id
+        FROM profiles owner
+        JOIN tenants ON tenants.id = owner.tenant_id
+        WHERE owner.user_id = ?
+          AND owner.role = 'admin'
+          AND tenants.deleted_at = ?
+      )
+    `).bind(now, userId, now),
     db.prepare(`
       UPDATE auth_sessions
       SET revoked_at = ?,
-          revoked_reason = 'account_deleted',
+          revoked_reason = CASE WHEN user_id = ? THEN 'account_deleted' ELSE 'tenant_archived' END,
           refresh_token_hash = NULL,
           previous_token_hash = NULL,
           updated_at = ?
@@ -865,14 +915,17 @@ router.delete('/account', authMiddleware, asyncHandler(async (req: Request, res:
           user_id = ?
           OR profile_id IN (SELECT id FROM profiles WHERE user_id = ?)
           OR (
-            tenant_id IN (SELECT tenant_id FROM profiles WHERE user_id = ?)
-            AND NOT EXISTS (
-              SELECT 1 FROM profiles
-              WHERE tenant_id = auth_sessions.tenant_id AND deleted_at IS NULL
+            tenant_id IN (
+              SELECT tenants.id
+              FROM tenants
+              JOIN profiles owner ON owner.tenant_id = tenants.id
+              WHERE owner.user_id = ?
+                AND owner.role = 'admin'
+                AND tenants.deleted_at = ?
             )
           )
         )
-    `).bind(now, now, userId, userId, userId),
+    `).bind(now, userId, now, userId, userId, userId, now),
     db.prepare(`
       DELETE FROM users
       WHERE id = ?

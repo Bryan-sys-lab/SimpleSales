@@ -24,25 +24,31 @@ router.get('/users', asyncHandler(async (_req: Request, res) => {
   let cursor: { id: string } | undefined;
   while (true) {
     const page = await prisma.profile.findMany({
-      where: { deletedAt: null },
       ...(cursor ? { cursor, skip: 1 } : {}),
       select: {
         id: true,
+        name: true,
         role: true,
         active: true,
         createdAt: true,
         photoUrl: true,
-        tenant: { select: { id: true, shopName: true, createdAt: true } },
+        deletedAt: true,
+        userId: true,
+        user: { select: { id: true } },
+        tenant: { select: { id: true, shopName: true, createdAt: true, deletedAt: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: userDirectoryPageSize,
     });
     users.push(...page.map((profile) => ({
       id: profile.id,
+      name: profile.name,
       role: profile.role,
       active: profile.active,
       createdAt: profile.createdAt,
       photoUrl: profile.photoUrl,
+      deletedAt: profile.deletedAt,
+      hasLoginAccount: Boolean(profile.user?.id),
       tenant: profile.tenant,
     })));
     if (page.length < userDirectoryPageSize) break;
@@ -57,6 +63,11 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
   const profileId = req.params.profileId as string;
   const profile = await prisma.profile.findUnique({ where: { id: profileId } });
   if (!profile || profile.deletedAt) return res.status(404).json({ error: 'User not found' });
+  if (input.role === 'admin' && profile.role !== 'admin' && !profile.userId) {
+    return res.status(409).json({ error: 'An owner role requires a registered login account' });
+  }
+  const ownerNeedsReplacement = profile.role === 'admin' &&
+    (input.active === false || (input.role !== undefined && input.role !== 'admin'));
   const now = new Date().toISOString();
   const db = getD1DatabaseBinding();
   const results = await db.batch([
@@ -70,6 +81,18 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
           refresh_token_tier = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_tier END,
           refresh_token_rotated_at = CASE WHEN ? = 1 THEN NULL ELSE refresh_token_rotated_at END
       WHERE id = ? AND deleted_at IS NULL
+        AND (
+          ? = 0
+          OR EXISTS (
+            SELECT 1 FROM profiles owner
+            WHERE owner.tenant_id = profiles.tenant_id
+              AND owner.id <> profiles.id
+              AND owner.role = 'admin'
+              AND owner.user_id IS NOT NULL
+              AND owner.active = 1
+              AND owner.deleted_at IS NULL
+          )
+        )
       RETURNING id, tenant_id, role, active
     `).bind(
       input.active ?? null,
@@ -80,6 +103,7 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
       input.active === false ? 1 : 0,
       input.active === false ? 1 : 0,
       profileId,
+      ownerNeedsReplacement ? 1 : 0,
     ),
     db.prepare(`
       INSERT INTO admin_audit_logs (
@@ -112,6 +136,9 @@ router.patch('/users/:profileId', asyncHandler(async (req: Request, res) => {
     ),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
+    if (ownerNeedsReplacement) {
+      return res.status(409).json({ error: 'A tenant must keep at least one active owner account' });
+    }
     return res.status(404).json({ error: 'User not found' });
   }
   const updated: unknown = results[0]?.results?.[0];
@@ -197,6 +224,24 @@ router.delete('/users/:profileId', asyncHandler(async (req: Request, res) => {
           refresh_token_tier = NULL,
           refresh_token_rotated_at = NULL
       WHERE id = ? AND deleted_at IS NULL
+        AND (
+          role <> 'admin'
+          OR EXISTS (
+            SELECT 1 FROM profiles owner
+            WHERE owner.tenant_id = profiles.tenant_id
+              AND owner.id <> profiles.id
+              AND owner.role = 'admin'
+              AND owner.user_id IS NOT NULL
+              AND owner.active = 1
+              AND owner.deleted_at IS NULL
+          )
+          OR NOT EXISTS (
+            SELECT 1 FROM profiles other
+            WHERE other.tenant_id = profiles.tenant_id
+              AND other.id <> profiles.id
+              AND other.deleted_at IS NULL
+          )
+        )
       RETURNING id, tenant_id
     `).bind(now, profileId),
     db.prepare(`
@@ -258,17 +303,13 @@ router.delete('/users/:profileId', asyncHandler(async (req: Request, res) => {
           )
         )
     `).bind(now, tenantAuditId, now, userAuditId, profileId, profile.tenantId, tenantAuditId),
-    db.prepare(`
-      DELETE FROM users
-      WHERE id = ?
-        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
-        AND NOT EXISTS (
-          SELECT 1 FROM profiles
-          WHERE user_id = ? AND deleted_at IS NULL
-        )
-    `).bind(profile.userId, userAuditId, profile.userId),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
+    if (profile.role === 'admin') {
+      return res.status(409).json({
+        error: 'A tenant must keep an active owner account while other profiles remain',
+      });
+    }
     return res.status(404).json({ error: 'User not found' });
   }
   return res.json({
@@ -328,18 +369,6 @@ router.delete('/tenants/:tenantId', asyncHandler(async (req: Request, res) => {
         ))
         AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
     `).bind(now, now, tenantId, tenantId, auditId),
-    db.prepare(`
-      DELETE FROM users
-      WHERE id IN (
-        SELECT user_id FROM profiles
-        WHERE tenant_id = ? AND user_id IS NOT NULL
-      )
-        AND EXISTS (SELECT 1 FROM admin_audit_logs WHERE id = ?)
-        AND NOT EXISTS (
-          SELECT 1 FROM profiles
-          WHERE user_id = users.id AND tenant_id <> ? AND deleted_at IS NULL
-        )
-    `).bind(tenantId, auditId, tenantId),
   ]);
   if ((results[0]?.meta.changes ?? 0) !== 1) {
     return res.status(404).json({ error: 'Tenant not found' });
@@ -350,6 +379,139 @@ router.delete('/tenants/:tenantId', asyncHandler(async (req: Request, res) => {
     tenant_id: tenantId,
     profiles_deactivated: results[2]?.meta.changes ?? 0,
   });
+}));
+
+router.post('/users/:profileId/restore', asyncHandler(async (req: Request, res) => {
+  const profileId = req.params.profileId as string;
+  const profile = await prisma.profile.findUnique({ where: { id: profileId } });
+  if (!profile || !profile.deletedAt) return res.status(404).json({ error: 'Archived user not found' });
+  if (profile.role === 'admin' && !profile.userId) {
+    return res.status(409).json({ error: 'The owner login account no longer exists; this profile cannot be restored' });
+  }
+  const now = new Date().toISOString();
+  const db = getD1DatabaseBinding();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE profiles
+      SET active = 1,
+          deleted_at = NULL,
+          refresh_token_hash = NULL,
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
+      WHERE id = ?
+        AND deleted_at IS NOT NULL
+        AND (role <> 'admin' OR EXISTS (SELECT 1 FROM users WHERE id = profiles.user_id))
+        AND EXISTS (SELECT 1 FROM tenants WHERE id = profiles.tenant_id AND deleted_at IS NULL)
+      RETURNING id, tenant_id
+    `).bind(profileId),
+    db.prepare(`
+      INSERT INTO admin_audit_logs (
+        id, admin_id, action, target_type, target_id, tenant_id, "at"
+      )
+      SELECT ?, ?, 'restore_system_user', 'profile', ?, ?, ?
+      WHERE changes() = 1
+    `).bind(
+      globalThis.crypto.randomUUID(),
+      req.auth?.sub ?? 'unknown',
+      profileId,
+      profile.tenantId,
+      now,
+    ),
+  ]);
+  if ((results[0]?.meta.changes ?? 0) !== 1) {
+    return res.status(409).json({
+      error: 'Profile cannot be restored because its tenant is archived or its owner login account is unavailable',
+    });
+  }
+  return res.json({ restored: true, profile_id: profileId });
+}));
+
+router.post('/tenants/:tenantId/restore', asyncHandler(async (req: Request, res) => {
+  const tenantId = req.params.tenantId as string;
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, deletedAt: true } });
+  if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
+  if (!tenant.deletedAt) return res.status(409).json({ error: 'Tenant is already active' });
+
+  const now = new Date().toISOString();
+  const db = getD1DatabaseBinding();
+  const results = await db.batch([
+    db.prepare(`
+      UPDATE tenants
+      SET deleted_at = NULL,
+          updated_at = ?
+      WHERE id = ?
+        AND deleted_at IS NOT NULL
+        AND EXISTS (
+          SELECT 1
+          FROM profiles owner
+          JOIN users account ON account.id = owner.user_id
+            OR (account.email = owner.email AND account.email_verified_at IS NOT NULL)
+          WHERE owner.tenant_id = tenants.id
+            AND owner.role = 'admin'
+            AND owner.deleted_at IS NOT NULL
+        )
+      RETURNING id
+    `).bind(now, tenantId),
+    db.prepare(`
+      UPDATE profiles
+      SET user_id = (
+            SELECT account.id
+            FROM users account
+            WHERE account.id = profiles.user_id
+              OR (account.email = profiles.email AND account.email_verified_at IS NOT NULL)
+            ORDER BY CASE WHEN account.id = profiles.user_id THEN 0 ELSE 1 END
+            LIMIT 1
+          ),
+          active = 1,
+          deleted_at = NULL,
+          refresh_token_hash = NULL,
+          refresh_token_previous_hash = NULL,
+          refresh_token_expires_at = NULL,
+          refresh_token_tier = NULL,
+          refresh_token_rotated_at = NULL
+      WHERE id = (
+        SELECT owner.id
+        FROM profiles owner
+        WHERE owner.tenant_id = ?
+          AND owner.role = 'admin'
+          AND owner.deleted_at IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM users account
+            WHERE account.id = owner.user_id
+              OR (account.email = owner.email AND account.email_verified_at IS NOT NULL)
+          )
+        ORDER BY owner.created_at ASC, owner.id ASC
+        LIMIT 1
+      )
+        AND EXISTS (SELECT 1 FROM tenants WHERE id = ? AND deleted_at IS NULL)
+      RETURNING id
+    `).bind(tenantId, tenantId),
+    db.prepare(`
+      INSERT INTO admin_audit_logs (
+        id, admin_id, action, target_type, target_id, tenant_id, "at"
+      )
+      SELECT ?, ?, 'restore_tenant', 'tenant', ?, ?, ?
+      WHERE changes() = 1
+    `).bind(
+      globalThis.crypto.randomUUID(),
+      req.auth?.sub ?? 'unknown',
+      tenantId,
+      tenantId,
+      now,
+    ),
+  ]);
+  if ((results[0]?.meta.changes ?? 0) !== 1 || (results[1]?.meta.changes ?? 0) !== 1) {
+    return res.status(409).json({
+      error: 'Tenant cannot be restored because its owner login account is unavailable',
+    });
+  }
+  const owner: unknown = results[1]?.results?.[0];
+  if (!isRecord(owner) || typeof owner.id !== 'string') {
+    throw new Error('Restored tenant owner profile was not returned by D1');
+  }
+  return res.json({ restored: true, tenant_id: tenantId, owner_profile_id: owner.id });
 }));
 
 export default router;

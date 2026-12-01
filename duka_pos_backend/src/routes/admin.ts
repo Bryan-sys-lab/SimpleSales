@@ -590,8 +590,15 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
         emailVerifiedAt: true,
         createdAt: true,
         profiles: {
-          where: { deletedAt: null },
-          select: { id: true, role: true, active: true, photoUrl: true, tenant: { select: { id: true, shopName: true } } },
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            active: true,
+            deletedAt: true,
+            photoUrl: true,
+            tenant: { select: { id: true, shopName: true, deletedAt: true } },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -599,12 +606,17 @@ router.get('/users', asyncHandler(async (_req: Request, res: Response) => {
     });
     users.push(...page.map((user) => ({
       id: user.id,
+      displayName: user.profiles.find((profile) => profile.role === 'admin' && profile.name.trim())?.name
+        ?? user.profiles.find((profile) => profile.name.trim())?.name
+        ?? null,
       emailVerifiedAt: user.emailVerifiedAt,
       createdAt: user.createdAt,
       profiles: user.profiles.map((profile) => ({
         id: profile.id,
+        name: profile.name,
         role: profile.role,
         active: profile.active,
+        deletedAt: profile.deletedAt,
         photoUrl: profile.photoUrl,
         tenant: profile.tenant,
       })),
@@ -2271,9 +2283,8 @@ router.get(
         createdAt: true,
         deletedAt: true,
         profiles: {
-          where: { role: 'admin', deletedAt: null },
-          take: 1,
-          select: { photoUrl: true },
+          where: { role: 'admin' },
+          select: { name: true, email: true, photoUrl: true, user: { select: { id: true } } },
           orderBy: { createdAt: 'asc' },
         },
         _count: {
@@ -2287,6 +2298,18 @@ router.get(
     });
     const hasMore = rows.length > limit;
     const tenants = rows.slice(0, limit);
+    const orphanedOwnerEmails = [...new Set(tenants.flatMap((tenant) =>
+      tenant.profiles.flatMap((profile) =>
+        !profile.user?.id && profile.email ? [profile.email] : [],
+      ),
+    ))];
+    const verifiedOwners = orphanedOwnerEmails.length > 0
+      ? await prisma.user.findMany({
+          where: { email: { in: orphanedOwnerEmails }, emailVerifiedAt: { not: null } },
+          select: { email: true },
+        })
+      : [];
+    const verifiedOwnerEmails = new Set(verifiedOwners.map((user) => user.email));
     const activityRows = includeActivity && tenants.length > 0
       ? await prisma.sale.groupBy({
           by: ['tenantId'],
@@ -2304,7 +2327,12 @@ router.get(
     }]));
     const responseTenants = tenants.map(({ profiles, ...tenant }) => ({
       ...tenant,
-      ownerProfilePhotoUrl: profiles[0]?.photoUrl ?? null,
+      ownerName: (profiles.find((profile) => profile.user?.id) ?? profiles[0])?.name ?? null,
+      ownerProfilePhotoUrl: (profiles.find((profile) => profile.user?.id) ?? profiles[0])?.photoUrl ?? null,
+      ownerAccountLinked: profiles.some((profile) => Boolean(profile.user?.id)),
+      ownerAccountRestorable: profiles.some((profile) =>
+        Boolean(profile.user?.id || (profile.email && verifiedOwnerEmails.has(profile.email))),
+      ),
       ...(includeActivity
         ? { activity30d: activityByTenant.get(tenant.id) ?? { salesCount: 0, lastSaleAt: null } }
         : {}),

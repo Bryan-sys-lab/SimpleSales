@@ -3,7 +3,10 @@ import supertest from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  prisma: { profile: { findUnique: vi.fn() } },
+  prisma: {
+    profile: { findUnique: vi.fn() },
+    tenant: { findUnique: vi.fn() },
+  },
   d1: {
     statements: [] as Array<{ sql: string; values: unknown[] }>,
     prepare: vi.fn(),
@@ -44,7 +47,13 @@ describe('system user update D1 batch', () => {
       id: 'profile-1',
       tenantId: 'tenant-1',
       userId: 'user-1',
+      role: 'cashier',
+      active: true,
       deletedAt: null,
+    });
+    mocks.prisma.tenant.findUnique.mockResolvedValue({
+      id: 'tenant-1',
+      deletedAt: new Date('2026-11-25T00:00:00.000Z'),
     });
     mocks.d1.batch.mockResolvedValue([
       {
@@ -96,10 +105,9 @@ describe('system user update D1 batch', () => {
     expect(mocks.d1.statements[1].sql).toContain('WHERE changes() = 1');
   });
 
-  it('archives the tenant when its last profile is deleted and removes an orphaned login', async () => {
+  it('archives the tenant when its last profile is deleted and retains the login for restoration', async () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 1 }, results: [{ id: 'profile-1', tenant_id: 'tenant-1' }] },
-      { meta: { changes: 1 } },
       { meta: { changes: 1 } },
       { meta: { changes: 1 } },
       { meta: { changes: 1 } },
@@ -115,23 +123,21 @@ describe('system user update D1 batch', () => {
       tenant_archived: true,
     });
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
-    expect(mocks.d1.statements).toHaveLength(6);
+    expect(mocks.d1.statements).toHaveLength(5);
     expect(mocks.d1.statements[0].sql).toContain('refresh_token_expires_at = NULL');
     expect(mocks.d1.statements[1].sql).toContain("'delete_system_user'");
     expect(mocks.d1.statements[2].sql).toContain('NOT EXISTS');
     expect(mocks.d1.statements[2].sql).toContain('deleted_at IS NULL');
     expect(mocks.d1.statements[3].sql).toContain("'delete_tenant'");
     expect(mocks.d1.statements[4].sql).toContain('UPDATE auth_sessions');
-    expect(mocks.d1.statements[5].sql).toContain('DELETE FROM users');
-    expect(mocks.d1.statements[5].sql).toContain('NOT EXISTS');
-    expect(mocks.d1.statements[5].values).toContain('user-1');
+    expect(mocks.d1.statements[0].sql).toContain('NOT EXISTS');
+    expect(mocks.d1.statements.map(({ sql }) => sql).join('\n')).not.toContain('DELETE FROM users');
   });
 
   it('keeps the tenant when other profiles remain', async () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 1 }, results: [{ id: 'profile-1', tenant_id: 'tenant-1' }] },
       { meta: { changes: 1 } },
-      { meta: { changes: 0 } },
       { meta: { changes: 0 } },
       { meta: { changes: 0 } },
       { meta: { changes: 0 } },
@@ -143,16 +149,40 @@ describe('system user update D1 batch', () => {
     expect(response.body.tenant_archived).toBe(false);
     expect(mocks.d1.statements[2].sql).toContain('NOT EXISTS');
     expect(mocks.d1.statements[4].sql).toContain('UPDATE auth_sessions');
-    expect(mocks.d1.statements[5].sql).toContain('deleted_at IS NULL');
+    expect(mocks.d1.statements[0].sql).toContain('owner.user_id IS NOT NULL');
   });
 
-  it('archives a tenant and disables its profiles without deleting shared logins', async () => {
+  it('does not remove an owner while other profiles remain and no replacement owner exists', async () => {
+    mocks.prisma.profile.findUnique.mockResolvedValue({
+      id: 'profile-1',
+      tenantId: 'tenant-1',
+      userId: 'user-1',
+      role: 'admin',
+      active: true,
+      deletedAt: null,
+    });
+    mocks.d1.batch.mockResolvedValue([
+      { meta: { changes: 0 }, results: [] },
+      { meta: { changes: 0 } },
+      { meta: { changes: 0 } },
+      { meta: { changes: 0 } },
+      { meta: { changes: 0 } },
+    ]);
+
+    const response = await supertest(app).delete('/system/users/profile-1');
+
+    expect(response.status).toBe(409);
+    expect(response.body.error).toContain('active owner account');
+    expect(mocks.d1.statements[0].sql).toContain("owner.role = 'admin'");
+    expect(mocks.d1.statements[0].sql).toContain('NOT EXISTS');
+  });
+
+  it('archives a tenant and disables its profiles while retaining their login accounts', async () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 1 }, results: [{ id: 'tenant-1' }] },
       { meta: { changes: 1 } },
       { meta: { changes: 2 } },
       { meta: { changes: 0 } },
-      { meta: { changes: 2 } },
     ]);
 
     const response = await supertest(app).delete('/system/tenants/tenant-1');
@@ -165,19 +195,16 @@ describe('system user update D1 batch', () => {
       profiles_deactivated: 2,
     });
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
-    expect(mocks.d1.statements).toHaveLength(5);
+    expect(mocks.d1.statements).toHaveLength(4);
     expect(mocks.d1.statements[1].sql).toContain("'delete_tenant'");
     expect(mocks.d1.statements[2].sql).toContain('refresh_token_hash = NULL');
     expect(mocks.d1.statements[3].sql).toContain('UPDATE auth_sessions');
-    expect(mocks.d1.statements[4].sql).toContain('tenant_id <> ?');
-    expect(mocks.d1.statements[4].sql).toContain('NOT EXISTS');
-    expect(mocks.d1.statements[4].sql).toContain('deleted_at IS NULL');
+    expect(mocks.d1.statements.map(({ sql }) => sql).join('\n')).not.toContain('DELETE FROM users');
   });
 
   it('returns not found when the tenant is already archived', async () => {
     mocks.d1.batch.mockResolvedValue([
       { meta: { changes: 0 }, results: [] },
-      { meta: { changes: 0 } },
       { meta: { changes: 0 } },
       { meta: { changes: 0 } },
       { meta: { changes: 0 } },
@@ -188,5 +215,65 @@ describe('system user update D1 batch', () => {
     expect(response.status).toBe(404);
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
     expect(mocks.d1.statements[1].sql).toContain('WHERE changes() = 1');
+  });
+
+  it('restores an archived user profile when its tenant is active', async () => {
+    mocks.prisma.profile.findUnique.mockResolvedValue({
+      id: 'profile-1',
+      tenantId: 'tenant-1',
+      userId: null,
+      role: 'cashier',
+      deletedAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    mocks.d1.batch.mockResolvedValue([
+      { meta: { changes: 1 }, results: [{ id: 'profile-1', tenant_id: 'tenant-1' }] },
+      { meta: { changes: 1 } },
+    ]);
+
+    const response = await supertest(app).post('/system/users/profile-1/restore');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ restored: true, profile_id: 'profile-1' });
+    expect(mocks.d1.statements[0].sql).toContain('UPDATE profiles');
+    expect(mocks.d1.statements[0].sql).toContain('tenants WHERE id = profiles.tenant_id AND deleted_at IS NULL');
+    expect(mocks.d1.statements[1].sql).toContain("'restore_system_user'");
+  });
+
+  it('restores an archived tenant only with an owner account, reactivating just that owner', async () => {
+    mocks.d1.batch.mockResolvedValue([
+      { meta: { changes: 1 }, results: [{ id: 'tenant-1' }] },
+      { meta: { changes: 1 }, results: [{ id: 'profile-owner' }] },
+      { meta: { changes: 1 } },
+    ]);
+
+    const response = await supertest(app).post('/system/tenants/tenant-1/restore');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      restored: true,
+      tenant_id: 'tenant-1',
+      owner_profile_id: 'profile-owner',
+    });
+    expect(mocks.d1.statements[0].sql).toContain('JOIN users account ON account.id = owner.user_id');
+    expect(mocks.d1.statements[0].sql).toContain('account.email = owner.email AND account.email_verified_at IS NOT NULL');
+    expect(mocks.d1.statements[1].sql).toContain('ORDER BY owner.created_at ASC, owner.id ASC');
+    expect(mocks.d1.statements[1].sql).toContain('SET user_id =');
+    expect(mocks.d1.statements[1].sql).toContain('account.email = profiles.email AND account.email_verified_at IS NOT NULL');
+    expect(mocks.d1.statements[2].sql).toContain("'restore_tenant'");
+  });
+
+  it('leaves archived tenant untouched when its owner account is unavailable', async () => {
+    mocks.d1.batch.mockResolvedValue([
+      { meta: { changes: 0 }, results: [] },
+      { meta: { changes: 0 }, results: [] },
+      { meta: { changes: 0 } },
+    ]);
+
+    const response = await supertest(app).post('/system/tenants/tenant-1/restore');
+
+    expect(response.status).toBe(409);
+    expect(response.body.error).toContain('owner login account is unavailable');
+    expect(mocks.d1.statements[0].sql).toContain('JOIN users account ON account.id = owner.user_id');
+    expect(mocks.d1.statements[0].sql).toContain('account.email = owner.email AND account.email_verified_at IS NOT NULL');
   });
 });

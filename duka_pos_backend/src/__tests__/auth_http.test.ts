@@ -139,12 +139,14 @@ describe('auth http', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ deleted: true });
     expect(mocks.d1.batch).toHaveBeenCalledTimes(1);
-    expect(mocks.d1.statements).toHaveLength(4);
+    expect(mocks.d1.statements).toHaveLength(5);
     expect(mocks.d1.statements[0].sql).toContain('UPDATE profiles');
     expect(mocks.d1.statements[0].values).toContain('user-1');
-    expect(mocks.d1.statements[2].sql).toContain('UPDATE auth_sessions');
-    expect(mocks.d1.statements[3].sql).toContain('DELETE FROM users');
-    expect(mocks.d1.statements[3].values).toEqual(['user-1', 'user-1']);
+    expect(mocks.d1.statements[1].sql).toContain("removed_owner.role = 'admin'");
+    expect(mocks.d1.statements[2].sql).toContain('SET active = 0');
+    expect(mocks.d1.statements[3].sql).toContain('UPDATE auth_sessions');
+    expect(mocks.d1.statements[4].sql).toContain('DELETE FROM users');
+    expect(mocks.d1.statements[4].values).toEqual(['user-1', 'user-1']);
     expect(JSON.stringify(mocks.d1.statements)).not.toContain('someone-else@example.com');
   });
 
@@ -366,10 +368,9 @@ describe('auth http', () => {
       profiles: [],
     });
     mocks.prisma.user.update.mockResolvedValue({});
-    mocks.prisma.tenant.create.mockResolvedValue({ id: 'tenant-1', shopName: 'Shop' });
+    mocks.prisma.tenant.create.mockResolvedValue({ id: 'tenant-1', shopName: 'Shop', profiles: [{ id: 'profile-1' }] });
     mocks.prisma.tenantSubscription.create.mockResolvedValue({});
     mocks.prisma.profile.findFirst.mockResolvedValue(null);
-    mocks.prisma.profile.create.mockResolvedValue({ id: 'profile-1' });
     mocks.prisma.profile.update.mockResolvedValue({});
 
     const res = await supertest(app).post('/auth/verify').send({
@@ -383,6 +384,23 @@ describe('auth http', () => {
     expect(res.status).toBe(200);
     expect(res.body.voucher_redeemed).toBe(false);
     expect(res.body.access_token).toEqual(expect.any(String));
+    expect(mocks.prisma.profile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        email: 'owner@example.com',
+        userId: null,
+        role: 'admin',
+      }),
+    }));
+    expect(mocks.prisma.profile.update).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ role: 'admin' }),
+    }));
+    expect(mocks.prisma.tenant.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        profiles: {
+          create: expect.objectContaining({ userId: 'user-1', role: 'admin' }),
+        },
+      }),
+    }));
     expect(mocks.prisma.accessVoucher.findUnique).not.toHaveBeenCalled();
     expect(mocks.redeemVoucherAtomically).not.toHaveBeenCalled();
   });
@@ -407,10 +425,9 @@ describe('auth http', () => {
       profiles: [],
     });
     mocks.prisma.user.update.mockResolvedValue({});
-    mocks.prisma.tenant.create.mockResolvedValue({ id: 'tenant-1', shopName: 'Shop' });
+    mocks.prisma.tenant.create.mockResolvedValue({ id: 'tenant-1', shopName: 'Shop', profiles: [{ id: 'profile-1' }] });
     mocks.prisma.tenantSubscription.create.mockResolvedValue({});
     mocks.prisma.profile.findFirst.mockResolvedValue(null);
-    mocks.prisma.profile.create.mockResolvedValue({ id: 'profile-1' });
     mocks.prisma.profile.update.mockResolvedValue({});
     mocks.prisma.accessVoucher.findFirst.mockResolvedValue({
       id: 'voucher-1',
