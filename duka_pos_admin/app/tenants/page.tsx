@@ -21,6 +21,7 @@ export default function TenantsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tenantToDelete, setTenantToDelete] = useState<Tenant | null>(null);
   const [deletingTenantId, setDeletingTenantId] = useState<string | null>(null);
+  const [restoringTenantId, setRestoringTenantId] = useState<string | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -82,6 +83,20 @@ export default function TenantsPage() {
     }
   };
 
+  const restoreTenant = async (tenant: Tenant) => {
+    setRestoringTenantId(tenant.id);
+    setError(null);
+    try {
+      await fetchJson(`/api/system/tenants/${encodeURIComponent(tenant.id)}/restore`, { method: 'POST' });
+      showToast('success', `${tenant.shopName} and its owner account were restored.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not restore tenant');
+    } finally {
+      setRestoringTenantId(null);
+    }
+  };
+
   const handleDeleteDialogClose = (event: SyntheticEvent<HTMLDialogElement>) => {
     const dialog = event.currentTarget;
     const shouldDelete = dialog.returnValue === 'delete';
@@ -132,6 +147,7 @@ export default function TenantsPage() {
           columns={[
             { key: 'shopName', label: 'Shop name' },
             { key: 'status', label: 'Status' },
+            { key: 'owner', label: 'Owner account' },
             { key: 'createdAt', label: 'Created', sortable: true },
             { key: 'activeProfiles', label: 'Active profiles', sortable: true, align: 'right' },
             { key: 'salesCount', label: 'Sales count', sortable: true, align: 'right' },
@@ -153,13 +169,21 @@ export default function TenantsPage() {
               return (
                 <div className="flex items-center gap-3">
                   <ProfileAvatar photoUrl={row.ownerProfilePhotoUrl} label={`${row.shopName} owner`} size="small" />
-                  <span className="text-base-900">{row.shopName}</span>
+                  <span className="text-base-900">
+                    {row.shopName}
+                    <small className="block text-base-500">Owner: {row.ownerName || 'Name unavailable'}</small>
+                  </span>
                 </div>
               );
             }
             if (key === 'status') return row.deletedAt
               ? <span className="badge badge-high">Archived {new Date(row.deletedAt).toLocaleDateString()}</span>
               : <span className="badge badge-none">Active</span>;
+            if (key === 'owner') return row.ownerAccountLinked
+              ? <span className="badge badge-none">Linked</span>
+              : row.ownerAccountRestorable
+                ? <span className="badge badge-medium">Account available to reconnect</span>
+                : <span className="badge badge-high">No owner account</span>;
             if (key === 'createdAt') return <span>{new Date(row.createdAt).toLocaleDateString()}</span>;
             if (key === 'activeProfiles') return <span className="font-mono tabular-nums text-base-900">{row.activeProfiles ?? 0}</span>;
             if (key === 'salesCount') return <span className="font-mono tabular-nums text-base-900">{row.salesCount ?? 0}</span>;
@@ -169,10 +193,21 @@ export default function TenantsPage() {
             if (key === 'etimsEnabled') return <span className={`badge ${row.etimsEnabled ? 'badge-none' : 'badge-high'}`}>{row.etimsEnabled ? 'On' : 'Off'}</span>;
             if (key === 'businessContext') return <Link className="button-secondary inline-flex min-h-11 items-center" href={`/tenants/${encodeURIComponent(row.id)}/business-context`} onClick={(e) => e.stopPropagation()}>View details</Link>;
             if (key === 'actions') {
-              if (row.deletedAt) return <span className="text-sm text-base-500">Archived; access is disabled</span>;
               if (!access) return <span role="status" className="text-sm text-base-500">Checking access…</span>;
               if (!canManageTenants) {
                 return <span className="badge badge-medium">Read only</span>;
+              }
+              if (row.deletedAt) {
+                return row.ownerAccountRestorable ? (
+                  <button
+                    className="button-secondary min-h-10 text-xs"
+                    aria-label={`Restore ${row.shopName} tenant and owner`}
+                    disabled={restoringTenantId === row.id}
+                    onClick={(e) => { e.stopPropagation(); void restoreTenant(row); }}
+                  >
+                    {restoringTenantId === row.id ? 'Restoring…' : 'Restore tenant'}
+                  </button>
+                ) : <span className="text-sm text-base-500">Cannot restore: no owner account</span>;
               }
               return (
                 <div className="flex flex-wrap gap-1">

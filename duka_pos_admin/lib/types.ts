@@ -1,7 +1,10 @@
 export type Tenant = {
   id: string;
   shopName: string;
+  ownerName?: string | null;
   ownerProfilePhotoUrl?: string | null;
+  ownerAccountLinked?: boolean;
+  ownerAccountRestorable?: boolean;
   createdAt: string;
   deletedAt: string | null;
   _count?: { profiles: number; sales: number };

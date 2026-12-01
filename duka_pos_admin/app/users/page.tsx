@@ -10,23 +10,29 @@ import { showToast } from '@/lib/toast';
 
 type ShopUser = {
   id: string;
+  name: string;
   role: string;
   active: boolean;
   createdAt: string;
   photoUrl: string | null;
-  tenant: { id: string; shopName: string; createdAt: string };
+  deletedAt: string | null;
+  hasLoginAccount: boolean;
+  tenant: { id: string; shopName: string; createdAt: string; deletedAt: string | null };
 };
 
 type AccountProfile = {
   id: string;
+  name: string;
   role: string;
   active: boolean;
+  deletedAt: string | null;
   photoUrl: string | null;
-  tenant: { id: string; shopName: string };
+  tenant: { id: string; shopName: string; deletedAt: string | null };
 };
 
 type Account = {
   id: string;
+  displayName: string | null;
   emailVerifiedAt: string | null;
   createdAt: string;
   profiles: AccountProfile[];
@@ -40,11 +46,13 @@ type ShopDirectory = {
   staffCount: number;
   activeCount: number;
   createdAt: string;
+  archived: boolean;
 };
 
 export default function UsersPage() {
   const { can } = useAdminAccess();
   const canManageUsers = can('users:manage');
+  const canManageTenants = can('tenants:manage');
   const [users, setUsers] = useState<ShopUser[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +60,7 @@ export default function UsersPage() {
   const [profileLoadError, setProfileLoadError] = useState('');
   const [accountLoadError, setAccountLoadError] = useState('');
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [profileStatus, setProfileStatus] = useState<'active' | 'archived' | 'all'>('active');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,19 +97,25 @@ export default function UsersPage() {
     }
 
     return [...profilesByTenant.entries()].map(([tenantId, profiles]): ShopDirectory => {
-      const owner = profiles.find((profile) => profile.role === 'admin') ?? null;
+      const owner = profiles.find((profile) => profile.role === 'admin' && profile.hasLoginAccount) ?? null;
       return {
         tenantId,
         shopName: profiles[0].tenant.shopName,
         owner,
         profiles,
         staffCount: profiles.length - (owner ? 1 : 0),
-        activeCount: profiles.filter((profile) => profile.active).length,
+        activeCount: profiles.filter((profile) => !profile.deletedAt && profile.active && !profile.tenant.deletedAt).length,
         createdAt: profiles[0].tenant.createdAt,
+        archived: profiles[0].tenant.deletedAt !== null,
       };
     }).sort((a, b) => a.shopName.localeCompare(b.shopName));
   }, [users]);
 
+  const visibleShops = useMemo(() => shops.filter((shop) => {
+    const hasCurrentProfiles = shop.profiles.some((profile) => !profile.deletedAt && !profile.tenant.deletedAt);
+    const hasArchivedProfiles = shop.profiles.some((profile) => profile.deletedAt || profile.tenant.deletedAt);
+    return profileStatus === 'all' || (profileStatus === 'active' ? hasCurrentProfiles : hasArchivedProfiles);
+  }), [profileStatus, shops]);
   const selectedShop = shops.find((shop) => shop.tenantId === selectedTenantId) ?? null;
 
   async function remove(profile: ShopUser, shop: ShopDirectory) {
@@ -132,6 +147,19 @@ export default function UsersPage() {
     }
   }
 
+  async function restore(profile: ShopUser) {
+    try {
+      const endpoint = profile.tenant.deletedAt
+        ? `/api/system/tenants/${encodeURIComponent(profile.tenant.id)}/restore`
+        : `/api/system/users/${encodeURIComponent(profile.id)}/restore`;
+      await fetchJson(endpoint, { method: 'POST' });
+      showToast('success', profile.tenant.deletedAt ? `${profile.tenant.shopName} and its owner were restored.` : 'User profile restored.');
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not restore user');
+    }
+  }
+
   return (
     <ShellLayout>
       <div className="space-y-6">
@@ -152,7 +180,7 @@ export default function UsersPage() {
           <DataTable
             caption="Registered account records"
             columns={[
-              { key: 'account', label: 'Account reference' },
+              { key: 'account', label: 'Name / account' },
               { key: 'verification', label: 'Email verification' },
               { key: 'shops', label: 'Linked shops' },
               { key: 'profilePhotos', label: 'User profile photos' },
@@ -163,7 +191,14 @@ export default function UsersPage() {
             data={accounts}
             rowKey={(account) => account.id}
             renderCell={(account, key) => {
-              if (key === 'account') return <span className="font-medium">Account …{account.id.slice(-8)}</span>;
+              if (key === 'account') {
+                return (
+                  <span className="font-medium">
+                    {account.displayName || 'Name unavailable'}
+                    <small className="block text-base-500">Account …{account.id.slice(-8)}</small>
+                  </span>
+                );
+              }
               if (key === 'verification') return account.emailVerifiedAt
                 ? <span>Verified {new Date(account.emailVerifiedAt).toLocaleDateString()}</span>
                 : <span className="badge badge-medium">Not verified</span>;
@@ -204,7 +239,23 @@ export default function UsersPage() {
         <section className="space-y-3" aria-labelledby="shop-users-heading">
           <div>
             <h2 id="shop-users-heading" className="text-lg font-semibold">Shop profiles</h2>
-            <p className="text-sm text-base-600">Shops are listed once; tap a row to see the owner and staff together. Access controls remain per profile.</p>
+            <p className="text-sm text-base-600">Archived profiles and shops remain available for restoration. Every active shop must retain a linked owner account.</p>
+          </div>
+          <div className="max-w-xs">
+            <label className="label" htmlFor="profile-status">Profile status</label>
+            <select
+              id="profile-status"
+              className="input min-h-11"
+              value={profileStatus}
+              onChange={(event) => {
+                setSelectedTenantId(null);
+                setProfileStatus(event.target.value as 'active' | 'archived' | 'all');
+              }}
+            >
+              <option value="active">Current profiles</option>
+              <option value="archived">Archived profiles</option>
+              <option value="all">All profiles</option>
+            </select>
           </div>
         {profileLoadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Could not load shop profiles: {profileLoadError}</p>}
         <DataTable
@@ -212,11 +263,12 @@ export default function UsersPage() {
           columns={[
             { key: 'owner', label: 'Owner / account' },
             { key: 'shopName', label: 'Shop', sortable: true },
+            { key: 'status', label: 'Status' },
             { key: 'staffCount', label: 'Staff', sortable: true },
             { key: 'activeCount', label: 'Active profiles', sortable: true },
             { key: 'createdAt', label: 'Shop created', sortable: true },
           ]}
-          data={shops}
+          data={visibleShops}
           rowKey={(shop) => shop.tenantId}
           onRowClick={(shop) => setSelectedTenantId((selected) => selected === shop.tenantId ? null : shop.tenantId)}
           renderCell={(shop, key) => {
@@ -225,19 +277,22 @@ export default function UsersPage() {
                 <div className="flex items-center gap-3">
                   <ProfileAvatar photoUrl={shop.owner?.photoUrl} label={`${shop.shopName} owner`} size="small" />
                   <span className="font-medium">
-                    {shop.owner ? 'Owner profile linked' : 'Owner not linked'}
-                    <small className="block text-base-500">Contact details hidden</small>
+                    {shop.owner ? shop.owner.name : 'Owner not linked'}
+                    <small className="block text-base-500">{shop.owner ? 'Owner account linked' : 'No owner account'}</small>
                   </span>
                 </div>
               );
             }
             if (key === 'shopName') return <span>{shop.shopName}</span>;
+            if (key === 'status') return shop.archived
+              ? <span className="badge badge-high">Archived</span>
+              : <span className="badge badge-none">Active</span>;
             if (key === 'staffCount') return <span>{shop.staffCount} staff</span>;
             if (key === 'activeCount') return <span>{shop.activeCount} / {shop.profiles.length}</span>;
             if (key === 'createdAt') return <span>{new Date(shop.createdAt).toLocaleDateString()}</span>;
             return null;
           }}
-          emptyMessage={loading ? 'Loading shop users…' : profileLoadError ? 'Shop profiles could not be loaded' : 'No users'}
+          emptyMessage={loading ? 'Loading shop users…' : profileLoadError ? 'Shop profiles could not be loaded' : `No ${profileStatus === 'active' ? 'current' : profileStatus === 'all' ? '' : 'archived '}shop profiles`}
         />
         </section>
 
@@ -260,39 +315,61 @@ export default function UsersPage() {
                     <div className="flex min-w-0 items-center gap-3">
                       <ProfileAvatar photoUrl={profile.photoUrl} label={`${isOwner ? 'Owner' : profile.role} for ${selectedShop.shopName}`} />
                       <div className="min-w-0">
-                        <p className="font-medium text-base-900">{isOwner ? 'Owner profile' : `${profile.role} profile`}</p>
-                        <p className="text-sm text-base-500">Profile details are minimized; access controls remain available.</p>
-                        <span className={`mt-2 inline-flex badge ${profile.active ? 'badge-none' : 'badge-high'}`}>
-                          {profile.active ? 'Active' : 'Suspended'}
+                        <p className="font-medium text-base-900">{profile.name}</p>
+                        <p className="text-sm text-base-500">{isOwner ? 'Owner account' : `${profile.role} profile`}</p>
+                        <span className={`mt-2 inline-flex badge ${profile.deletedAt || profile.tenant.deletedAt ? 'badge-high' : profile.active ? 'badge-none' : 'badge-medium'}`}>
+                          {profile.tenant.deletedAt ? 'Shop archived' : profile.deletedAt ? 'Archived' : profile.active ? 'Active' : 'Suspended'}
                         </span>
                       </div>
                     </div>
                     {canManageUsers && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="sr-only" htmlFor={`role-${profile.id}`}>Role for {isOwner ? 'owner' : 'staff'} profile</label>
-                        <select
-                          id={`role-${profile.id}`}
-                          aria-label={`Role for ${isOwner ? 'owner' : 'staff'} profile`}
-                          className="input min-h-10 py-1 text-sm"
-                          value={profile.role}
-                          onChange={(event) => void update(profile, { role: event.target.value })}
-                        >
-                          <option value="admin">{isOwner ? 'Owner' : 'Admin staff'}</option>
-                          <option value="manager">Manager</option>
-                          <option value="cashier">Cashier</option>
-                        </select>
-                        <button
-                          className="button-secondary min-h-10 text-xs"
-                          onClick={() => void update(profile, { active: !profile.active })}
-                        >
-                          {profile.active ? 'Suspend access' : 'Restore access'}
-                        </button>
-                        <button
-                          className="button-secondary min-h-10 text-xs text-red-700"
-                          onClick={() => void remove(profile, selectedShop)}
-                        >
-                          Delete
-                        </button>
+                        {profile.deletedAt || profile.tenant.deletedAt ? (
+                          profile.tenant.deletedAt && (profile.role !== 'admin' || !profile.hasLoginAccount) ? (
+                            <span className="text-sm text-base-500">Restore the linked owner account from Tenants first.</span>
+                          ) : profile.tenant.deletedAt && !canManageTenants ? (
+                            <span className="text-sm text-base-500">Tenant restoration requires tenants:manage access.</span>
+                          ) : !profile.hasLoginAccount && profile.role === 'admin' ? (
+                            <span className="text-sm text-base-500">Owner login account was removed; profile cannot be restored.</span>
+                          ) : (
+                            <button
+                              className="button-secondary min-h-10 text-xs"
+                              aria-label={`Restore ${isOwner ? 'owner' : 'staff'} profile for ${selectedShop.shopName}`}
+                              onClick={() => void restore(profile)}
+                            >
+                              {profile.tenant.deletedAt ? 'Restore tenant and owner' : 'Restore profile'}
+                            </button>
+                          )
+                        ) : (
+                          <>
+                            <label className="sr-only" htmlFor={`role-${profile.id}`}>Role for {isOwner ? 'owner' : 'staff'} profile</label>
+                            <select
+                              id={`role-${profile.id}`}
+                              aria-label={`Role for ${isOwner ? 'owner' : 'staff'} profile`}
+                              className="input min-h-10 py-1 text-sm"
+                              value={profile.role}
+                              onChange={(event) => void update(profile, { role: event.target.value })}
+                            >
+                              {profile.role === 'admin' && !profile.hasLoginAccount
+                                ? <option value="admin" disabled>Owner account unavailable</option>
+                                : profile.hasLoginAccount && <option value="admin">{isOwner ? 'Owner' : 'Admin staff'}</option>}
+                              <option value="manager">Manager</option>
+                              <option value="cashier">Cashier</option>
+                            </select>
+                            <button
+                              className="button-secondary min-h-10 text-xs"
+                              onClick={() => void update(profile, { active: !profile.active })}
+                            >
+                              {profile.active ? 'Suspend access' : 'Restore access'}
+                            </button>
+                            <button
+                              className="button-secondary min-h-10 text-xs text-red-700"
+                              onClick={() => void remove(profile, selectedShop)}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </li>
