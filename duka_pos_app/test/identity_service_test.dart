@@ -40,7 +40,7 @@ void main() {
     IdentityService.setHttpClientForTesting(null);
   });
 
-  test('refreshes an online app session before its access token expires',
+  test('refreshes an online app session within five minutes of expiry',
       () async {
     final requests = <Uri>[];
     IdentityService.setHttpClientForTesting(MockClient((request) async {
@@ -53,7 +53,7 @@ void main() {
           jsonEncode(<String, Object>{
             'access_token': 'refreshed-access',
             'refresh_token': 'rotated-refresh',
-            'expires_in_seconds': 12 * 60 * 60,
+            'expires_in_seconds': 15 * 60,
           }),
           200,
           headers: <String, String>{'content-type': 'application/json'},
@@ -67,7 +67,7 @@ void main() {
     await storage.write(key: 'refresh_token', value: 'current-refresh');
     await storage.write(
       key: 'token_expiry',
-      value: now.add(const Duration(hours: 5)).toIso8601String(),
+      value: now.add(const Duration(minutes: 4)).toIso8601String(),
     );
 
     await IdentityService.refreshIfNeeded(now: now);
@@ -79,7 +79,7 @@ void main() {
     expect(await storage.read(key: 'refresh_token'), 'rotated-refresh');
   });
 
-  test('does not refresh a session with more than six hours remaining',
+  test('does not refresh a session with more than five minutes remaining',
       () async {
     final requests = <Uri>[];
     IdentityService.setHttpClientForTesting(MockClient((request) async {
@@ -91,7 +91,7 @@ void main() {
     await storage.write(key: 'refresh_token', value: 'current-refresh');
     await storage.write(
       key: 'token_expiry',
-      value: now.add(const Duration(hours: 7)).toIso8601String(),
+      value: now.add(const Duration(minutes: 6)).toIso8601String(),
     );
 
     await IdentityService.refreshIfNeeded(now: now);

@@ -457,6 +457,40 @@
   "profileFormCancel": "Ghairi",
   "profileFormSave": "Hifadhi",
   "profileFormAddProduct": "Ongeza bidhaa",
+  "dukaFormTitle": "Ongeza bidhaa za kupima",
+  "dukaFormSubtitle": "Weka kiasi cha hisa na namna unavyouza bidhaa hii.",
+  "dukaFieldProductName": "Jina la bidhaa",
+  "dukaFieldProductNameHint": "Andika jina la bidhaa.",
+  "dukaFieldEach": "Kila moja",
+  "dukaFieldContainerAmount": "Uzito wa kifungashio kizima (kg)",
+  "dukaFieldContainerAmountHint": "Andika uzito kwa kilo, kwa mfano 10 kwa mfuko wa kilo 10.",
+  "dukaFieldContainerCost": "Gharama ya kifungashio kizima (KSh)",
+  "dukaFieldContainerCostHint": "Andika kiasi ulicholipa kwa kifungashio kizima.",
+  "dukaFieldContainerCount": "Vifungashio kamili vilivyopo",
+  "dukaFieldContainerCountHint": "Andika idadi ya vifungashio kamili. Tumia 0 ikiwa hisa bado haijafika.",
+  "dukaServingsTitle": "Vipimo",
+  "dukaServingsHint": "Ongeza kila namna unavyouza bidhaa hii, kama kipimo kidogo au kikubwa.",
+  "dukaServingLabel": "Kipimo {n}",
+  "dukaServingRemove": "Ondoa kipimo hiki",
+  "dukaServingAdd": "Ongeza kipimo",
+  "dukaServingName": "Jina la kipimo",
+  "dukaServingNameHint": "Kwa mfano: Kipimo kidogo, Kipimo kikubwa.",
+  "dukaServingAmount": "Uzito kwa kipimo (g)",
+  "dukaServingAmountHint": "Andika uzito kwa gramu, kwa mfano 500. Acha wazi ikiwa hupimi.",
+  "dukaServingPrice": "Bei ya kipimo (KSh)",
+  "dukaServingPriceHint": "Andika bei unayotoza kwa kipimo kimoja.",
+  "dukaNameRequired": "Andika jina la bidhaa.",
+  "dukaContainerAmountInvalid": "Andika uzito wa kifungashio kizima kwa nambari pekee.",
+  "dukaContainerCountRequired": "Andika idadi ya vifungashio kamili. Tumia 0 ikiwa hakuna kilichofika.",
+  "dukaContainerCostInvalid": "Andika gharama ya kifungashio kizima kwa nambari pekee.",
+  "dukaServingRequired": "Ongeza angalau namna moja ya kuuza bidhaa hii.",
+  "dukaServingNameRequired": "Andika jina la kipimo hiki.",
+  "dukaServingPriceInvalid": "Andika bei ya kipimo kwa nambari pekee.",
+  "dukaServingAmountInvalid": "Andika uzito sahihi wa kipimo, au acha wazi.",
+  "dukaServingTooLarge": "Uzito wa kipimo hauwezi kuzidi kifungashio kizima.",
+  "dukaProductCreated": "Bidhaa ya {name} imeongezwa. Sasa unaweza kuiuza kwa vipimo ulivyoweka.",
+  "dukaSaveFailed": "Bidhaa hii haikuweza kuhifadhiwa. Ulichoweka bado kipo — jaribu tena.",
+  "dukaSaveProduct": "Hifadhi bidhaa",
   "profileFormEach": "Kila mmoja",
   "profileFormKilogram": "Kilogramu",
   "profileFormLitre": "Lita",
@@ -595,7 +629,181 @@
   "reportsCupSales": "Mauzo ya bakuli",
   "reportsTopMovers": "Vifaa vya kuanza",
   "reportsPdfReport": "Ripoti ya PDF",
+  "reportsEncryptedSalesExport": "Faili ya mauzo iliyosimbwa",
+  "reportsReadableWorkbook": "Kitabu cha biashara (.xlsx)",
+  "reportsChooseSections": "Chagua sehemu za ripoti",
+  "reportsSectionsHint": "Chagua sehemu zitakazojumuishwa katika faili zote mbili.",
+  "reportsExportSelected": "Hamisha sehemu zilizochaguliwa",
+  "reportsSectionSummary": "Muhtasari wa kifedha",
+  "reportsSectionDaily": "Mauzo ya kila siku na mwenendo",
+  "reportsSectionProducts": "Bidhaa",
+  "reportsSectionStaff": "Mauzo kwa mhudumu",
+  "reportsSectionPayments": "Malipo yaliyothibitishwa",
+  "reportsSectionShifts": "Ripoti za kufunga zamu",
+  "reportsSectionDrawer": "Shughuli za droo",
+  "reportsSectionAudit": "Rekodi ya ukaguzi ya kifaa",
+  "reportsTabOverview": "Muhtasari",
+  "reportsTabSales": "Mauzo",
+  "reportsTabProducts": "Bidhaa",
+  "reportsTabPayments": "Malipo",
+  "reportsTabTeamAndTill": "Timu na droo",
+  "reportsTransactionsByDay": "Miamala kwa siku",
+  "reportsTransactionsByDayHint": "Idadi ya mauzo yaliyorekodiwa kila siku, si thamani ya mauzo.",
+  "reportsDailyValues": "Tazama takwimu za kila siku",
+  "reportsDate": "Tarehe",
+  "reportsNoProductBreakdown": "Hakuna muhtasari wa bidhaa unaopatikana kwa kipindi hiki.",
+  "reportsCashierFilterHint": "Chuja mauzo na shughuli za droo kwa mhudumu",
+  "reportsExport": "Hamisha ripoti",
   "reportsPeriod": "Muda",
+  "reportsRangeDays": "Siku {days} zilizopita",
+  "reportsRangeYear": "Mwaka uliopita",
+  "reportsRangeCustom": "Tarehe maalum",
+  "reportsSelectedPeriod": "Kipindi: {start} – {end}",
+  "reportsOverviewHeroTitle": "Mapokezi halisi",
+  "reportsNetReceiptsBasis": "Mauzo ghafi ukiondoa marejesho; yanajumuisha VAT.",
+  "reportsTrendSectionTitle": "Mwenendo wa mauzo",
+  "reportsTrendNetReceipts": "Mapokezi halisi",
+  "reportsTrendGrossProfit": "Faida ghafi",
+  "reportsTrendTransactions": "Miamala",
+  "reportsTrendHint": "Chagua mapokezi halisi, faida ghafi au idadi ya mauzo. Marejesho yanaweza kufanya mapokezi halisi yawe hasi. Gusa nukta ili kuchuja mauzo.",
+  "reportsTrendValues": "Tazama thamani za mwenendo",
+  "reportsGrossProfit": "Faida ghafi",
+  "reportsGrossProfitBasis": "Baada ya gharama za bidhaa zilizouzwa na marejesho",
+  "reportsNetProfit": "Faida halisi",
+  "reportsPostedExpenses": "Gharama zilizorekodiwa: {amount}",
+  "@reportsPostedExpenses": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsSaleReceipts": "Risiti za mauzo",
+  "reportsAverageReceipt": "Wastani wa risiti",
+  "reportsAverageReceiptBasis": "Wastani wa risiti za mauzo ya awali",
+  "reportsRefunds": "Marejesho",
+  "reportsRefundsBasis": "Yaliyotolewa katika kipindi hiki",
+  "reportsNetMargin": "Asilimia ya faida halisi",
+  "reportsNetMarginBasis": "Faida halisi ikigawanywa kwa mapokezi halisi",
+  "reportsPeriodChange": "{change} ikilinganishwa na kipindi kilichopita",
+  "@reportsPeriodChange": {
+    "placeholders": {
+      "change": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsPreviousPeriodValue": "Kipindi kilichotangulia ({start} – {end}): {amount}",
+  "@reportsPreviousPeriodValue": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsComparisonUnavailable": "Ulinganisho na kipindi kilichotangulia haupatikani",
+  "reportsViewSalesForPeriod": "Tazama mauzo ya {period}",
+  "@reportsViewSalesForPeriod": {
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsSalesPeriodFilter": "Yaliyochujwa kwa {period}",
+  "@reportsSalesPeriodFilter": {
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsClearDateFilter": "Ondoa kichujio cha tarehe",
+  "reportsNoSalesForFilters": "Hakuna mauzo yanayolingana na vichujio vya tarehe, mhudumu, malipo na bidhaa.",
+  "reportsCashierFilterLabel": "Mhudumu",
+  "reportsAllCashiers": "Wahudumu wote",
+  "reportsPaymentFilterLabel": "Njia ya malipo",
+  "reportsAllPaymentMethods": "Njia zote za malipo",
+  "reportsProductFilterLabel": "Bidhaa",
+  "reportsAllProducts": "Bidhaa zote",
+  "reportsActiveFilters": "Vichujio vinavyotumika",
+  "reportsResetFilters": "Ondoa vichujio vyote",
+  "reportsTrendSummary": "Katika kipindi hiki, {metric} zilikuwa {total}. Kipindi chenye thamani ya juu zaidi: {peak} ({peakValue}).",
+  "@reportsTrendSummary": {
+    "placeholders": {
+      "metric": {"type": "String"},
+      "total": {"type": "String"},
+      "peak": {"type": "String"},
+      "peakValue": {"type": "String"}
+    }
+  },
+  "reportsTrendSummaryEmpty": "Hakuna shughuli iliyorekodiwa katika kipindi hiki.",
+  "reportsProductSortLabel": "Panga bidhaa kwa",
+  "reportsSortByRevenue": "Mapato",
+  "reportsSortByUnits": "Idadi ya bidhaa",
+  "reportsSortByProfit": "Faida",
+  "reportsProductColumn": "Bidhaa",
+  "reportsUnitsSold": "Idadi",
+  "reportsProductRevenue": "Mapato halisi",
+  "reportsProductProfit": "Faida ghafi",
+  "reportsProductContribution": "Sehemu ya mapato",
+  "reportsProductContributionBasis": "Sehemu ya mapato halisi ya bidhaa zilizoonyeshwa; marejesho yameondolewa.",
+  "reportsPaymentBreakdownTitle": "Njia za malipo",
+  "reportsPaymentsBasis": "Kiasi cha malipo yaliyothibitishwa kabla ya marejesho. Asilimia ni sehemu ya malipo yaliyothibitishwa katika kipindi hiki.",
+  "reportsPaymentAmount": "Kiasi kilichopokelewa",
+  "reportsPaymentShare": "Asilimia",
+  "reportsPaymentTransactions": "Miamala",
+  "reportsSplitPayment": "Malipo ya sehemu",
+  "reportsNoPayments": "Hakuna malipo yaliyothibitishwa katika kipindi hiki.",
+  "reportsTeamSales": "Mauzo",
+  "reportsTeamProfit": "Faida",
+  "reportsTeamTransactions": "Miamala",
+  "reportsTeamAverageReceipt": "Wastani wa risiti",
+  "reportsStaffComparisonBasis": "Mauzo na faida zinatokana na risiti za awali; marejesho yanaonyeshwa kando kwenye muhtasari.",
+  "reportsStaffComparisonSpoken": "{name}, miamala {count}, mauzo {sales}, faida {profit}, wastani wa risiti {average}",
+  "@reportsStaffComparisonSpoken": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "count": {"type": "int"},
+      "sales": {"type": "String"},
+      "profit": {"type": "String"},
+      "average": {"type": "String"}
+    }
+  },
+  "reportsViewReconciliation": "Tazama upatanisho",
+  "reportsReconciliationDetails": "Upatanisho wa zamu",
+  "reportsExpectedCash": "Fedha iliyotarajiwa",
+  "reportsCountedCash": "Fedha iliyohesabiwa",
+  "reportsVariance": "Tofauti ya droo",
+  "reportsReconciliationRecordedAt": "Imerekodiwa {date}",
+  "@reportsReconciliationRecordedAt": {
+    "placeholders": {"date": {"type": "String"}}
+  },
+  "reportsNoReconciliationDetails": "Zamu hii haijapatanishwa.",
+  "reportsReconciliationHistoryTitle": "Historia ya hesabu",
+  "reportsShiftOpen": "Bado wazi",
+  "reportsShiftNotReconciled": "Haijapatanishwa",
+  "reportsShiftBalanced": "Imesawazishwa",
+  "reportsShiftShort": "Pungufu",
+  "reportsShiftOver": "Ziada",
+  "analyticsCustomRangeHelp": "Chagua hadi siku 366",
+  "taxSettingsExportVatCsv": "Hamisha ripoti ya VAT (CSV) — takwimu za kifaa hiki pekee",
+  "taxSettingsVatExported": "Faili ya VAT imehifadhiwa: {path}",
+  "@taxSettingsVatExported": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "taxSettingsVatExportFailed": "Ripoti ya VAT haikuweza kuhifadhiwa. Kagua nafasi ya hifadhi kisha ujaribu tena.",
+  "reportsIncompleteWarning": "Baadhi ya sehemu za ripoti hazikupakiwa. Takwimu zinaweza kuwa pungufu; onyesha upya ili kujaribu tena.",
   "reportsReconciledFinancialStatement": "Huduma ya kifedha iliyosawazisha",
   "reportsDirectCost": "Gharama ya moja kwa moja (COGS)",
   "reportsOperatingExpenses": "Gharama za uendeshaji",
@@ -1125,5 +1333,10 @@
   "supportUploadPending": "Maombi yako yamehifadhiwa kwenye simu hii na yanasubiri kuwasilishwa kwa wasimamizi.",
   "supportUploadFailed": "Maombi hayakutumwa. Yamehifadhiwa kwenye simu hii.",
   "supportUploadRetry": "Jaribu kutuma tena",
-  "supportUploadInProgress": "Inatuma…"
+  "supportUploadInProgress": "Inatuma…",
+  "activitySummary": "{shops, plural, =1{duka 1} other{maduka {shops}}}, matukio {entries}",
+  "activityEmptyMessage": "Mabadiliko muhimu na matukio ya usalama ya kuingia kwa wafanyakazi yataonekana hapa kwa kila duka kwenye simu hii.",
+  "activityStaffLoginSucceeded": "Mfanyakazi ameingia",
+  "activityStaffLoginDenied": "Kuingia kwa mfanyakazi kumekataliwa",
+  "activityStaffLoginLocked": "Kuingia kwa mfanyakazi kumezuiwa kwa muda"
 }

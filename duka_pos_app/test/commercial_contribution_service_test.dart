@@ -131,9 +131,9 @@ void main() {
       'change_given': 0,
       'created_at': '2026-10-10T10:00:00Z',
       'subtotal_minor': 20000,
-      'order_discount_minor': 1000,
+      'order_discount_minor': 1500,
       'vat_minor': 1000,
-      'taxable_minor': 19000,
+      'taxable_minor': 17500,
       'payment_verified': 1,
       'etims_status': 'not_required',
       'document_type': 'sale',
@@ -148,7 +148,7 @@ void main() {
       'portion': 'full',
       'portion_ml': 0,
       'list_unit_price_minor': 10000,
-      'discount_minor': 500,
+      'discount_minor': 1500,
     });
     final returnId = await db.insert('sale_returns', {
       'sale_id': saleId,

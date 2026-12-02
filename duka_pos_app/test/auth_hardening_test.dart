@@ -16,4 +16,11 @@ void main() {
   test('the iteration ceiling sits above every work factor in use', () {
     expect(AuthService.maxStoredIterations, greaterThanOrEqualTo(600000));
   });
+
+  test('refuses PBKDF2 hashes below the current work-factor floor', () async {
+    const weakLegacyHash =
+        'pbkdf2\$1\$YQ\$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+    expect(await AuthService.verifyPin('123456', weakLegacyHash), isFalse);
+  });
 }

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -221,15 +224,19 @@ void main() {
   });
 
   group('Legacy hash comparison', () {
-    test('rejects a wrong PIN and accepts the right one', () async {
+    test('verifies legacy SHA-256 only for migration to PBKDF2', () async {
       const pin = '1234';
-      // Force the legacy v1 path by hashing through the legacy format: verify
-      // against a value that is not PBKDF2-prefixed.
-      final legacy = await AuthService.hashPin(pin);
-      expect(AuthService.needsUpgrade(legacy), isFalse);
+      const salt = 'test-legacy-salt';
+      fake['duka_pos_pin_salt'] = salt;
+      final legacy = sha256.convert(utf8.encode('$salt:$pin')).toString();
 
+      expect(AuthService.needsUpgrade(legacy), isTrue);
       expect(await AuthService.verifyPin(pin, legacy), isTrue);
       expect(await AuthService.verifyPin('9999', legacy), isFalse);
+
+      final upgraded = await AuthService.hashPin(pin).timeout(kdfWait);
+      expect(AuthService.needsUpgrade(upgraded), isFalse);
+      expect(await AuthService.verifyPin(pin, upgraded), isTrue);
     }, timeout: kdfTimeout);
   });
 }

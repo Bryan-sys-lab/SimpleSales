@@ -368,29 +368,44 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
 
   Future<void> _save() async {
     final l10n = AppLocalizations.of(context);
+    final bool isDuka = _usesLooseGoodsLanguage;
     final name = _nameCtrl.text.trim();
     final capacityMl = _capacityMl;
     final tankCount = _tankCount;
     final cost = _cost;
 
     if (name.isEmpty) {
-      setState(() => _error = l10n.tankNameRequired);
+      setState(
+        () => _error = isDuka ? l10n.dukaNameRequired : l10n.tankNameRequired,
+      );
       return;
     }
     if (capacityMl == null) {
-      setState(() => _error = l10n.tankCapacityInvalid);
+      setState(
+        () => _error =
+            isDuka ? l10n.dukaContainerAmountInvalid : l10n.tankCapacityInvalid,
+      );
       return;
     }
     if (tankCount == null) {
-      setState(() => _error = l10n.tankCountRequired);
+      setState(
+        () => _error =
+            isDuka ? l10n.dukaContainerCountRequired : l10n.tankCountRequired,
+      );
       return;
     }
     if (cost == null) {
-      setState(() => _error = l10n.tankPriceInvalid);
+      setState(
+        () => _error =
+            isDuka ? l10n.dukaContainerCostInvalid : l10n.tankPriceInvalid,
+      );
       return;
     }
     if (_servings.isEmpty) {
-      setState(() => _error = l10n.tankServingMinOne);
+      setState(
+        () =>
+            _error = isDuka ? l10n.dukaServingRequired : l10n.tankServingMinOne,
+      );
       return;
     }
 
@@ -398,13 +413,21 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
     for (final _ServingState serving in _servings) {
       final label = serving.name.text.trim();
       if (label.isEmpty) {
-        setState(() => _error = l10n.tankServingNameRequired);
+        setState(
+          () => _error = isDuka
+              ? l10n.dukaServingNameRequired
+              : l10n.tankServingNameRequired,
+        );
         return;
       }
       final priceText = serving.price.text.trim();
       final price = _finite(parseMoneyInput(priceText));
       if (price == null || price < 0) {
-        setState(() => _error = l10n.tankServingPriceInvalid);
+        setState(
+          () => _error = isDuka
+              ? l10n.dukaServingPriceInvalid
+              : l10n.tankServingPriceInvalid,
+        );
         return;
       }
       // The size may be left out. An empty box is "I do not measure it", not
@@ -414,7 +437,11 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
       if (sizeText.isNotEmpty) {
         final parsed = double.tryParse(sizeText);
         if (parsed == null || parsed < 0) {
-          setState(() => _error = l10n.tankServingSizeInvalid);
+          setState(
+            () => _error = isDuka
+                ? l10n.dukaServingAmountInvalid
+                : l10n.tankServingSizeInvalid,
+          );
           return;
         }
         sizeMl = parsed;
@@ -422,7 +449,10 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
       // A cup bigger than the drum it comes out of is a typed mistake, and it
       // is cheap to catch here and expensive to discover in the stock count.
       if (sizeMl > capacityMl) {
-        setState(() => _error = l10n.tankServingTooBig);
+        setState(
+          () => _error =
+              isDuka ? l10n.dukaServingTooLarge : l10n.tankServingTooBig,
+        );
         return;
       }
       servings.add(
@@ -456,12 +486,16 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10n.tankCreated(name)),
+          content: Text(
+            isDuka ? l10n.dukaProductCreated(name) : l10n.tankCreated(name),
+          ),
         ),
       );
     } catch (_) {
       if (mounted) {
-        setState(() => _error = l10n.tankSaveFailed);
+        setState(
+          () => _error = isDuka ? l10n.dukaSaveFailed : l10n.tankSaveFailed,
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -490,8 +524,8 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
             // The sheet's NAME, large and on the canvas — the same title block
             // every other screen opens with.
             ScreenTitle(
-              title: isDuka ? l10n.dukaFieldProductName : 'Add loose goods',
-              subtitle: isDuka ? l10n.dukaServingsTitle : l10n.tankFormSubtitle,
+              title: isDuka ? l10n.dukaFormTitle : 'Add loose goods',
+              subtitle: isDuka ? l10n.dukaFormSubtitle : l10n.tankFormSubtitle,
               padding: EdgeInsets.zero,
             ),
             SizedBox(height: spacing.lg),
@@ -503,22 +537,28 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
             SizedBox(height: spacing.md),
             _field(
               _capacityCtrl,
-              l10n.tankFieldCapacityL,
-              l10n.tankFieldCapacityLHint,
+              isDuka ? l10n.dukaFieldContainerAmount : l10n.tankFieldCapacityL,
+              isDuka
+                  ? l10n.dukaFieldContainerAmountHint
+                  : l10n.tankFieldCapacityLHint,
               const TextInputType.numberWithOptions(decimal: true),
             ),
             SizedBox(height: spacing.md),
             _field(
               _costCtrl,
-              l10n.tankFieldTankCost,
-              l10n.tankFieldTankCostHint,
+              isDuka ? l10n.dukaFieldContainerCost : l10n.tankFieldTankCost,
+              isDuka
+                  ? l10n.dukaFieldContainerCostHint
+                  : l10n.tankFieldTankCostHint,
               const TextInputType.numberWithOptions(decimal: true),
             ),
             SizedBox(height: spacing.md),
             _field(
               _countCtrl,
-              l10n.tankFieldTankCount,
-              l10n.tankFieldTankCountHint,
+              isDuka ? l10n.dukaFieldContainerCount : l10n.tankFieldTankCount,
+              isDuka
+                  ? l10n.dukaFieldContainerCountHint
+                  : l10n.tankFieldTankCountHint,
               const TextInputType.numberWithOptions(decimal: false),
             ),
             SizedBox(height: spacing.lg),
@@ -527,7 +567,10 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
               style: type.titleMedium,
             ),
             SizedBox(height: spacing.xs),
-            Text(l10n.tankServingsHint, style: type.bodySmall),
+            Text(
+              isDuka ? l10n.dukaServingsHint : l10n.tankServingsHint,
+              style: type.bodySmall,
+            ),
             SizedBox(height: spacing.sm),
             for (var i = 0; i < _servings.length; i++) ...<Widget>[
               _servingRow(context, l10n, spacing, i),
@@ -583,6 +626,7 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
     int index,
   ) {
     final serving = _servings[index];
+    final bool isDuka = _usesLooseGoodsLanguage;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -599,23 +643,29 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
             // a tank with no cups cannot be sold at all.
             if (_servings.length > 1)
               IconButton(
-                tooltip: l10n.tankServingRemove,
+                tooltip:
+                    isDuka ? l10n.dukaServingRemove : l10n.tankServingRemove,
                 onPressed: () => _removeServing(index),
                 icon: const Icon(Icons.close),
               ),
           ],
         ),
         SizedBox(height: spacing.md),
-        _field(serving.name, l10n.tankFieldServingName,
-            l10n.tankFieldServingNameHint),
+        _field(
+          serving.name,
+          isDuka ? l10n.dukaServingName : l10n.tankFieldServingName,
+          isDuka ? l10n.dukaServingNameHint : l10n.tankFieldServingNameHint,
+        ),
         SizedBox(height: spacing.md),
         Row(
           children: <Widget>[
             Expanded(
               child: _field(
                 serving.sizeMl,
-                l10n.tankFieldServingMl,
-                l10n.tankFieldServingMlHint,
+                isDuka ? l10n.dukaServingAmount : l10n.tankFieldServingMl,
+                isDuka
+                    ? l10n.dukaServingAmountHint
+                    : l10n.tankFieldServingMlHint,
                 const TextInputType.numberWithOptions(decimal: false),
               ),
             ),
@@ -623,8 +673,10 @@ class _LooseGoodsFormSheetState extends State<LooseGoodsFormSheet> {
             Expanded(
               child: _field(
                 serving.price,
-                l10n.tankFieldServingPrice,
-                l10n.tankFieldServingPriceHint,
+                isDuka ? l10n.dukaServingPrice : l10n.tankFieldServingPrice,
+                isDuka
+                    ? l10n.dukaServingPriceHint
+                    : l10n.tankFieldServingPriceHint,
                 const TextInputType.numberWithOptions(decimal: true),
               ),
             ),

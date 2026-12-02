@@ -3606,6 +3606,19 @@ class AppLocalizationsSw extends AppLocalizations {
   String get taxSettingsVatSection => 'Value Added Tax';
 
   @override
+  String get taxSettingsExportVatCsv =>
+      'Hamisha ripoti ya VAT (CSV) — takwimu za kifaa hiki pekee';
+
+  @override
+  String taxSettingsVatExported(String path) {
+    return 'Faili ya VAT imehifadhiwa: $path';
+  }
+
+  @override
+  String get taxSettingsVatExportFailed =>
+      'Ripoti ya VAT haikuweza kuhifadhiwa. Kagua nafasi ya hifadhi kisha ujaribu tena.';
+
+  @override
   String get taxSettingsWaitForReceipts => 'Wait for receipts to be issued';
 
   @override
@@ -5368,16 +5381,10 @@ class AppLocalizationsSw extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       shops,
       locale: localeName,
-      other: '$shops shops',
-      one: '1 shop',
+      other: 'maduka $shops',
+      one: 'duka 1',
     );
-    String _temp1 = intl.Intl.pluralLogic(
-      entries,
-      locale: localeName,
-      other: '$entries changes',
-      one: '1 change',
-    );
-    return '$_temp0, $_temp1';
+    return '$_temp0, matukio $entries';
   }
 
   @override
@@ -5391,7 +5398,7 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get activityEmptyMessage =>
-      'Changes to stock, prices, staff, backups and settings will appear here for every shop on this phone.';
+      'Mabadiliko muhimu na matukio ya usalama ya kuingia kwa wafanyakazi yataonekana hapa kwa kila duka kwenye simu hii.';
 
   @override
   String get activityLoadFailed =>
@@ -5439,6 +5446,16 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get activityStaffPinReset => 'PIN reset';
+
+  @override
+  String get activityStaffLoginSucceeded => 'Mfanyakazi ameingia';
+
+  @override
+  String get activityStaffLoginDenied => 'Kuingia kwa mfanyakazi kumekataliwa';
+
+  @override
+  String get activityStaffLoginLocked =>
+      'Kuingia kwa mfanyakazi kumezuiwa kwa muda';
 
   @override
   String get activityPaymentChanged => 'Payment method changed';
@@ -6032,6 +6049,9 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get analyticsReportingPeriod => 'Shown for';
+
+  @override
+  String get analyticsCustomRangeHelp => 'Chagua hadi siku 366';
 
   @override
   String get analyticsNothingToCompare => 'nothing to compare against';
@@ -7087,27 +7107,124 @@ class AppLocalizationsSw extends AppLocalizations {
   String get profileFormAddProduct => 'Ongeza bidhaa';
 
   @override
-  String get dukaFieldProductName => 'Product name';
+  String get dukaFormTitle => 'Ongeza bidhaa za kupima';
 
   @override
-  String get dukaFieldProductNameHint => 'Write the product name.';
+  String get dukaFormSubtitle =>
+      'Weka kiasi cha hisa na namna unavyouza bidhaa hii.';
 
   @override
-  String get dukaFieldEach => 'Each';
+  String get dukaFieldProductName => 'Jina la bidhaa';
 
   @override
-  String get dukaServingsTitle => 'Servings';
+  String get dukaFieldProductNameHint => 'Andika jina la bidhaa.';
+
+  @override
+  String get dukaFieldEach => 'Kila moja';
+
+  @override
+  String get dukaFieldContainerAmount => 'Uzito wa kifungashio kizima (kg)';
+
+  @override
+  String get dukaFieldContainerAmountHint =>
+      'Andika uzito kwa kilo, kwa mfano 10 kwa mfuko wa kilo 10.';
+
+  @override
+  String get dukaFieldContainerCost => 'Gharama ya kifungashio kizima (KSh)';
+
+  @override
+  String get dukaFieldContainerCostHint =>
+      'Andika kiasi ulicholipa kwa kifungashio kizima.';
+
+  @override
+  String get dukaFieldContainerCount => 'Vifungashio kamili vilivyopo';
+
+  @override
+  String get dukaFieldContainerCountHint =>
+      'Andika idadi ya vifungashio kamili. Tumia 0 ikiwa hisa bado haijafika.';
+
+  @override
+  String get dukaServingsTitle => 'Vipimo';
+
+  @override
+  String get dukaServingsHint =>
+      'Ongeza kila namna unavyouza bidhaa hii, kama kipimo kidogo au kikubwa.';
 
   @override
   String dukaServingLabel(Object n) {
-    return 'Serving $n';
+    return 'Kipimo $n';
   }
 
   @override
-  String get dukaServingAdd => 'Add serving';
+  String get dukaServingRemove => 'Ondoa kipimo hiki';
 
   @override
-  String get dukaSaveProduct => 'Save product';
+  String get dukaServingAdd => 'Ongeza kipimo';
+
+  @override
+  String get dukaServingName => 'Jina la kipimo';
+
+  @override
+  String get dukaServingNameHint => 'Kwa mfano: Kipimo kidogo, Kipimo kikubwa.';
+
+  @override
+  String get dukaServingAmount => 'Uzito kwa kipimo (g)';
+
+  @override
+  String get dukaServingAmountHint =>
+      'Andika uzito kwa gramu, kwa mfano 500. Acha wazi ikiwa hupimi.';
+
+  @override
+  String get dukaServingPrice => 'Bei ya kipimo (KSh)';
+
+  @override
+  String get dukaServingPriceHint => 'Andika bei unayotoza kwa kipimo kimoja.';
+
+  @override
+  String get dukaNameRequired => 'Andika jina la bidhaa.';
+
+  @override
+  String get dukaContainerAmountInvalid =>
+      'Andika uzito wa kifungashio kizima kwa nambari pekee.';
+
+  @override
+  String get dukaContainerCountRequired =>
+      'Andika idadi ya vifungashio kamili. Tumia 0 ikiwa hakuna kilichofika.';
+
+  @override
+  String get dukaContainerCostInvalid =>
+      'Andika gharama ya kifungashio kizima kwa nambari pekee.';
+
+  @override
+  String get dukaServingRequired =>
+      'Ongeza angalau namna moja ya kuuza bidhaa hii.';
+
+  @override
+  String get dukaServingNameRequired => 'Andika jina la kipimo hiki.';
+
+  @override
+  String get dukaServingPriceInvalid =>
+      'Andika bei ya kipimo kwa nambari pekee.';
+
+  @override
+  String get dukaServingAmountInvalid =>
+      'Andika uzito sahihi wa kipimo, au acha wazi.';
+
+  @override
+  String get dukaServingTooLarge =>
+      'Uzito wa kipimo hauwezi kuzidi kifungashio kizima.';
+
+  @override
+  String dukaProductCreated(Object name) {
+    return 'Bidhaa ya $name imeongezwa. Sasa unaweza kuiuza kwa vipimo ulivyoweka.';
+  }
+
+  @override
+  String get dukaSaveFailed =>
+      'Bidhaa hii haikuweza kuhifadhiwa. Ulichoweka bado kipo — jaribu tena.';
+
+  @override
+  String get dukaSaveProduct => 'Hifadhi bidhaa';
 
   @override
   String get profileFormEach => 'Kila mmoja';
@@ -7356,7 +7473,352 @@ class AppLocalizationsSw extends AppLocalizations {
   String get reportsPdfReport => 'Ripoti ya PDF';
 
   @override
+  String get reportsEncryptedSalesExport => 'Faili ya mauzo iliyosimbwa';
+
+  @override
+  String get reportsReadableWorkbook => 'Kitabu cha biashara (.xlsx)';
+
+  @override
+  String get reportsChooseSections => 'Chagua sehemu za ripoti';
+
+  @override
+  String get reportsSectionsHint =>
+      'Chagua sehemu zitakazojumuishwa katika faili zote mbili.';
+
+  @override
+  String get reportsExportSelected => 'Hamisha sehemu zilizochaguliwa';
+
+  @override
+  String get reportsSectionSummary => 'Muhtasari wa kifedha';
+
+  @override
+  String get reportsSectionDaily => 'Mauzo ya kila siku na mwenendo';
+
+  @override
+  String get reportsSectionProducts => 'Bidhaa';
+
+  @override
+  String get reportsSectionStaff => 'Mauzo kwa mhudumu';
+
+  @override
+  String get reportsSectionPayments => 'Malipo yaliyothibitishwa';
+
+  @override
+  String get reportsSectionShifts => 'Ripoti za kufunga zamu';
+
+  @override
+  String get reportsSectionDrawer => 'Shughuli za droo';
+
+  @override
+  String get reportsSectionAudit => 'Rekodi ya ukaguzi ya kifaa';
+
+  @override
+  String get reportsTabOverview => 'Muhtasari';
+
+  @override
+  String get reportsTabSales => 'Mauzo';
+
+  @override
+  String get reportsTabProducts => 'Bidhaa';
+
+  @override
+  String get reportsTabPayments => 'Malipo';
+
+  @override
+  String get reportsTabTeamAndTill => 'Timu na droo';
+
+  @override
+  String get reportsTransactionsByDay => 'Miamala kwa siku';
+
+  @override
+  String get reportsTransactionsByDayHint =>
+      'Idadi ya mauzo yaliyorekodiwa kila siku, si thamani ya mauzo.';
+
+  @override
+  String get reportsDailyValues => 'Tazama takwimu za kila siku';
+
+  @override
+  String get reportsDate => 'Tarehe';
+
+  @override
+  String get reportsNoProductBreakdown =>
+      'Hakuna muhtasari wa bidhaa unaopatikana kwa kipindi hiki.';
+
+  @override
+  String get reportsCashierFilterHint =>
+      'Chuja mauzo na shughuli za droo kwa mhudumu';
+
+  @override
+  String get reportsExport => 'Hamisha ripoti';
+
+  @override
   String get reportsPeriod => 'Muda';
+
+  @override
+  String reportsRangeDays(int days) {
+    return 'Siku $days zilizopita';
+  }
+
+  @override
+  String get reportsRangeYear => 'Mwaka uliopita';
+
+  @override
+  String get reportsRangeCustom => 'Tarehe maalum';
+
+  @override
+  String reportsSelectedPeriod(Object start, Object end) {
+    return 'Kipindi: $start – $end';
+  }
+
+  @override
+  String get reportsOverviewHeroTitle => 'Mapokezi halisi';
+
+  @override
+  String get reportsNetReceiptsBasis =>
+      'Mauzo ghafi ukiondoa marejesho; yanajumuisha VAT.';
+
+  @override
+  String get reportsTrendSectionTitle => 'Mwenendo wa mauzo';
+
+  @override
+  String get reportsTrendNetReceipts => 'Mapokezi halisi';
+
+  @override
+  String get reportsTrendGrossProfit => 'Faida ghafi';
+
+  @override
+  String get reportsTrendTransactions => 'Miamala';
+
+  @override
+  String get reportsTrendHint =>
+      'Chagua mapokezi halisi, faida ghafi au idadi ya mauzo. Marejesho yanaweza kufanya mapokezi halisi yawe hasi. Gusa nukta ili kuchuja mauzo.';
+
+  @override
+  String get reportsTrendValues => 'Tazama thamani za mwenendo';
+
+  @override
+  String get reportsGrossProfit => 'Faida ghafi';
+
+  @override
+  String get reportsGrossProfitBasis =>
+      'Baada ya gharama za bidhaa zilizouzwa na marejesho';
+
+  @override
+  String get reportsNetProfit => 'Faida halisi';
+
+  @override
+  String reportsPostedExpenses(String amount) {
+    return 'Gharama zilizorekodiwa: $amount';
+  }
+
+  @override
+  String get reportsSaleReceipts => 'Risiti za mauzo';
+
+  @override
+  String get reportsAverageReceipt => 'Wastani wa risiti';
+
+  @override
+  String get reportsAverageReceiptBasis =>
+      'Wastani wa risiti za mauzo ya awali';
+
+  @override
+  String get reportsRefunds => 'Marejesho';
+
+  @override
+  String get reportsRefundsBasis => 'Yaliyotolewa katika kipindi hiki';
+
+  @override
+  String get reportsNetMargin => 'Asilimia ya faida halisi';
+
+  @override
+  String get reportsNetMarginBasis =>
+      'Faida halisi ikigawanywa kwa mapokezi halisi';
+
+  @override
+  String reportsPeriodChange(String change) {
+    return '$change ikilinganishwa na kipindi kilichopita';
+  }
+
+  @override
+  String reportsPreviousPeriodValue(String start, String end, String amount) {
+    return 'Kipindi kilichotangulia ($start – $end): $amount';
+  }
+
+  @override
+  String get reportsComparisonUnavailable =>
+      'Ulinganisho na kipindi kilichotangulia haupatikani';
+
+  @override
+  String reportsViewSalesForPeriod(String period) {
+    return 'Tazama mauzo ya $period';
+  }
+
+  @override
+  String reportsSalesPeriodFilter(String period) {
+    return 'Yaliyochujwa kwa $period';
+  }
+
+  @override
+  String get reportsClearDateFilter => 'Ondoa kichujio cha tarehe';
+
+  @override
+  String get reportsNoSalesForFilters =>
+      'Hakuna mauzo yanayolingana na vichujio vya tarehe, mhudumu, malipo na bidhaa.';
+
+  @override
+  String get reportsCashierFilterLabel => 'Mhudumu';
+
+  @override
+  String get reportsAllCashiers => 'Wahudumu wote';
+
+  @override
+  String get reportsPaymentFilterLabel => 'Njia ya malipo';
+
+  @override
+  String get reportsAllPaymentMethods => 'Njia zote za malipo';
+
+  @override
+  String get reportsProductFilterLabel => 'Bidhaa';
+
+  @override
+  String get reportsAllProducts => 'Bidhaa zote';
+
+  @override
+  String get reportsActiveFilters => 'Vichujio vinavyotumika';
+
+  @override
+  String get reportsResetFilters => 'Ondoa vichujio vyote';
+
+  @override
+  String reportsTrendSummary(
+      String metric, String total, String peak, String peakValue) {
+    return 'Katika kipindi hiki, $metric zilikuwa $total. Kipindi chenye thamani ya juu zaidi: $peak ($peakValue).';
+  }
+
+  @override
+  String get reportsTrendSummaryEmpty =>
+      'Hakuna shughuli iliyorekodiwa katika kipindi hiki.';
+
+  @override
+  String get reportsProductSortLabel => 'Panga bidhaa kwa';
+
+  @override
+  String get reportsSortByRevenue => 'Mapato';
+
+  @override
+  String get reportsSortByUnits => 'Idadi ya bidhaa';
+
+  @override
+  String get reportsSortByProfit => 'Faida';
+
+  @override
+  String get reportsProductColumn => 'Bidhaa';
+
+  @override
+  String get reportsUnitsSold => 'Idadi';
+
+  @override
+  String get reportsProductRevenue => 'Mapato halisi';
+
+  @override
+  String get reportsProductProfit => 'Faida ghafi';
+
+  @override
+  String get reportsProductContribution => 'Sehemu ya mapato';
+
+  @override
+  String get reportsProductContributionBasis =>
+      'Sehemu ya mapato halisi ya bidhaa zilizoonyeshwa; marejesho yameondolewa.';
+
+  @override
+  String get reportsPaymentBreakdownTitle => 'Njia za malipo';
+
+  @override
+  String get reportsPaymentsBasis =>
+      'Kiasi cha malipo yaliyothibitishwa kabla ya marejesho. Asilimia ni sehemu ya malipo yaliyothibitishwa katika kipindi hiki.';
+
+  @override
+  String get reportsPaymentAmount => 'Kiasi kilichopokelewa';
+
+  @override
+  String get reportsPaymentShare => 'Asilimia';
+
+  @override
+  String get reportsPaymentTransactions => 'Miamala';
+
+  @override
+  String get reportsSplitPayment => 'Malipo ya sehemu';
+
+  @override
+  String get reportsNoPayments =>
+      'Hakuna malipo yaliyothibitishwa katika kipindi hiki.';
+
+  @override
+  String get reportsTeamSales => 'Mauzo';
+
+  @override
+  String get reportsTeamProfit => 'Faida';
+
+  @override
+  String get reportsTeamTransactions => 'Miamala';
+
+  @override
+  String get reportsTeamAverageReceipt => 'Wastani wa risiti';
+
+  @override
+  String get reportsStaffComparisonBasis =>
+      'Mauzo na faida zinatokana na risiti za awali; marejesho yanaonyeshwa kando kwenye muhtasari.';
+
+  @override
+  String reportsStaffComparisonSpoken(
+      String name, int count, String sales, String profit, String average) {
+    return '$name, miamala $count, mauzo $sales, faida $profit, wastani wa risiti $average';
+  }
+
+  @override
+  String get reportsViewReconciliation => 'Tazama upatanisho';
+
+  @override
+  String get reportsReconciliationDetails => 'Upatanisho wa zamu';
+
+  @override
+  String get reportsExpectedCash => 'Fedha iliyotarajiwa';
+
+  @override
+  String get reportsCountedCash => 'Fedha iliyohesabiwa';
+
+  @override
+  String get reportsVariance => 'Tofauti ya droo';
+
+  @override
+  String reportsReconciliationRecordedAt(String date) {
+    return 'Imerekodiwa $date';
+  }
+
+  @override
+  String get reportsNoReconciliationDetails => 'Zamu hii haijapatanishwa.';
+
+  @override
+  String get reportsReconciliationHistoryTitle => 'Historia ya hesabu';
+
+  @override
+  String get reportsShiftOpen => 'Bado wazi';
+
+  @override
+  String get reportsShiftNotReconciled => 'Haijapatanishwa';
+
+  @override
+  String get reportsShiftBalanced => 'Imesawazishwa';
+
+  @override
+  String get reportsShiftShort => 'Pungufu';
+
+  @override
+  String get reportsShiftOver => 'Ziada';
+
+  @override
+  String get reportsIncompleteWarning =>
+      'Baadhi ya sehemu za ripoti hazikupakiwa. Takwimu zinaweza kuwa pungufu; onyesha upya ili kujaribu tena.';
 
   @override
   String get reportsReconciledFinancialStatement =>

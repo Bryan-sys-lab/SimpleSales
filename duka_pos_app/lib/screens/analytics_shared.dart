@@ -29,11 +29,13 @@ class TakingsHero extends StatelessWidget {
     required this.totals,
     required this.previous,
     required this.range,
+    required this.periodDays,
   });
 
   final DailyTotals totals;
   final DailyTotals previous;
   final AnalyticsRange range;
+  final int periodDays;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +78,12 @@ class TakingsHero extends StatelessWidget {
             ).copyWith(color: colors.onSurface, height: 1.05),
           ),
           SizedBox(height: spacing.sm),
-          GrowthLine(current: totals, previous: previous, range: range),
+          GrowthLine(
+            current: totals,
+            previous: previous,
+            range: range,
+            periodDays: periodDays,
+          ),
         ],
       ),
     );
@@ -96,11 +103,13 @@ class GrowthLine extends StatelessWidget {
     required this.current,
     required this.previous,
     required this.range,
+    required this.periodDays,
   });
 
   final DailyTotals current;
   final DailyTotals previous;
   final AnalyticsRange range;
+  final int periodDays;
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +143,7 @@ class GrowthLine extends StatelessWidget {
     ).copyWith(color: tone);
 
     final String comparison = previous.hasSales || current.hasSales
-        ? l10n.analyticsAgainstDaysBefore(range.days)
+        ? l10n.analyticsAgainstDaysBefore(periodDays)
         : l10n.analyticsNothingTaken;
 
     return Semantics(
@@ -165,25 +174,51 @@ class GrowthLine extends StatelessWidget {
 
 /// The range control.
 ///
-/// Four windows, all equally likely, so one tap each: a segmented control
-/// rather than a dropdown. [SegmentedChoice] scrolls horizontally at large text
+/// One tap selects a preset or opens custom dates. [SegmentedChoice] scrolls
+/// horizontally at large text
 /// scales instead of squeezing, and names the group for a screen reader, which
 /// would otherwise hear a row of unrelated buttons.
 class RangeBar extends StatelessWidget {
-  const RangeBar({super.key, required this.range, required this.onChanged});
+  const RangeBar({
+    super.key,
+    required this.range,
+    required this.onChanged,
+    this.periodLabel,
+  });
 
   final AnalyticsRange range;
   final ValueChanged<AnalyticsRange> onChanged;
+  final String? periodLabel;
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedChoice<AnalyticsRange>(
-      value: range,
-      onChanged: onChanged,
-      semanticLabel: AppLocalizations.of(context).analyticsReportingPeriod,
-      options: <SegmentedOption<AnalyticsRange>>[
-        for (final AnalyticsRange option in AnalyticsRange.values)
-          SegmentedOption<AnalyticsRange>(value: option, label: option.label),
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        SegmentedChoice<AnalyticsRange>(
+          value: range,
+          onChanged: onChanged,
+          semanticLabel: l10n.analyticsReportingPeriod,
+          options: <SegmentedOption<AnalyticsRange>>[
+            for (final AnalyticsRange option in AnalyticsRange.values)
+              SegmentedOption<AnalyticsRange>(
+                value: option,
+                label: option == AnalyticsRange.custom
+                    ? l10n.reportsRangeCustom
+                    : option.label,
+              ),
+          ],
+        ),
+        if (periodLabel != null) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            periodLabel!,
+            style: Theme.of(context).textTheme.labelSmall,
+            textAlign: TextAlign.end,
+          ),
+        ],
       ],
     );
   }
@@ -719,6 +754,7 @@ List<Widget> standardAnalyticsSections({
   required BuildContext context,
   required AnalyticsSnapshot shown,
   required AnalyticsRange range,
+  required int periodDays,
   required String? chartSemantics,
   required String? chartEmphasis,
   required FinancialStatement? statement,
@@ -747,6 +783,7 @@ List<Widget> standardAnalyticsSections({
         totals: shown.totals,
         previous: shown.previousTotals,
         range: range,
+        periodDays: periodDays,
       ),
     )),
     SizedBox(height: spacingLg),
@@ -767,7 +804,7 @@ List<Widget> standardAnalyticsSections({
     reveal(KpiGrid(
       totals: shown.totals,
       previous: shown.previousTotals,
-      days: range.days,
+      days: periodDays,
     )),
     SizedBox(height: spacingLg),
     reveal(PaymentMixCard(rows: shown.payments, totals: shown.totals)),

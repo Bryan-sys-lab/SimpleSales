@@ -232,6 +232,27 @@ void main() {
       tester.expectNoOverflow('activity row');
     });
 
+    testWidgets('staff sign-in denials are visible as security events',
+        (tester) async {
+      tester.useDevice(Device.compact);
+      await tester.pumpApp(
+        home: _panel(
+          _snapshot(<ShopActivity>[
+            _shop('Amina Duka', entries: <AuditLogEntry>[
+              _entry(
+                AuditAction.staffLoginDenied,
+                actor: 'Amina',
+              ),
+            ]),
+          ]),
+        ),
+      );
+
+      expect(find.text(l10n.activityStaffLoginDenied), findsOneWidget);
+      expect(find.textContaining('Amina'), findsOneWidget);
+      tester.expectNoOverflow('staff login security event');
+    });
+
     testWidgets('a long detail wraps rather than truncating', (tester) async {
       tester.useDevice(Device.compact);
       await tester.pumpApp(

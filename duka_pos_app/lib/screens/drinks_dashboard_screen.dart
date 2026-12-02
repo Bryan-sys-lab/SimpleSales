@@ -29,7 +29,6 @@ import 'dashboard_shared.dart';
 import 'inventory_screen.dart' show ProductEditor;
 
 const double _drinksDashboardMaxWidth = 1200;
-const double _drinksTwoColumnBreakpoint = 840;
 
 /// The Drinks profile dashboard.
 ///
@@ -242,121 +241,128 @@ class DrinksDashboardScreen extends StatelessWidget {
           )
         : const SizedBox.shrink();
 
-    final bool twoColumns =
-        MediaQuery.sizeOf(context).width >= _drinksTwoColumnBreakpoint;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool twoColumns = dashboardCanUseTwoColumns(
+          availableWidth: constraints.maxWidth,
+          textScale: dashboardTextScale(context),
+        );
 
-    final List<Widget> body = spaced(
-      <Widget?>[
-        header,
-        if (attention != null)
-          Semantics(
-            sortKey: const OrdinalSortKey(0),
-            child: attention,
-          ),
-        financialHero,
-        quickActions,
-        kpiGrid,
-        BackupReminderBanner(onBackupNow: onBackupNow),
-        DashboardPanel(
-          title: l10n.dashboardHeldCarts,
-          topAccent: AppColors.of(context).accent,
-          child: Padding(
-            padding: EdgeInsets.all(spacing.md),
-            child: Text(
-              '${data.drinksAnalytics.openTabs}',
-              style: AppTypography.money(
-                context,
-                size: 24,
-                weight: FontWeight.w700,
+        final List<Widget> body = spaced(
+          <Widget?>[
+            header,
+            if (attention != null)
+              Semantics(
+                sortKey: const OrdinalSortKey(0),
+                child: attention,
               ),
-            ),
-          ),
-        ),
-        shiftOverview,
-      ],
-      gap,
-    );
-
-    if (twoColumns) {
-      body.add(SizedBox(height: gap));
-      body.addAll(<Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: spaced(
-                  <Widget?>[
-                    sales,
-                    topProducts,
-                    beverageStock,
-                    if (data.tanks.isNotEmpty)
-                      _TankCards(
-                        tanks: data.tanks,
-                        tankSales: data.tankSales,
-                        onOpenTank: (int productId) => context.push(
-                          Routes.tankDetail(productId),
-                        ),
-                      ),
-                  ],
-                  gap,
-                ),
-              ),
-            ),
-            SizedBox(width: gap),
-            Expanded(
-              flex: 2,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: spaced(
-                  <Widget?>[
-                    shift,
-                    credit,
-                    reorder,
-                  ],
-                  gap,
+            financialHero,
+            quickActions,
+            kpiGrid,
+            BackupReminderBanner(onBackupNow: onBackupNow),
+            DashboardPanel(
+              title: l10n.dashboardHeldCarts,
+              topAccent: AppColors.of(context).accent,
+              child: Padding(
+                padding: EdgeInsets.all(spacing.md),
+                child: Text(
+                  '${data.drinksAnalytics.openTabs}',
+                  style: AppTypography.money(
+                    context,
+                    size: 24,
+                    weight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
           ],
-        ),
-      ]);
-    } else {
-      body.add(SizedBox(height: gap));
-      body.addAll(spaced(
-        <Widget?>[
-          sales,
-          topProducts,
-          beverageStock,
-          if (data.tanks.isNotEmpty)
-            _TankCards(
-              tanks: data.tanks,
-              tankSales: data.tankSales,
-              onOpenTank: (int productId) => context.push(
-                Routes.tankDetail(productId),
-              ),
-            ),
-          shift,
-          credit,
-          reorder,
-        ],
-        gap,
-      ));
-    }
+          gap,
+        );
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: AdaptivePage(
-        scrollable: true,
-        maxContentWidth: _drinksDashboardMaxWidth,
-        padding: PageGutter.of(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: body,
-        ),
-      ),
+        if (twoColumns) {
+          body.add(SizedBox(height: gap));
+          body.addAll(<Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: spaced(
+                      <Widget?>[
+                        sales,
+                        topProducts,
+                        beverageStock,
+                        if (data.tanks.isNotEmpty)
+                          _TankCards(
+                            tanks: data.tanks,
+                            tankSales: data.tankSales,
+                            onOpenTank: (int productId) => context.push(
+                              Routes.tankDetail(productId),
+                            ),
+                          ),
+                      ],
+                      gap,
+                    ),
+                  ),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: spaced(
+                      <Widget?>[
+                        shiftOverview,
+                        shift,
+                        credit,
+                        reorder,
+                      ],
+                      gap,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ]);
+        } else {
+          body.add(SizedBox(height: gap));
+          body.addAll(spaced(
+            <Widget?>[
+              sales,
+              topProducts,
+              beverageStock,
+              if (data.tanks.isNotEmpty)
+                _TankCards(
+                  tanks: data.tanks,
+                  tankSales: data.tankSales,
+                  onOpenTank: (int productId) => context.push(
+                    Routes.tankDetail(productId),
+                  ),
+                ),
+              shiftOverview,
+              shift,
+              credit,
+              reorder,
+            ],
+            gap,
+          ));
+        }
+
+        return RefreshIndicator(
+          onRefresh: onRefresh,
+          child: AdaptivePage(
+            scrollable: true,
+            maxContentWidth: _drinksDashboardMaxWidth,
+            padding: PageGutter.of(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: body,
+            ),
+          ),
+        );
+      },
     );
   }
 

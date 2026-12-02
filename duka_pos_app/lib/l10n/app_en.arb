@@ -1121,6 +1121,16 @@
   "taxSettingsTitle": "Tax settings",
   "taxSettingsVatExempt": "Exempt — receipts omit the VAT line entirely.",
   "taxSettingsVatSection": "Value Added Tax",
+  "taxSettingsExportVatCsv": "Export VAT return (CSV) — local figures only",
+  "taxSettingsVatExported": "VAT CSV exported to {path}",
+  "@taxSettingsVatExported": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "taxSettingsVatExportFailed": "Could not export the VAT CSV. Check available storage and try again.",
   "taxSettingsWaitForReceipts": "Wait for receipts to be issued",
   "variantAddTitle": "Add variant",
   "variantBarcodeHelper": "Scanning this adds this variant, not the product",
@@ -1574,11 +1584,11 @@
   "loginNoAccountsYetTitle": "This till has no accounts yet",
   "reportsTransactionCaption": "{count, plural, =1{1 transaction} other{{count} transactions}}",
   "activityTitle": "Activity",
-  "activitySummary": "{shops, plural, =1{1 shop} other{{shops} shops}}, {entries, plural, =1{1 change} other{{entries} changes}}",
+  "activitySummary": "{shops, plural, =1{1 shop} other{{shops} shops}}, {entries, plural, =1{1 event} other{{entries} events}}",
   "activityViewMerged": "Everything",
   "activityViewByShop": "By shop",
   "activityEmptyTitle": "No activity yet",
-  "activityEmptyMessage": "Changes to stock, prices, staff, backups and settings will appear here for every shop on this phone.",
+  "activityEmptyMessage": "Important changes and staff sign-in security events will appear here for every shop on this phone.",
   "activityLoadFailed": "Could not read the activity log for your shops.",
   "activityShopEmpty": "Nothing yet in this shop.",
   "activityShopUnreadable": "Unreadable",
@@ -1594,6 +1604,9 @@
   "activityStaffAdded": "Staff added",
   "activityStaffRemoved": "Staff removed",
   "activityStaffPinReset": "PIN reset",
+  "activityStaffLoginSucceeded": "Staff sign-in succeeded",
+  "activityStaffLoginDenied": "Staff sign-in denied",
+  "activityStaffLoginLocked": "Staff sign-in throttled",
   "activityPaymentChanged": "Payment method changed",
   "activityPrinterPaired": "Printer paired",
   "activityPrinterSaved": "Printer settings saved",
@@ -1764,6 +1777,7 @@
   "dashboardCouldNotLoad": "Could not read today's numbers.",
   "dashboardStillWorksDetail": "The till still works. Pull to try again, or look at the data in Settings.",
   "analyticsReportingPeriod": "Shown for",
+  "analyticsCustomRangeHelp": "Choose up to 366 days",
   "analyticsNothingToCompare": "nothing to compare against",
   "analyticsNoChange": "no change",
   "portfolioShiftsCounted": "{count, plural, =1{1 shift counted} other{{count} shifts counted}}",
@@ -2104,12 +2118,39 @@
   "profileFormCancel": "Cancel",
   "profileFormSave": "Save",
   "profileFormAddProduct": "Add product",
+  "dukaFormTitle": "Add loose goods",
+  "dukaFormSubtitle": "Set the stock amount and how you sell this product.",
   "dukaFieldProductName": "Product name",
   "dukaFieldProductNameHint": "Write the product name.",
   "dukaFieldEach": "Each",
+  "dukaFieldContainerAmount": "Amount in one full container (kg)",
+  "dukaFieldContainerAmountHint": "Enter the weight in kilograms, for example 10 for a 10 kg bag.",
+  "dukaFieldContainerCost": "Cost of one full container (KSh)",
+  "dukaFieldContainerCostHint": "Enter what you paid for one full container.",
+  "dukaFieldContainerCount": "Full containers in stock",
+  "dukaFieldContainerCountHint": "Enter how many full containers you have. Use 0 if stock has not arrived.",
   "dukaServingsTitle": "Servings",
+  "dukaServingsHint": "Add each way you sell this product, such as a small or large portion.",
   "dukaServingLabel": "Serving {n}",
+  "dukaServingRemove": "Remove this serving",
   "dukaServingAdd": "Add serving",
+  "dukaServingName": "Serving name",
+  "dukaServingNameHint": "For example: Small portion, Large portion.",
+  "dukaServingAmount": "Amount per serving (g)",
+  "dukaServingAmountHint": "Enter the weight in grams, for example 500. Leave blank if you do not weigh servings.",
+  "dukaServingPrice": "Price per serving (KSh)",
+  "dukaServingPriceHint": "Enter what you charge for one serving.",
+  "dukaNameRequired": "Enter the product name.",
+  "dukaContainerAmountInvalid": "Enter the amount in one full container using numbers only.",
+  "dukaContainerCountRequired": "Enter how many full containers you have. Use 0 if none have arrived.",
+  "dukaContainerCostInvalid": "Enter the cost of one full container using numbers only.",
+  "dukaServingRequired": "Add at least one way to sell this product.",
+  "dukaServingNameRequired": "Enter a name for this serving.",
+  "dukaServingPriceInvalid": "Enter the serving price using numbers only.",
+  "dukaServingAmountInvalid": "Enter a valid serving weight, or leave it blank.",
+  "dukaServingTooLarge": "This serving cannot weigh more than the full container.",
+  "dukaProductCreated": "{name} was added. You can now sell it using the servings you set.",
+  "dukaSaveFailed": "This product could not be saved. Your entries are still here — try again.",
   "dukaSaveProduct": "Save product",
   "profileFormEach": "Each",
   "profileFormKilogram": "Kilogram",
@@ -2191,7 +2232,183 @@
   "reportsCupSales": "Cup sales",
   "reportsTopMovers": "Top movers",
   "reportsPdfReport": "PDF report",
+  "reportsEncryptedSalesExport": "Encrypted sales workbook",
+  "reportsReadableWorkbook": "Readable business workbook (.xlsx)",
+  "reportsChooseSections": "Choose report sections",
+  "reportsSectionsHint": "Choose the sections to include in both exports.",
+  "reportsExportSelected": "Export selected sections",
+  "reportsSectionSummary": "Financial summary",
+  "reportsSectionDaily": "Daily sales and trend",
+  "reportsSectionProducts": "Products",
+  "reportsSectionStaff": "Sales by cashier",
+  "reportsSectionPayments": "Confirmed payments",
+  "reportsSectionShifts": "Shift close reports",
+  "reportsSectionDrawer": "Drawer activity",
+  "reportsSectionAudit": "Local audit trail",
+  "reportsTabOverview": "Overview",
+  "reportsTabSales": "Sales",
+  "reportsTabProducts": "Products",
+  "reportsTabPayments": "Payments",
+  "reportsTabTeamAndTill": "Team & till",
+  "reportsTransactionsByDay": "Transactions by day",
+  "reportsTransactionsByDayHint": "Daily count of recorded sales, not sales value.",
+  "reportsDailyValues": "View daily values",
+  "reportsDate": "Date",
+  "reportsNoProductBreakdown": "No product breakdown is available for this period.",
+  "reportsCashierFilterHint": "Filter sales and till activity by cashier",
+  "reportsExport": "Export report",
   "reportsPeriod": "Period",
+  "reportsRangeDays": "Last {days} days",
+  "@reportsRangeDays": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "reportsRangeYear": "Last year",
+  "reportsRangeCustom": "Custom dates",
+  "reportsSelectedPeriod": "Period: {start} – {end}",
+  "@reportsSelectedPeriod": {
+    "placeholders": {
+      "start": {},
+      "end": {}
+    }
+  },
+  "reportsOverviewHeroTitle": "Net receipts",
+  "reportsNetReceiptsBasis": "Gross sales less refunds; VAT included.",
+  "reportsTrendSectionTitle": "Sales trend",
+  "reportsTrendNetReceipts": "Net receipts",
+  "reportsTrendGrossProfit": "Gross profit",
+  "reportsTrendTransactions": "Transactions",
+  "reportsTrendHint": "Switch between net receipts, gross profit, and sale counts. Refunds can make net receipts negative. Tap a point to filter sales.",
+  "reportsTrendValues": "View trend values",
+  "reportsGrossProfit": "Gross profit",
+  "reportsGrossProfitBasis": "After recorded product costs and returns",
+  "reportsNetProfit": "Net profit",
+  "reportsPostedExpenses": "Posted expenses: {amount}",
+  "@reportsPostedExpenses": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsSaleReceipts": "Sale receipts",
+  "reportsAverageReceipt": "Average receipt",
+  "reportsAverageReceiptBasis": "Average of original sale receipts",
+  "reportsRefunds": "Refunds",
+  "reportsRefundsBasis": "Issued during this period",
+  "reportsNetMargin": "Net margin",
+  "reportsNetMarginBasis": "Net profit divided by net receipts",
+  "reportsPeriodChange": "{change} vs previous period",
+  "@reportsPeriodChange": {
+    "placeholders": {
+      "change": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsPreviousPeriodValue": "Previous period ({start} – {end}): {amount}",
+  "@reportsPreviousPeriodValue": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsComparisonUnavailable": "Previous-period comparison unavailable",
+  "reportsViewSalesForPeriod": "View sales for {period}",
+  "@reportsViewSalesForPeriod": {
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsSalesPeriodFilter": "Filtered to {period}",
+  "@reportsSalesPeriodFilter": {
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
+  },
+  "reportsClearDateFilter": "Clear date filter",
+  "reportsNoSalesForFilters": "No sales match the selected date, cashier, payment, and product filters.",
+  "reportsCashierFilterLabel": "Cashier",
+  "reportsAllCashiers": "All cashiers",
+  "reportsPaymentFilterLabel": "Payment method",
+  "reportsAllPaymentMethods": "All payment methods",
+  "reportsProductFilterLabel": "Product",
+  "reportsAllProducts": "All products",
+  "reportsActiveFilters": "Active filters",
+  "reportsResetFilters": "Reset all filters",
+  "reportsTrendSummary": "Across this period, {metric} totaled {total}. Highest bucket: {peak} ({peakValue}).",
+  "@reportsTrendSummary": {
+    "placeholders": {
+      "metric": {"type": "String"},
+      "total": {"type": "String"},
+      "peak": {"type": "String"},
+      "peakValue": {"type": "String"}
+    }
+  },
+  "reportsTrendSummaryEmpty": "No recorded activity in this period.",
+  "reportsProductSortLabel": "Sort products by",
+  "reportsSortByRevenue": "Revenue",
+  "reportsSortByUnits": "Units sold",
+  "reportsSortByProfit": "Profit",
+  "reportsProductColumn": "Product",
+  "reportsUnitsSold": "Units",
+  "reportsProductRevenue": "Net revenue",
+  "reportsProductProfit": "Gross profit",
+  "reportsProductContribution": "Revenue share",
+  "reportsProductContributionBasis": "Share of net revenue across listed products; returns are deducted.",
+  "reportsPaymentBreakdownTitle": "Payment methods",
+  "reportsPaymentsBasis": "Confirmed tender amounts before refunds. Shares are of confirmed payments in this period.",
+  "reportsPaymentAmount": "Amount received",
+  "reportsPaymentShare": "Share",
+  "reportsPaymentTransactions": "Transactions",
+  "reportsSplitPayment": "Split payment",
+  "reportsNoPayments": "No confirmed payments in this period.",
+  "reportsTeamSales": "Sales",
+  "reportsTeamProfit": "Profit",
+  "reportsTeamTransactions": "Transactions",
+  "reportsTeamAverageReceipt": "Average receipt",
+  "reportsStaffComparisonBasis": "Sales and profit are from original receipts; refunds are shown separately in the overview.",
+  "reportsStaffComparisonSpoken": "{name}, {count, plural, =1{1 transaction} other{{count} transactions}}, sales {sales}, profit {profit}, average receipt {average}",
+  "@reportsStaffComparisonSpoken": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "count": {"type": "int"},
+      "sales": {"type": "String"},
+      "profit": {"type": "String"},
+      "average": {"type": "String"}
+    }
+  },
+  "reportsViewReconciliation": "View reconciliation",
+  "reportsReconciliationDetails": "Shift reconciliation",
+  "reportsExpectedCash": "Expected cash",
+  "reportsCountedCash": "Counted cash",
+  "reportsVariance": "Over / short",
+  "reportsReconciliationRecordedAt": "Recorded {date}",
+  "@reportsReconciliationRecordedAt": {
+    "placeholders": {"date": {"type": "String"}}
+  },
+  "reportsNoReconciliationDetails": "This shift has not been reconciled.",
+  "reportsReconciliationHistoryTitle": "Count history",
+  "reportsShiftOpen": "Still open",
+  "reportsShiftNotReconciled": "Not reconciled",
+  "reportsShiftBalanced": "Balanced",
+  "reportsShiftShort": "Short",
+  "reportsShiftOver": "Over",
+  "reportsIncompleteWarning": "Some report sections could not load. The displayed figures may be incomplete; refresh to try again.",
   "reportsReconciledFinancialStatement": "Reconciled financial statement",
   "reportsDirectCost": "Direct cost (COGS)",
   "reportsOperatingExpenses": "Operating expenses",

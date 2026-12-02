@@ -334,6 +334,41 @@ void main() {
   // ---- salesTotalsFor ------------------------------------------------------
 
   group('salesTotalsFor', () {
+    test('salesByStaff groups receipts and honors the selected period',
+        () async {
+      final DateTime until = midnight.add(const Duration(days: 1));
+      await writeSale(
+        staffName: 'Amina',
+        staffId: 7,
+        totalMinor: 1500,
+        profitMinor: 500,
+        at: midnight.add(const Duration(hours: 9)),
+      );
+      await writeSale(
+        staffName: 'Joseph',
+        staffId: 8,
+        totalMinor: 2500,
+        profitMinor: 900,
+        at: midnight.add(const Duration(hours: 10)),
+      );
+      await writeSale(
+        staffName: 'Joseph',
+        staffId: 8,
+        totalMinor: 10000,
+        profitMinor: 4000,
+        at: until,
+      );
+
+      final rows = await db.salesByStaff(since: midnight, until: until);
+
+      expect(rows, hasLength(2));
+      expect(rows.first['staff_name'], 'Joseph');
+      expect(rows.first['transactions'], 1);
+      expect(rows.first['gross_minor'], 2500);
+      expect(rows.first['profit_minor'], 900);
+      expect(rows.last['staff_name'], 'Amina');
+    });
+
     test('sums totals, profit and receipts across the range', () async {
       await writeSale(
           staffName: 'Amina',

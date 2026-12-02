@@ -1,60 +1,77 @@
 import 'dart:io';
+
 import 'package:path_provider/path_provider.dart';
+
 import '../db/database_helper.dart';
+import '../utils/report_date_window.dart';
+import 'analytics.dart';
 
 /// Exports the local VAT return for a period as a CSV file.
 ///
 /// This is a MANUAL export for the owner to file with KRA. It is not a filing
-/// and carries no legal weight on its own. Values are in minor units (cents).
+/// and carries no legal weight on its own. Values are in minor units.
 class TaxExportService {
   static Future<String> exportVatReturnCsv({
-    required DateTime from,
-    required DateTime to,
+    required ReportDateWindow window,
   }) async {
-    final db = await DatabaseHelper.instance.database;
-    final rows = await db.rawQuery('''
-      SELECT
-        COALESCE(SUM(total), 0) AS gross_minor,
-        COALESCE(SUM(taxable_minor), 0) AS taxable_minor,
-        COALESCE(SUM(vat_minor), 0) AS vat_minor,
-        COUNT(*) AS sale_count,
-        payment_method
-      FROM sales
-      WHERE created_at >= ? AND created_at < ? AND voided = 0
-      GROUP BY payment_method
-    ''', [from.toIso8601String(), to.toIso8601String()]);
-
-    int gross = 0, taxable = 0, vat = 0, count = 0;
-    final paymentMix = <String, Map<String, int>>{};
-    for (final r in rows) {
-      final g = (r['gross_minor'] as num?)?.toInt() ?? 0;
-      final t = (r['taxable_minor'] as num?)?.toInt() ?? 0;
-      final v = (r['vat_minor'] as num?)?.toInt() ?? 0;
-      final c = (r['sale_count'] as num?)?.toInt() ?? 0;
-      gross += g; taxable += t; vat += v; count += c;
-      final method = (r['payment_method'] as String?) ?? 'cash';
-      paymentMix[method] = {'gross': g, 'count': c};
-    }
-
-    final buf = StringBuffer();
-    buf.writeln('VAT Return Export (LOCAL FIGURES - NOT A FILING)');
-    buf.writeln('Period,${from.toIso8601String().split('T').first} to ${to.toIso8601String().split('T').first}');
-    buf.writeln('Double-check all figures before filing with KRA.');
-    buf.writeln('');
-    buf.writeln('Field,Value (minor units)');
-    buf.writeln('Gross sales,$gross');
-    buf.writeln('Taxable sales,$taxable');
-    buf.writeln('VAT collected,$vat');
-    buf.writeln('Sale count,$count');
-    buf.writeln('');
-    buf.writeln('Payment method,Gross (minor),Count');
-    for (final e in paymentMix.entries) {
-      buf.writeln('${e.key},${e.value['gross']},${e.value['count']}');
-    }
+    final DatabaseHelper db = DatabaseHelper.instance;
+    final results = await Future.wait<Object>(<Future<Object>>[
+      db.salesTotalsFor(since: window.since, until: window.until),
+      db.salesByPaymentMethod(since: window.since, until: window.until),
+    ]);
+    final String csv = buildVatReturnCsv(
+      window: window,
+      totals: results[0] as DailyTotals,
+      paymentMix: results[1] as List<PaymentMixRow>,
+    );
 
     final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/vat-return-${from.toIso8601String().split('T').first}.csv');
-    await file.writeAsString(buf.toString());
+    final file = File(
+      '${dir.path}/vat-return-${_date(window.since)}-'
+      '${_date(window.lastIncludedDay)}.csv',
+    );
+    await file.writeAsString(csv);
     return file.path;
+  }
+
+  static String buildVatReturnCsv({
+    required ReportDateWindow window,
+    required DailyTotals totals,
+    required List<PaymentMixRow> paymentMix,
+  }) {
+    final buffer = StringBuffer()
+      ..writeln('VAT Return Export (LOCAL FIGURES - NOT A FILING)')
+      ..writeln(
+        'Period,${_date(window.since)} to ${_date(window.lastIncludedDay)}',
+      )
+      ..writeln('Confirmed sales and returns issued in the selected period.')
+      ..writeln('Payment-method rows show gross sales before returns.')
+      ..writeln()
+      ..writeln('Field,Value (minor units)')
+      ..writeln('Gross sales,${totals.grossSalesMinor}')
+      ..writeln('Refunds,${totals.refundsMinor}')
+      ..writeln('Net receipts,${totals.totalMinor}')
+      ..writeln('Taxable sales (net),${totals.taxableMinor}')
+      ..writeln('VAT collected (net),${totals.vatMinor}')
+      ..writeln('Confirmed sale count,${totals.transactions}')
+      ..writeln('Period return count,${totals.refundTransactions}')
+      ..writeln()
+      ..writeln('Payment method,Gross sales (minor units),Sale count');
+    for (final PaymentMixRow row in paymentMix) {
+      buffer.writeln(
+        '${_csv(row.method)},${row.salesMinor},${row.transactions}',
+      );
+    }
+    return buffer.toString();
+  }
+
+  static String _date(DateTime value) =>
+      '${value.year.toString().padLeft(4, '0')}-'
+      '${value.month.toString().padLeft(2, '0')}-'
+      '${value.day.toString().padLeft(2, '0')}';
+
+  static String _csv(String value) {
+    if (!value.contains(RegExp('[,\\r\\n"]'))) return value;
+    return '"${value.replaceAll('"', '""')}"';
   }
 }

@@ -6002,6 +6002,24 @@ abstract class AppLocalizations {
   /// **'Value Added Tax'**
   String get taxSettingsVatSection;
 
+  /// No description provided for @taxSettingsExportVatCsv.
+  ///
+  /// In en, this message translates to:
+  /// **'Export VAT return (CSV) — local figures only'**
+  String get taxSettingsExportVatCsv;
+
+  /// No description provided for @taxSettingsVatExported.
+  ///
+  /// In en, this message translates to:
+  /// **'VAT CSV exported to {path}'**
+  String taxSettingsVatExported(String path);
+
+  /// No description provided for @taxSettingsVatExportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not export the VAT CSV. Check available storage and try again.'**
+  String get taxSettingsVatExportFailed;
+
   /// No description provided for @taxSettingsWaitForReceipts.
   ///
   /// In en, this message translates to:
@@ -8725,7 +8743,7 @@ abstract class AppLocalizations {
   /// No description provided for @activitySummary.
   ///
   /// In en, this message translates to:
-  /// **'{shops, plural, =1{1 shop} other{{shops} shops}}, {entries, plural, =1{1 change} other{{entries} changes}}'**
+  /// **'{shops, plural, =1{1 shop} other{{shops} shops}}, {entries, plural, =1{1 event} other{{entries} events}}'**
   String activitySummary(num entries, num shops);
 
   /// No description provided for @activityViewMerged.
@@ -8749,7 +8767,7 @@ abstract class AppLocalizations {
   /// No description provided for @activityEmptyMessage.
   ///
   /// In en, this message translates to:
-  /// **'Changes to stock, prices, staff, backups and settings will appear here for every shop on this phone.'**
+  /// **'Important changes and staff sign-in security events will appear here for every shop on this phone.'**
   String get activityEmptyMessage;
 
   /// No description provided for @activityLoadFailed.
@@ -8841,6 +8859,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'PIN reset'**
   String get activityStaffPinReset;
+
+  /// No description provided for @activityStaffLoginSucceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Staff sign-in succeeded'**
+  String get activityStaffLoginSucceeded;
+
+  /// No description provided for @activityStaffLoginDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Staff sign-in denied'**
+  String get activityStaffLoginDenied;
+
+  /// No description provided for @activityStaffLoginLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Staff sign-in throttled'**
+  String get activityStaffLoginLocked;
 
   /// No description provided for @activityPaymentChanged.
   ///
@@ -9863,6 +9899,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Shown for'**
   String get analyticsReportingPeriod;
+
+  /// No description provided for @analyticsCustomRangeHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose up to 366 days'**
+  String get analyticsCustomRangeHelp;
 
   /// No description provided for @analyticsNothingToCompare.
   ///
@@ -11844,6 +11886,18 @@ abstract class AppLocalizations {
   /// **'Add product'**
   String get profileFormAddProduct;
 
+  /// No description provided for @dukaFormTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add loose goods'**
+  String get dukaFormTitle;
+
+  /// No description provided for @dukaFormSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Set the stock amount and how you sell this product.'**
+  String get dukaFormSubtitle;
+
   /// No description provided for @dukaFieldProductName.
   ///
   /// In en, this message translates to:
@@ -11862,11 +11916,53 @@ abstract class AppLocalizations {
   /// **'Each'**
   String get dukaFieldEach;
 
+  /// No description provided for @dukaFieldContainerAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount in one full container (kg)'**
+  String get dukaFieldContainerAmount;
+
+  /// No description provided for @dukaFieldContainerAmountHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the weight in kilograms, for example 10 for a 10 kg bag.'**
+  String get dukaFieldContainerAmountHint;
+
+  /// No description provided for @dukaFieldContainerCost.
+  ///
+  /// In en, this message translates to:
+  /// **'Cost of one full container (KSh)'**
+  String get dukaFieldContainerCost;
+
+  /// No description provided for @dukaFieldContainerCostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter what you paid for one full container.'**
+  String get dukaFieldContainerCostHint;
+
+  /// No description provided for @dukaFieldContainerCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Full containers in stock'**
+  String get dukaFieldContainerCount;
+
+  /// No description provided for @dukaFieldContainerCountHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter how many full containers you have. Use 0 if stock has not arrived.'**
+  String get dukaFieldContainerCountHint;
+
   /// No description provided for @dukaServingsTitle.
   ///
   /// In en, this message translates to:
   /// **'Servings'**
   String get dukaServingsTitle;
+
+  /// No description provided for @dukaServingsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add each way you sell this product, such as a small or large portion.'**
+  String get dukaServingsHint;
 
   /// No description provided for @dukaServingLabel.
   ///
@@ -11874,11 +11970,119 @@ abstract class AppLocalizations {
   /// **'Serving {n}'**
   String dukaServingLabel(Object n);
 
+  /// No description provided for @dukaServingRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this serving'**
+  String get dukaServingRemove;
+
   /// No description provided for @dukaServingAdd.
   ///
   /// In en, this message translates to:
   /// **'Add serving'**
   String get dukaServingAdd;
+
+  /// No description provided for @dukaServingName.
+  ///
+  /// In en, this message translates to:
+  /// **'Serving name'**
+  String get dukaServingName;
+
+  /// No description provided for @dukaServingNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'For example: Small portion, Large portion.'**
+  String get dukaServingNameHint;
+
+  /// No description provided for @dukaServingAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount per serving (g)'**
+  String get dukaServingAmount;
+
+  /// No description provided for @dukaServingAmountHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the weight in grams, for example 500. Leave blank if you do not weigh servings.'**
+  String get dukaServingAmountHint;
+
+  /// No description provided for @dukaServingPrice.
+  ///
+  /// In en, this message translates to:
+  /// **'Price per serving (KSh)'**
+  String get dukaServingPrice;
+
+  /// No description provided for @dukaServingPriceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter what you charge for one serving.'**
+  String get dukaServingPriceHint;
+
+  /// No description provided for @dukaNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the product name.'**
+  String get dukaNameRequired;
+
+  /// No description provided for @dukaContainerAmountInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the amount in one full container using numbers only.'**
+  String get dukaContainerAmountInvalid;
+
+  /// No description provided for @dukaContainerCountRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter how many full containers you have. Use 0 if none have arrived.'**
+  String get dukaContainerCountRequired;
+
+  /// No description provided for @dukaContainerCostInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the cost of one full container using numbers only.'**
+  String get dukaContainerCostInvalid;
+
+  /// No description provided for @dukaServingRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Add at least one way to sell this product.'**
+  String get dukaServingRequired;
+
+  /// No description provided for @dukaServingNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a name for this serving.'**
+  String get dukaServingNameRequired;
+
+  /// No description provided for @dukaServingPriceInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the serving price using numbers only.'**
+  String get dukaServingPriceInvalid;
+
+  /// No description provided for @dukaServingAmountInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid serving weight, or leave it blank.'**
+  String get dukaServingAmountInvalid;
+
+  /// No description provided for @dukaServingTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'This serving cannot weigh more than the full container.'**
+  String get dukaServingTooLarge;
+
+  /// No description provided for @dukaProductCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} was added. You can now sell it using the servings you set.'**
+  String dukaProductCreated(Object name);
+
+  /// No description provided for @dukaSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'This product could not be saved. Your entries are still here — try again.'**
+  String get dukaSaveFailed;
 
   /// No description provided for @dukaSaveProduct.
   ///
@@ -12366,11 +12570,625 @@ abstract class AppLocalizations {
   /// **'PDF report'**
   String get reportsPdfReport;
 
+  /// No description provided for @reportsEncryptedSalesExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted sales workbook'**
+  String get reportsEncryptedSalesExport;
+
+  /// No description provided for @reportsReadableWorkbook.
+  ///
+  /// In en, this message translates to:
+  /// **'Readable business workbook (.xlsx)'**
+  String get reportsReadableWorkbook;
+
+  /// No description provided for @reportsChooseSections.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose report sections'**
+  String get reportsChooseSections;
+
+  /// No description provided for @reportsSectionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the sections to include in both exports.'**
+  String get reportsSectionsHint;
+
+  /// No description provided for @reportsExportSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Export selected sections'**
+  String get reportsExportSelected;
+
+  /// No description provided for @reportsSectionSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Financial summary'**
+  String get reportsSectionSummary;
+
+  /// No description provided for @reportsSectionDaily.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily sales and trend'**
+  String get reportsSectionDaily;
+
+  /// No description provided for @reportsSectionProducts.
+  ///
+  /// In en, this message translates to:
+  /// **'Products'**
+  String get reportsSectionProducts;
+
+  /// No description provided for @reportsSectionStaff.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales by cashier'**
+  String get reportsSectionStaff;
+
+  /// No description provided for @reportsSectionPayments.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirmed payments'**
+  String get reportsSectionPayments;
+
+  /// No description provided for @reportsSectionShifts.
+  ///
+  /// In en, this message translates to:
+  /// **'Shift close reports'**
+  String get reportsSectionShifts;
+
+  /// No description provided for @reportsSectionDrawer.
+  ///
+  /// In en, this message translates to:
+  /// **'Drawer activity'**
+  String get reportsSectionDrawer;
+
+  /// No description provided for @reportsSectionAudit.
+  ///
+  /// In en, this message translates to:
+  /// **'Local audit trail'**
+  String get reportsSectionAudit;
+
+  /// No description provided for @reportsTabOverview.
+  ///
+  /// In en, this message translates to:
+  /// **'Overview'**
+  String get reportsTabOverview;
+
+  /// No description provided for @reportsTabSales.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales'**
+  String get reportsTabSales;
+
+  /// No description provided for @reportsTabProducts.
+  ///
+  /// In en, this message translates to:
+  /// **'Products'**
+  String get reportsTabProducts;
+
+  /// No description provided for @reportsTabPayments.
+  ///
+  /// In en, this message translates to:
+  /// **'Payments'**
+  String get reportsTabPayments;
+
+  /// No description provided for @reportsTabTeamAndTill.
+  ///
+  /// In en, this message translates to:
+  /// **'Team & till'**
+  String get reportsTabTeamAndTill;
+
+  /// No description provided for @reportsTransactionsByDay.
+  ///
+  /// In en, this message translates to:
+  /// **'Transactions by day'**
+  String get reportsTransactionsByDay;
+
+  /// No description provided for @reportsTransactionsByDayHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily count of recorded sales, not sales value.'**
+  String get reportsTransactionsByDayHint;
+
+  /// No description provided for @reportsDailyValues.
+  ///
+  /// In en, this message translates to:
+  /// **'View daily values'**
+  String get reportsDailyValues;
+
+  /// No description provided for @reportsDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Date'**
+  String get reportsDate;
+
+  /// No description provided for @reportsNoProductBreakdown.
+  ///
+  /// In en, this message translates to:
+  /// **'No product breakdown is available for this period.'**
+  String get reportsNoProductBreakdown;
+
+  /// No description provided for @reportsCashierFilterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter sales and till activity by cashier'**
+  String get reportsCashierFilterHint;
+
+  /// No description provided for @reportsExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Export report'**
+  String get reportsExport;
+
   /// No description provided for @reportsPeriod.
   ///
   /// In en, this message translates to:
   /// **'Period'**
   String get reportsPeriod;
+
+  /// No description provided for @reportsRangeDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Last {days} days'**
+  String reportsRangeDays(int days);
+
+  /// No description provided for @reportsRangeYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Last year'**
+  String get reportsRangeYear;
+
+  /// No description provided for @reportsRangeCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom dates'**
+  String get reportsRangeCustom;
+
+  /// No description provided for @reportsSelectedPeriod.
+  ///
+  /// In en, this message translates to:
+  /// **'Period: {start} – {end}'**
+  String reportsSelectedPeriod(Object start, Object end);
+
+  /// No description provided for @reportsOverviewHeroTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Net receipts'**
+  String get reportsOverviewHeroTitle;
+
+  /// No description provided for @reportsNetReceiptsBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Gross sales less refunds; VAT included.'**
+  String get reportsNetReceiptsBasis;
+
+  /// No description provided for @reportsTrendSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales trend'**
+  String get reportsTrendSectionTitle;
+
+  /// No description provided for @reportsTrendNetReceipts.
+  ///
+  /// In en, this message translates to:
+  /// **'Net receipts'**
+  String get reportsTrendNetReceipts;
+
+  /// No description provided for @reportsTrendGrossProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Gross profit'**
+  String get reportsTrendGrossProfit;
+
+  /// No description provided for @reportsTrendTransactions.
+  ///
+  /// In en, this message translates to:
+  /// **'Transactions'**
+  String get reportsTrendTransactions;
+
+  /// No description provided for @reportsTrendHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch between net receipts, gross profit, and sale counts. Refunds can make net receipts negative. Tap a point to filter sales.'**
+  String get reportsTrendHint;
+
+  /// No description provided for @reportsTrendValues.
+  ///
+  /// In en, this message translates to:
+  /// **'View trend values'**
+  String get reportsTrendValues;
+
+  /// No description provided for @reportsGrossProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Gross profit'**
+  String get reportsGrossProfit;
+
+  /// No description provided for @reportsGrossProfitBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'After recorded product costs and returns'**
+  String get reportsGrossProfitBasis;
+
+  /// No description provided for @reportsNetProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Net profit'**
+  String get reportsNetProfit;
+
+  /// No description provided for @reportsPostedExpenses.
+  ///
+  /// In en, this message translates to:
+  /// **'Posted expenses: {amount}'**
+  String reportsPostedExpenses(String amount);
+
+  /// No description provided for @reportsSaleReceipts.
+  ///
+  /// In en, this message translates to:
+  /// **'Sale receipts'**
+  String get reportsSaleReceipts;
+
+  /// No description provided for @reportsAverageReceipt.
+  ///
+  /// In en, this message translates to:
+  /// **'Average receipt'**
+  String get reportsAverageReceipt;
+
+  /// No description provided for @reportsAverageReceiptBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Average of original sale receipts'**
+  String get reportsAverageReceiptBasis;
+
+  /// No description provided for @reportsRefunds.
+  ///
+  /// In en, this message translates to:
+  /// **'Refunds'**
+  String get reportsRefunds;
+
+  /// No description provided for @reportsRefundsBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Issued during this period'**
+  String get reportsRefundsBasis;
+
+  /// No description provided for @reportsNetMargin.
+  ///
+  /// In en, this message translates to:
+  /// **'Net margin'**
+  String get reportsNetMargin;
+
+  /// No description provided for @reportsNetMarginBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Net profit divided by net receipts'**
+  String get reportsNetMarginBasis;
+
+  /// No description provided for @reportsPeriodChange.
+  ///
+  /// In en, this message translates to:
+  /// **'{change} vs previous period'**
+  String reportsPeriodChange(String change);
+
+  /// No description provided for @reportsPreviousPeriodValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous period ({start} – {end}): {amount}'**
+  String reportsPreviousPeriodValue(String start, String end, String amount);
+
+  /// No description provided for @reportsComparisonUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous-period comparison unavailable'**
+  String get reportsComparisonUnavailable;
+
+  /// No description provided for @reportsViewSalesForPeriod.
+  ///
+  /// In en, this message translates to:
+  /// **'View sales for {period}'**
+  String reportsViewSalesForPeriod(String period);
+
+  /// No description provided for @reportsSalesPeriodFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'Filtered to {period}'**
+  String reportsSalesPeriodFilter(String period);
+
+  /// No description provided for @reportsClearDateFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear date filter'**
+  String get reportsClearDateFilter;
+
+  /// No description provided for @reportsNoSalesForFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'No sales match the selected date, cashier, payment, and product filters.'**
+  String get reportsNoSalesForFilters;
+
+  /// No description provided for @reportsCashierFilterLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cashier'**
+  String get reportsCashierFilterLabel;
+
+  /// No description provided for @reportsAllCashiers.
+  ///
+  /// In en, this message translates to:
+  /// **'All cashiers'**
+  String get reportsAllCashiers;
+
+  /// No description provided for @reportsPaymentFilterLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment method'**
+  String get reportsPaymentFilterLabel;
+
+  /// No description provided for @reportsAllPaymentMethods.
+  ///
+  /// In en, this message translates to:
+  /// **'All payment methods'**
+  String get reportsAllPaymentMethods;
+
+  /// No description provided for @reportsProductFilterLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Product'**
+  String get reportsProductFilterLabel;
+
+  /// No description provided for @reportsAllProducts.
+  ///
+  /// In en, this message translates to:
+  /// **'All products'**
+  String get reportsAllProducts;
+
+  /// No description provided for @reportsActiveFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Active filters'**
+  String get reportsActiveFilters;
+
+  /// No description provided for @reportsResetFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset all filters'**
+  String get reportsResetFilters;
+
+  /// No description provided for @reportsTrendSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Across this period, {metric} totaled {total}. Highest bucket: {peak} ({peakValue}).'**
+  String reportsTrendSummary(
+      String metric, String total, String peak, String peakValue);
+
+  /// No description provided for @reportsTrendSummaryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No recorded activity in this period.'**
+  String get reportsTrendSummaryEmpty;
+
+  /// No description provided for @reportsProductSortLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort products by'**
+  String get reportsProductSortLabel;
+
+  /// No description provided for @reportsSortByRevenue.
+  ///
+  /// In en, this message translates to:
+  /// **'Revenue'**
+  String get reportsSortByRevenue;
+
+  /// No description provided for @reportsSortByUnits.
+  ///
+  /// In en, this message translates to:
+  /// **'Units sold'**
+  String get reportsSortByUnits;
+
+  /// No description provided for @reportsSortByProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Profit'**
+  String get reportsSortByProfit;
+
+  /// No description provided for @reportsProductColumn.
+  ///
+  /// In en, this message translates to:
+  /// **'Product'**
+  String get reportsProductColumn;
+
+  /// No description provided for @reportsUnitsSold.
+  ///
+  /// In en, this message translates to:
+  /// **'Units'**
+  String get reportsUnitsSold;
+
+  /// No description provided for @reportsProductRevenue.
+  ///
+  /// In en, this message translates to:
+  /// **'Net revenue'**
+  String get reportsProductRevenue;
+
+  /// No description provided for @reportsProductProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Gross profit'**
+  String get reportsProductProfit;
+
+  /// No description provided for @reportsProductContribution.
+  ///
+  /// In en, this message translates to:
+  /// **'Revenue share'**
+  String get reportsProductContribution;
+
+  /// No description provided for @reportsProductContributionBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Share of net revenue across listed products; returns are deducted.'**
+  String get reportsProductContributionBasis;
+
+  /// No description provided for @reportsPaymentBreakdownTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment methods'**
+  String get reportsPaymentBreakdownTitle;
+
+  /// No description provided for @reportsPaymentsBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirmed tender amounts before refunds. Shares are of confirmed payments in this period.'**
+  String get reportsPaymentsBasis;
+
+  /// No description provided for @reportsPaymentAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount received'**
+  String get reportsPaymentAmount;
+
+  /// No description provided for @reportsPaymentShare.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get reportsPaymentShare;
+
+  /// No description provided for @reportsPaymentTransactions.
+  ///
+  /// In en, this message translates to:
+  /// **'Transactions'**
+  String get reportsPaymentTransactions;
+
+  /// No description provided for @reportsSplitPayment.
+  ///
+  /// In en, this message translates to:
+  /// **'Split payment'**
+  String get reportsSplitPayment;
+
+  /// No description provided for @reportsNoPayments.
+  ///
+  /// In en, this message translates to:
+  /// **'No confirmed payments in this period.'**
+  String get reportsNoPayments;
+
+  /// No description provided for @reportsTeamSales.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales'**
+  String get reportsTeamSales;
+
+  /// No description provided for @reportsTeamProfit.
+  ///
+  /// In en, this message translates to:
+  /// **'Profit'**
+  String get reportsTeamProfit;
+
+  /// No description provided for @reportsTeamTransactions.
+  ///
+  /// In en, this message translates to:
+  /// **'Transactions'**
+  String get reportsTeamTransactions;
+
+  /// No description provided for @reportsTeamAverageReceipt.
+  ///
+  /// In en, this message translates to:
+  /// **'Average receipt'**
+  String get reportsTeamAverageReceipt;
+
+  /// No description provided for @reportsStaffComparisonBasis.
+  ///
+  /// In en, this message translates to:
+  /// **'Sales and profit are from original receipts; refunds are shown separately in the overview.'**
+  String get reportsStaffComparisonBasis;
+
+  /// No description provided for @reportsStaffComparisonSpoken.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}, {count, plural, =1{1 transaction} other{{count} transactions}}, sales {sales}, profit {profit}, average receipt {average}'**
+  String reportsStaffComparisonSpoken(
+      String name, int count, String sales, String profit, String average);
+
+  /// No description provided for @reportsViewReconciliation.
+  ///
+  /// In en, this message translates to:
+  /// **'View reconciliation'**
+  String get reportsViewReconciliation;
+
+  /// No description provided for @reportsReconciliationDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Shift reconciliation'**
+  String get reportsReconciliationDetails;
+
+  /// No description provided for @reportsExpectedCash.
+  ///
+  /// In en, this message translates to:
+  /// **'Expected cash'**
+  String get reportsExpectedCash;
+
+  /// No description provided for @reportsCountedCash.
+  ///
+  /// In en, this message translates to:
+  /// **'Counted cash'**
+  String get reportsCountedCash;
+
+  /// No description provided for @reportsVariance.
+  ///
+  /// In en, this message translates to:
+  /// **'Over / short'**
+  String get reportsVariance;
+
+  /// No description provided for @reportsReconciliationRecordedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded {date}'**
+  String reportsReconciliationRecordedAt(String date);
+
+  /// No description provided for @reportsNoReconciliationDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'This shift has not been reconciled.'**
+  String get reportsNoReconciliationDetails;
+
+  /// No description provided for @reportsReconciliationHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Count history'**
+  String get reportsReconciliationHistoryTitle;
+
+  /// No description provided for @reportsShiftOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Still open'**
+  String get reportsShiftOpen;
+
+  /// No description provided for @reportsShiftNotReconciled.
+  ///
+  /// In en, this message translates to:
+  /// **'Not reconciled'**
+  String get reportsShiftNotReconciled;
+
+  /// No description provided for @reportsShiftBalanced.
+  ///
+  /// In en, this message translates to:
+  /// **'Balanced'**
+  String get reportsShiftBalanced;
+
+  /// No description provided for @reportsShiftShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Short'**
+  String get reportsShiftShort;
+
+  /// No description provided for @reportsShiftOver.
+  ///
+  /// In en, this message translates to:
+  /// **'Over'**
+  String get reportsShiftOver;
+
+  /// No description provided for @reportsIncompleteWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Some report sections could not load. The displayed figures may be incomplete; refresh to try again.'**
+  String get reportsIncompleteWarning;
 
   /// No description provided for @reportsReconciledFinancialStatement.
   ///

@@ -111,8 +111,13 @@ class CommercialContributionService {
             ELSE lt.gross_minor
           END
         ), 0) AS gross_minor,
-        COALESCE(SUM(COALESCE(s.order_discount_minor, 0) + COALESCE(lt.line_discount_minor, 0)), 0)
-          AS discount_minor,
+        COALESCE(SUM(
+          CASE
+            WHEN COALESCE(s.order_discount_minor, 0) > 0
+              THEN s.order_discount_minor
+            ELSE COALESCE(lt.line_discount_minor, 0)
+          END
+        ), 0) AS discount_minor,
         COALESCE(SUM(s.vat_minor), 0) AS tax_minor
       FROM sales s
       LEFT JOIN line_totals lt ON lt.sale_id = s.id

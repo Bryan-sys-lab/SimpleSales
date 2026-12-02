@@ -588,16 +588,17 @@ class SalesRepository {
       final receiptNumber = await DatabaseHelper.instance
           .allocateReceiptNumber(txn, tillCode: tillCode);
 
-      final int saleVatMinor = items.fold<int>(
-        0,
-        (sum, it) =>
-            sum +
-            vatComponentForTaxClass(
-              it.total,
+      final lineVatMinorByItem = items
+          .map(
+            (item) => vatComponentForTaxClass(
+              item.total,
               ratePercent: vatRatePercent,
-              taxClass: taxClassByProduct[it.productId] ?? 'standard',
+              taxClass: taxClassByProduct[item.productId] ?? 'standard',
             ).minorUnits,
-      );
+          )
+          .toList(growable: false);
+      final int saleVatMinor =
+          lineVatMinorByItem.fold<int>(0, (sum, vat) => sum + vat);
       final int saleTaxableMinor = total.minorUnits - saleVatMinor;
       final poolRemainingCostById = <int, int>{};
       final poolIds = <int>{};
@@ -637,7 +638,8 @@ class SalesRepository {
       final poolProfitById = <int, int>{};
       final poolAllocationLinesByItem = <_PendingPoolAllocationLine?>[];
       var saleCostMinor = 0;
-      for (final item in items) {
+      for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+        final item = items[itemIndex];
         final int itemCost = item.unitCost
             .times(item.qty *
                 portionFactor(item, containerMlByProduct[item.productId]!))
@@ -657,7 +659,8 @@ class SalesRepository {
           throw StateError('A pooled sale quantity must be greater than zero');
         }
         final int remainingCost = poolRemainingCostById[poolId] ?? 0;
-        final int proceeds = item.total.minorUnits;
+        final int proceeds =
+            item.total.minorUnits - lineVatMinorByItem[itemIndex];
         final int recovery =
             proceeds < remainingCost ? proceeds : remainingCost;
         final int poolProfit = proceeds - recovery;
@@ -735,11 +738,7 @@ class SalesRepository {
       for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
         final it = items[itemIndex];
         final fraction = portionFactor(it, containerMlByProduct[it.productId]!);
-        final int lineVatMinor = vatComponentForTaxClass(
-          it.total,
-          ratePercent: vatRatePercent,
-          taxClass: taxClassByProduct[it.productId] ?? 'standard',
-        ).minorUnits;
+        final int lineVatMinor = lineVatMinorByItem[itemIndex];
         final saleItemId = await txn.insert('sale_items', {
           'sale_id': saleId,
           'product_id': it.productId,

@@ -279,6 +279,14 @@ void main() {
 
       final reports = await db.getShiftReports();
       expect(reports, hasLength(1));
+      expect(
+        await db.getShiftReports(shiftIds: <int>[shift.id!]),
+        hasLength(1),
+      );
+      expect(
+        await db.getShiftReports(shiftIds: <int>[shift.id! + 10000]),
+        isEmpty,
+      );
       expect(reports.single['report_number'], 1);
       expect(reports.single['report_type'], 'z');
       final snapshot = jsonDecode(reports.single['snapshot_json'] as String)

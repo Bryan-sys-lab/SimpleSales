@@ -90,6 +90,15 @@ void main() {
 
       // One of two bottles at KSh 100 came back.
       expect(before.totalMinor - after.totalMinor, 10000);
+      expect(before.grossSalesMinor, 20000);
+      expect(before.refundsMinor, 0);
+      expect(after.grossSalesMinor, 20000);
+      expect(after.refundsMinor, 10000);
+      expect(after.refundTransactions, 1);
+      expect(
+        after.grossSalesMinor - after.refundsMinor,
+        after.totalMinor,
+      );
       // It went back on the shelf, so the profit on it (100 - 60) is taken
       // back and the cost is not.
       expect(before.profitMinor - after.profitMinor, 4000);

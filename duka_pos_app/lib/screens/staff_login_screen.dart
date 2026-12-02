@@ -8,12 +8,16 @@ import 'package:provider/provider.dart';
 
 import '../db/database_helper.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../models/audit_log.dart';
+import '../models/crash_log.dart';
 import '../models/models.dart';
 import '../routing/routes.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/account_access_revocation_service.dart';
 import '../services/backend_service.dart';
+import '../services/failure_recorder.dart';
+import '../services/security_event_upload_service.dart';
 import '../services/staff_credential_cache.dart';
 import '../widgets/staff_pin_change_dialog.dart';
 import '../services/workspace_service.dart';
@@ -25,14 +29,27 @@ import '../ui/components/controls.dart';
 import '../ui/components/status.dart';
 import '../ui/onboarding_style.dart';
 
+typedef SecurityEventsUploader = Future<void> Function({
+  required String tenantId,
+  required int staffId,
+  required String staffSessionToken,
+});
+
 /// The username + password entry point for staff.
 ///
 /// Redesigned to match the product palette: forest primary, electric accent,
 /// media window header, and styled actions.
 class StaffLoginScreen extends StatefulWidget {
-  const StaffLoginScreen({super.key, this.staffLoader});
+  const StaffLoginScreen({
+    super.key,
+    this.staffLoader,
+    this.securityEventRecorder,
+    this.securityEventsUploader,
+  });
 
   final Future<List<Staff>> Function()? staffLoader;
+  final Future<void> Function(AuditLogEntry event)? securityEventRecorder;
+  final SecurityEventsUploader? securityEventsUploader;
 
   @override
   State<StaffLoginScreen> createState() => _StaffLoginScreenState();
@@ -143,6 +160,38 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
     _passwordController.dispose();
     _shopIdController.dispose();
     super.dispose();
+  }
+
+  Future<void> _recordSecurityEvent(
+    AuditAction action, {
+    Staff? staff,
+    String? detail,
+  }) async {
+    final event = AuditLogEntry(
+      action: action,
+      entity: AuditEntity.staff,
+      entityId: staff?.id?.toString(),
+      actorId: staff?.id,
+      actorName: staff?.name ?? 'Unknown staff',
+      detail: detail,
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    try {
+      final recorder = widget.securityEventRecorder;
+      if (recorder != null) {
+        await recorder(event);
+      } else {
+        await DatabaseHelper.instance.recordAudit(event);
+      }
+    } catch (error, stack) {
+      await failureRecorder.record(
+        kind: CrashKind.warning,
+        message:
+            'A staff sign-in event could not be saved (${error.runtimeType}).',
+        stack: stack.toString(),
+        operation: 'recording a staff sign-in event',
+      );
+    }
   }
 
   Future<Staff?> _mergeOnlineStaff(
@@ -275,6 +324,10 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       );
       if (!mounted) return;
       if (!accessAllowed) {
+        await _recordSecurityEvent(
+          AuditAction.staffLoginDenied,
+          detail: 'Client-reported: cached account access denied',
+        );
         setState(() =>
             _error = AppLocalizations.of(context).loginAccountAccessRevoked);
         return;
@@ -341,6 +394,7 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
             (Staff? s) => s?.username?.toLowerCase() == username.toLowerCase(),
             orElse: () => null,
           );
+      final Staff? attemptedStaff = staff;
       final bool localPinVerified =
           staff != null && await AuthService.verifyPin(password, staff.pinHash);
       if (requestedTenant == null && (staff == null || !localPinVerified)) {
@@ -377,12 +431,20 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
               final diagnostics = backendResponse?['_diagnostics'];
               final statusCode =
                   diagnostics is Map ? diagnostics['statusCode'] : null;
-              if (localPinVerified && statusCode == 401 && staff.id != null) {
-                await AccountAccessRevocationService.recordStaffRevocation(
-                  tenantId: requestedTenant,
-                  staffId: staff.id!,
-                );
-                onlineResponse?['_accessRevoked'] = true;
+              if (staff.id != null &&
+                  (statusCode == 401 ||
+                      statusCode == 403 ||
+                      statusCode == 423)) {
+                await StaffCredentialCache.clearSessionAndOfflineLease(
+                    staff.id!);
+                if (localPinVerified &&
+                    (statusCode == 401 || statusCode == 403)) {
+                  await AccountAccessRevocationService.recordStaffRevocation(
+                    tenantId: requestedTenant,
+                    staffId: staff.id!,
+                  );
+                  onlineResponse?['_accessRevoked'] = true;
+                }
               }
               staff = null;
             } else if (backendResponse?['_transportFailure'] == true ||
@@ -460,13 +522,36 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
       }
 
       if (staff == null) {
+        final diagnostics = onlineResponse?['_diagnostics'];
+        final remotelyLockedOut =
+            diagnostics is Map && diagnostics['statusCode'] == 423;
+        await _recordSecurityEvent(
+          AuditAction.staffLoginDenied,
+          staff: attemptedStaff,
+          detail: onlineResponse?['_transportFailure'] == true
+              ? 'Client-reported: backend unavailable during sign-in'
+              : null,
+        );
+        if (remotelyLockedOut ||
+            await AuthService.isTillLockedOut() ||
+            await AuthService.isLockedOut(userKey)) {
+          await _recordSecurityEvent(
+            AuditAction.staffLoginLocked,
+            staff: attemptedStaff,
+            detail: onlineResponse?['_transportFailure'] == true
+                ? 'Client-reported: local sign-in lockout'
+                : null,
+          );
+        }
         if (!mounted) return;
         setState(() {
-          _error = onlineResponse?['_accessRevoked'] == true
-              ? AppLocalizations.of(context).loginAccountAccessRevoked
-              : onlineResponse?['_transportFailure'] == true
-                  ? AppLocalizations.of(context).loginNetworkError
-                  : AppLocalizations.of(context).loginWrongCredentials;
+          _error = remotelyLockedOut
+              ? 'Too many wrong PINs. Try again later.'
+              : onlineResponse?['_accessRevoked'] == true
+                  ? AppLocalizations.of(context).loginAccountAccessRevoked
+                  : onlineResponse?['_transportFailure'] == true
+                      ? AppLocalizations.of(context).loginNetworkError
+                      : AppLocalizations.of(context).loginWrongCredentials;
         });
         return;
       }
@@ -479,6 +564,22 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
           sessionToken.isNotEmpty &&
           staff.id != null) {
         await StaffCredentialCache.storeSessionToken(staff.id!, sessionToken);
+      }
+      await _recordSecurityEvent(
+        AuditAction.staffLoginSucceeded,
+        staff: staff,
+        detail: requestedTenant != null &&
+                (onlineResponse == null ||
+                    onlineResponse['_transportFailure'] == true)
+            ? 'Client-reported: offline sign-in lease'
+            : null,
+      );
+      if (requestedTenant != null && staff.id != null) {
+        unawaited(_uploadPendingSecurityEvents(
+          tenantId: requestedTenant,
+          staffId: staff.id!,
+          sessionToken: sessionToken,
+        ));
       }
       await StaffCredentialCache.cacheStaffCredentials(
         staffId,
@@ -529,6 +630,40 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _uploadPendingSecurityEvents({
+    required String tenantId,
+    required int staffId,
+    required Object? sessionToken,
+  }) async {
+    try {
+      final token = sessionToken is String && sessionToken.isNotEmpty
+          ? sessionToken
+          : await StaffCredentialCache.readSessionToken(staffId);
+      if (token == null || token.isEmpty) return;
+      final uploader = widget.securityEventsUploader;
+      if (uploader != null) {
+        await uploader(
+          tenantId: tenantId,
+          staffId: staffId,
+          staffSessionToken: token,
+        );
+      } else {
+        await SecurityEventUploadService.instance.uploadPending(
+          tenantId: tenantId,
+          staffSessionToken: token,
+        );
+      }
+    } catch (error, stack) {
+      await failureRecorder.record(
+        kind: CrashKind.warning,
+        message:
+            'Queued sign-in activity could not be uploaded (${error.runtimeType}).',
+        stack: stack.toString(),
+        operation: 'uploading queued sign-in activity',
+      );
     }
   }
 

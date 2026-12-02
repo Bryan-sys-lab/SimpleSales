@@ -105,8 +105,8 @@ class AuthService {
   static Future<String> hashPin(String pin, {int? userKey}) async {
     final salt = _randomBytes(16);
     final iterations = iterationsForTest ?? defaultIterations;
-    final derived = await _deriveInBackground(
-        Pbkdf2Request(pin, salt, iterations, 256));
+    final derived =
+        await _deriveInBackground(Pbkdf2Request(pin, salt, iterations, 256));
     return '$_prefix\$$_v2Version\$$_v2Prf\$$iterations\$${base64UrlEncode(salt)}\$${base64UrlEncode(derived)}';
   }
 
@@ -118,7 +118,10 @@ class AuthService {
       final parts = storedHash.split('\$');
       if (parts.length == 6 && parts[1] == _v2Version && parts[2] == _v2Prf) {
         final iterations = int.tryParse(parts[3]);
-        if (iterations == null || iterations < 1 || iterations > maxStoredIterations) {
+        final minimumIterations = iterationsForTest ?? defaultIterations;
+        if (iterations == null ||
+            iterations < minimumIterations ||
+            iterations > maxStoredIterations) {
           return false;
         }
         final List<int> salt;
@@ -129,16 +132,21 @@ class AuthService {
         } catch (_) {
           return false;
         }
-        if (salt.isEmpty || expected.length < 16 || expected.length > 64) return false;
+        if (salt.isEmpty || expected.length < 16 || expected.length > 64) {
+          return false;
+        }
         final derived = await _deriveInBackground(
             Pbkdf2Request(pin, salt, iterations, expected.length * 8));
         return _constantTimeEquals(derived, expected);
       }
       if (parts.length == 4) {
         final iterations = int.tryParse(parts[1]);
+        final minimumIterations = iterationsForTest ?? defaultIterations;
         // Bounded: the count is read from the stored hash, and a tampered row
         // with a huge one would otherwise freeze the sign-in screen.
-        if (iterations == null || iterations < 1 || iterations > maxStoredIterations) {
+        if (iterations == null ||
+            iterations < minimumIterations ||
+            iterations > maxStoredIterations) {
           return false;
         }
         final List<int> salt;

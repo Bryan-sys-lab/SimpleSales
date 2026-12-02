@@ -101,6 +101,7 @@ class ShiftReportRow {
     required this.variance,
     required this.reconciliationCount,
     required this.latestSale,
+    this.reconciliations = const <Reconciliation>[],
     this.zReportNumber,
     this.snapshot,
   });
@@ -116,6 +117,7 @@ class ShiftReportRow {
   final int reconciliationCount;
 
   final Sale? latestSale;
+  final List<Reconciliation> reconciliations;
   final int? zReportNumber;
   final ShiftReportSnapshot? snapshot;
 
@@ -150,7 +152,11 @@ Future<List<ShiftReportRow>> loadShiftReports(
 ) async {
   final DatabaseHelper db = DatabaseHelper.instance;
   final List<Shift> window = shifts.take(kShiftReportLimit).toList();
-  final reports = await db.getShiftReports(limit: kShiftReportLimit);
+  final shiftIds = window.map((shift) => shift.id).whereType<int>().toList();
+  final reports = await db.getShiftReports(
+    limit: kShiftReportLimit,
+    shiftIds: shiftIds,
+  );
   final zNumberByShift = <int, int>{
     for (final report in reports)
       if (report['shift_id'] is num && report['report_number'] is num)
@@ -194,6 +200,7 @@ Future<List<ShiftReportRow>> loadShiftReports(
             reconciliations.isEmpty ? null : reconciliations.first.variance,
         reconciliationCount: reconciliations.length,
         latestSale: _latestSaleIn(sales, shift),
+        reconciliations: List<Reconciliation>.unmodifiable(reconciliations),
         zReportNumber: shiftId == null ? null : zNumberByShift[shiftId],
         snapshot: shiftId == null ? null : snapshotByShift[shiftId],
       );
@@ -224,6 +231,7 @@ class ShiftReportsCard extends StatelessWidget {
     required this.onPrint,
     required this.onPrintReport,
     required this.onViewReport,
+    required this.onViewReconciliation,
     required this.onExport,
     super.key,
   });
@@ -235,6 +243,7 @@ class ShiftReportsCard extends StatelessWidget {
   final void Function(int shiftId, Sale sale) onPrint;
   final void Function(ShiftReportRow row) onPrintReport;
   final void Function(ShiftReportRow row) onViewReport;
+  final void Function(ShiftReportRow row) onViewReconciliation;
   final void Function(Shift shift) onExport;
 
   @override
@@ -279,6 +288,7 @@ class ShiftReportsCard extends StatelessWidget {
                 onPrint: onPrint,
                 onPrintReport: onPrintReport,
                 onViewReport: onViewReport,
+                onViewReconciliation: onViewReconciliation,
                 onExport: onExport,
               ),
           if (hidden > 0)
@@ -308,6 +318,7 @@ class _ShiftReportLine extends StatelessWidget {
     required this.onPrint,
     required this.onPrintReport,
     required this.onViewReport,
+    required this.onViewReconciliation,
     required this.onExport,
   });
 
@@ -316,6 +327,7 @@ class _ShiftReportLine extends StatelessWidget {
   final void Function(int shiftId, Sale sale) onPrint;
   final void Function(ShiftReportRow row) onPrintReport;
   final void Function(ShiftReportRow row) onViewReport;
+  final void Function(ShiftReportRow row) onViewReconciliation;
   final void Function(Shift shift) onExport;
 
   @override
@@ -381,7 +393,12 @@ class _ShiftReportLine extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(child: _ExpectedCaption(row: row)),
+              Expanded(
+                child: _ExpectedCaption(
+                  row: row,
+                  onViewReconciliation: () => onViewReconciliation(row),
+                ),
+              ),
               _ShiftActions(
                 row: row,
                 onPrint: shiftId != null && sale != null
@@ -404,7 +421,7 @@ class _ShiftReportLine extends StatelessWidget {
       label: '${row.windowLabel}, ${row.cashierLabel}, '
           '${formatMoney(row.grossSales)} taken, '
           '${formatMoney(row.expectedTill)} expected in the till, '
-          '${_varianceSpoken(row)}',
+          '${_varianceSpoken(row, AppLocalizations.of(context))}',
       excludeSemantics: true,
       child: ExcludeSemantics(
         child: showDivider
@@ -420,41 +437,50 @@ class _ShiftReportLine extends StatelessWidget {
     );
   }
 
-  static String _varianceSpoken(ShiftReportRow row) {
+  static String _varianceSpoken(ShiftReportRow row, AppLocalizations l10n) {
     final Money? variance = row.variance;
-    if (variance == null) return row.isOpen ? 'still open' : 'not reconciled';
-    if (variance.isZero) return 'balanced';
-    return variance.isNegative ? 'short' : 'over';
+    if (variance == null) {
+      return row.isOpen
+          ? l10n.reportsShiftOpen
+          : l10n.reportsShiftNotReconciled;
+    }
+    if (variance.isZero) return l10n.reportsShiftBalanced;
+    return variance.isNegative ? l10n.reportsShiftShort : l10n.reportsShiftOver;
   }
 }
 
 class _ExpectedCaption extends StatelessWidget {
-  const _ExpectedCaption({required this.row});
+  const _ExpectedCaption({
+    required this.row,
+    required this.onViewReconciliation,
+  });
 
   final ShiftReportRow row;
+  final VoidCallback onViewReconciliation;
 
   @override
   Widget build(BuildContext context) {
     final AppSpacing spacing = AppSpacing.of(context);
     final Money? variance = row.variance;
+    final AppLocalizations l10n = AppLocalizations.of(context);
 
     final StatusTone tone;
     final String word;
     if (row.isOpen) {
       tone = StatusTone.pending;
-      word = 'Still open';
+      word = l10n.reportsShiftOpen;
     } else if (variance == null) {
       tone = StatusTone.neutral;
-      word = 'Not reconciled';
+      word = l10n.reportsShiftNotReconciled;
     } else if (variance.isZero) {
       tone = StatusTone.success;
-      word = 'Balanced';
+      word = l10n.reportsShiftBalanced;
     } else if (variance.isNegative) {
       tone = StatusTone.danger;
-      word = 'Short';
+      word = l10n.reportsShiftShort;
     } else {
       tone = StatusTone.warning;
-      word = 'Over';
+      word = l10n.reportsShiftOver;
     }
 
     return Column(
@@ -480,16 +506,32 @@ class _ExpectedCaption extends StatelessWidget {
             if (variance != null && !variance.isZero) ...<Widget>[
               SizedBox(width: spacing.sm),
               MoneyText(
-                amount: formatMoney(variance.abs),
-                size: 13,
+                amount: formatSignedVariance(variance),
+                size: 15,
                 color: AppColors.of(context).onSurfaceVariant,
               ),
             ],
           ],
         ),
+        if (row.reconciliations.isNotEmpty)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: onViewReconciliation,
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: Text(
+                AppLocalizations.of(context).reportsViewReconciliation,
+              ),
+            ),
+          ),
       ],
     );
   }
+}
+
+String formatSignedVariance(Money variance) {
+  if (variance.isZero) return formatMoney(Money.zero);
+  return '${variance.isNegative ? '−' : '+'}${formatMoney(variance.abs)}';
 }
 
 class _ShiftActions extends StatelessWidget {

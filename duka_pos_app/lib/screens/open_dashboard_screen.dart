@@ -186,47 +186,86 @@ class OpenDashboardScreen extends StatelessWidget {
           )
         : null;
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: AdaptivePage(
-        scrollable: true,
-        maxContentWidth: _openDashboardMaxWidth,
-        padding: PageGutter.of(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            header,
-            SizedBox(height: spacing.lg),
-            financialHero,
-            SizedBox(height: spacing.lg),
-            quickActions,
-            SizedBox(height: spacing.lg),
-            kpiGrid,
-            SizedBox(height: spacing.lg),
-            shift,
-            SizedBox(height: spacing.lg),
-            stockOverview,
-            if (canViewCost && data.openCostPoolCount > 0) ...<Widget>[
-              SizedBox(height: spacing.lg),
-              _OpenCostSummary(
-                  data: data,
-                  onOpen: () => context.push(Routes.openCostGroups)),
-            ],
-            if (data.paymentMix.isNotEmpty) ...<Widget>[
-              SizedBox(height: spacing.lg),
-              _OpenPaymentMix(data: data),
-            ],
-            if (data.topProducts.isNotEmpty) ...<Widget>[
-              SizedBox(height: spacing.lg),
-              _OpenTopProducts(data: data),
-            ],
-            if (credit != null) ...<Widget>[
-              SizedBox(height: spacing.lg),
-              credit,
-            ],
-          ],
+    final List<Widget> primarySections = <Widget>[
+      financialHero,
+      SizedBox(height: spacing.lg),
+      quickActions,
+      SizedBox(height: spacing.lg),
+      kpiGrid,
+      if (data.paymentMix.isNotEmpty) ...<Widget>[
+        SizedBox(height: spacing.lg),
+        _OpenPaymentMix(data: data),
+      ],
+      if (data.topProducts.isNotEmpty) ...<Widget>[
+        SizedBox(height: spacing.lg),
+        _OpenTopProducts(data: data),
+      ],
+    ];
+    final List<Widget> supportingSections = <Widget>[
+      shift,
+      SizedBox(height: spacing.lg),
+      stockOverview,
+      if (canViewCost && data.openCostPoolCount > 0) ...<Widget>[
+        SizedBox(height: spacing.lg),
+        _OpenCostSummary(
+          data: data,
+          onOpen: () => context.push(Routes.openCostGroups),
         ),
-      ),
+      ],
+      if (credit != null) ...<Widget>[
+        SizedBox(height: spacing.lg),
+        credit,
+      ],
+    ];
+
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool twoColumns = dashboardCanUseTwoColumns(
+          availableWidth: constraints.maxWidth,
+          textScale: dashboardTextScale(context),
+        );
+        return RefreshIndicator(
+          onRefresh: onRefresh,
+          child: AdaptivePage(
+            scrollable: true,
+            maxContentWidth: _openDashboardMaxWidth,
+            padding: PageGutter.of(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                header,
+                SizedBox(height: spacing.lg),
+                if (twoColumns) ...<Widget>[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: primarySections,
+                        ),
+                      ),
+                      SizedBox(width: spacing.lg),
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: supportingSections,
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else ...<Widget>[
+                  ...primarySections,
+                  SizedBox(height: spacing.lg),
+                  ...supportingSections,
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -422,8 +461,8 @@ class _OpenStockOverview extends StatelessWidget {
         subtitle: Text(
           '$totalProducts SKUs · Low: $lowStockCount · Out: $outOfStockCount · ${formatMoney(stockValue)}',
         ),
-        trailing: null,
-        onTap: null,
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onOpenInventory,
       ),
     );
   }

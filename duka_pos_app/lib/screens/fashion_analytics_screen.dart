@@ -24,6 +24,8 @@ class FashionAnalyticsScreen extends StatelessWidget {
   const FashionAnalyticsScreen({
     required this.range,
     required this.onRangeChanged,
+    required this.periodDays,
+    required this.periodLabel,
     required this.snapshot,
     required this.onRetry,
     this.onSortBy,
@@ -43,6 +45,8 @@ class FashionAnalyticsScreen extends StatelessWidget {
 
   final AnalyticsRange range;
   final ValueChanged<AnalyticsRange> onRangeChanged;
+  final int periodDays;
+  final String periodLabel;
   final AnalyticsSnapshot snapshot;
   final Future<void> Function() onRetry;
   final void Function(ProductSort)? onSortBy;
@@ -67,6 +71,8 @@ class FashionAnalyticsScreen extends StatelessWidget {
     return AnalyticsScaffold(
       range: range,
       onRangeChanged: onRangeChanged,
+      periodDays: periodDays,
+      periodLabel: periodLabel,
       snapshot: snapshot,
       onRetry: onRetry,
       onSortBy: onSortBy,
@@ -96,6 +102,7 @@ class FashionAnalyticsScreen extends StatelessWidget {
           context: context,
           shown: snapshot,
           range: range,
+          periodDays: periodDays,
           chartSemantics: chartSemantics,
           chartEmphasis: chartEmphasis,
           statement: statement,
@@ -199,7 +206,8 @@ class _FashionOpeningKpis extends StatelessWidget {
               return Wrap(
                 spacing: spacing.lg,
                 runSpacing: spacing.lg,
-                children: tiles.map((t) => SizedBox(width: 150, child: t)).toList(),
+                children:
+                    tiles.map((t) => SizedBox(width: 150, child: t)).toList(),
               );
             },
           ),

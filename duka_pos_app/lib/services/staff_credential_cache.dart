@@ -80,6 +80,11 @@ class StaffCredentialCache {
   static Future<String?> readSessionToken(int staffId) async =>
       _storage.read(key: await _sessionKeyFor(staffId));
 
+  static Future<void> clearSessionAndOfflineLease(int staffId) async {
+    await _storage.delete(key: await _sessionKeyFor(staffId));
+    await _storage.delete(key: await _leaseKeyFor(staffId));
+  }
+
   static Future<String> _leaseKeyFor(int staffId) async {
     final key = await _keyFor(staffId);
     return key.replaceFirst(_prefix, _leasePrefix);
@@ -93,7 +98,8 @@ class StaffCredentialCache {
     final key = await _leaseKeyFor(staffId);
     await _storage.write(
       key: key,
-      value: jsonEncode(<String, dynamic>{'token': token, 'expiresAt': expiresAt}),
+      value:
+          jsonEncode(<String, dynamic>{'token': token, 'expiresAt': expiresAt}),
     );
     await _indexLease(key);
   }
@@ -110,10 +116,11 @@ class StaffCredentialCache {
   }
 
   static Future<bool> pinPromptSeen(int staffId) async =>
-      (await _storage.read(key: '$_promptPrefix${await _keyFor(staffId)}')) == '1';
+      (await _storage.read(key: '$_promptPrefix${await _keyFor(staffId)}')) ==
+      '1';
 
-  static Future<void> markPinPromptSeen(int staffId) async =>
-      _storage.write(key: '$_promptPrefix${await _keyFor(staffId)}', value: '1');
+  static Future<void> markPinPromptSeen(int staffId) async => _storage.write(
+      key: '$_promptPrefix${await _keyFor(staffId)}', value: '1');
 
   static Future<void> cacheStaffCredentials(
       int staffId, String username, String pin) async {
@@ -164,16 +171,24 @@ class StaffCredentialCache {
   static Future<void> _indexSession(String key) async {
     try {
       final raw = await _storage.read(key: _sessionIndexKey);
-      final keys = raw == null || raw.isEmpty ? <String>{} : raw.split('\n').where((s) => s.isNotEmpty).toSet();
-      if (keys.add(key)) await _storage.write(key: _sessionIndexKey, value: keys.join('\n'));
+      final keys = raw == null || raw.isEmpty
+          ? <String>{}
+          : raw.split('\n').where((s) => s.isNotEmpty).toSet();
+      if (keys.add(key)) {
+        await _storage.write(key: _sessionIndexKey, value: keys.join('\n'));
+      }
     } catch (_) {}
   }
 
   static Future<void> _indexLease(String key) async {
     try {
       final raw = await _storage.read(key: _leaseIndexKey);
-      final keys = raw == null || raw.isEmpty ? <String>{} : raw.split('\n').where((s) => s.isNotEmpty).toSet();
-      if (keys.add(key)) await _storage.write(key: _leaseIndexKey, value: keys.join('\n'));
+      final keys = raw == null || raw.isEmpty
+          ? <String>{}
+          : raw.split('\n').where((s) => s.isNotEmpty).toSet();
+      if (keys.add(key)) {
+        await _storage.write(key: _leaseIndexKey, value: keys.join('\n'));
+      }
     } catch (_) {}
   }
 
@@ -194,13 +209,17 @@ class StaffCredentialCache {
       }
       await _storage.delete(key: _indexKey);
       final sessionRaw = await _storage.read(key: _sessionIndexKey);
-      final sessionKeys = sessionRaw == null || sessionRaw.isEmpty ? const <String>[] : sessionRaw.split('\n').where((s) => s.isNotEmpty);
+      final sessionKeys = sessionRaw == null || sessionRaw.isEmpty
+          ? const <String>[]
+          : sessionRaw.split('\n').where((s) => s.isNotEmpty);
       for (final key in sessionKeys) {
         await _storage.delete(key: key);
       }
       await _storage.delete(key: _sessionIndexKey);
       final leaseRaw = await _storage.read(key: _leaseIndexKey);
-      final leaseKeys = leaseRaw == null || leaseRaw.isEmpty ? const <String>[] : leaseRaw.split('\n').where((s) => s.isNotEmpty);
+      final leaseKeys = leaseRaw == null || leaseRaw.isEmpty
+          ? const <String>[]
+          : leaseRaw.split('\n').where((s) => s.isNotEmpty);
       for (final key in leaseKeys) {
         await _storage.delete(key: key);
       }

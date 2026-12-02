@@ -24,6 +24,8 @@ class DukaAnalyticsScreen extends StatelessWidget {
   const DukaAnalyticsScreen({
     required this.range,
     required this.onRangeChanged,
+    required this.periodDays,
+    required this.periodLabel,
     required this.snapshot,
     required this.onRetry,
     this.onSortBy,
@@ -43,6 +45,8 @@ class DukaAnalyticsScreen extends StatelessWidget {
 
   final AnalyticsRange range;
   final ValueChanged<AnalyticsRange> onRangeChanged;
+  final int periodDays;
+  final String periodLabel;
   final AnalyticsSnapshot snapshot;
   final Future<void> Function() onRetry;
   final void Function(ProductSort)? onSortBy;
@@ -67,6 +71,8 @@ class DukaAnalyticsScreen extends StatelessWidget {
     return AnalyticsScaffold(
       range: range,
       onRangeChanged: onRangeChanged,
+      periodDays: periodDays,
+      periodLabel: periodLabel,
       snapshot: snapshot,
       onRetry: onRetry,
       onSortBy: onSortBy,
@@ -96,6 +102,7 @@ class DukaAnalyticsScreen extends StatelessWidget {
           context: context,
           shown: snapshot,
           range: range,
+          periodDays: periodDays,
           chartSemantics: chartSemantics,
           chartEmphasis: chartEmphasis,
           statement: statement,
@@ -197,7 +204,8 @@ class _DukaOpeningKpis extends StatelessWidget {
               return Wrap(
                 spacing: spacing.lg,
                 runSpacing: spacing.lg,
-                children: tiles.map((t) => SizedBox(width: 150, child: t)).toList(),
+                children:
+                    tiles.map((t) => SizedBox(width: 150, child: t)).toList(),
               );
             },
           ),
@@ -247,7 +255,8 @@ class _OpeningKpiTile extends StatelessWidget {
             ),
             const Spacer(),
             if (tone != null)
-              StatusChip(tone: effectiveTone, text: effectiveTone.label, dense: true),
+              StatusChip(
+                  tone: effectiveTone, text: effectiveTone.label, dense: true),
           ],
         ),
         SizedBox(height: spacing.lg),

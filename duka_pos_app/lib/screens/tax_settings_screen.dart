@@ -23,6 +23,7 @@ import '../ui/components/screen_title.dart';
 import '../ui/components/surface.dart';
 import '../ui/layout/page.dart';
 import '../utils/money.dart';
+import '../utils/report_date_window.dart';
 import '../services/backend_service.dart';
 import '../services/tax_export_service.dart';
 
@@ -275,6 +276,40 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
     return parts.isEmpty ? 'no change' : parts.join(', ');
   }
 
+  Future<void> _exportVatCsv() async {
+    final DateTime now = DateTime.now();
+    final DateTime today = DateTime(now.year, now.month, now.day);
+    final DateTimeRange? selected = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: today,
+      initialDateRange: DateTimeRange(
+        start: today.subtract(const Duration(days: 29)),
+        end: today,
+      ),
+    );
+    if (!mounted || selected == null) return;
+
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    try {
+      final String path = await TaxExportService.exportVatReturnCsv(
+        window: ReportDateWindow.inclusive(
+          start: selected.start,
+          end: selected.end,
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.taxSettingsVatExported(path))),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.taxSettingsVatExportFailed)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // The stateful screen owns the async work; it delegates to a widget that
@@ -307,6 +342,7 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
       taxEntity: _taxEntity,
       onEditTaxEntity: _saving ? null : _editTaxEntity,
       vatRateManagedByRule: _taxEntity?.managedVatRatePercent != null,
+      onExportVatCsv: _exportVatCsv,
     );
   }
 
@@ -523,13 +559,20 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
                 decoration: const InputDecoration(labelText: 'Legal form'),
                 items: [
                   DropdownMenuItem(
-                      value: 'individual', child: Text(AppLocalizations.of(context).individual)),
+                      value: 'individual',
+                      child: Text(AppLocalizations.of(context).individual)),
                   DropdownMenuItem(
-                      value: 'sole_proprietor', child: Text(AppLocalizations.of(context).soleProprietor)),
+                      value: 'sole_proprietor',
+                      child: Text(AppLocalizations.of(context).soleProprietor)),
                   DropdownMenuItem(
-                      value: 'partnership', child: Text(AppLocalizations.of(context).partnership)),
-                  DropdownMenuItem(value: 'company', child: Text(AppLocalizations.of(context).company)),
-                  DropdownMenuItem(value: 'other', child: Text(AppLocalizations.of(context).other)),
+                      value: 'partnership',
+                      child: Text(AppLocalizations.of(context).partnership)),
+                  DropdownMenuItem(
+                      value: 'company',
+                      child: Text(AppLocalizations.of(context).company)),
+                  DropdownMenuItem(
+                      value: 'other',
+                      child: Text(AppLocalizations.of(context).other)),
                 ],
                 onChanged: submitting
                     ? null
@@ -540,7 +583,8 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
                 alignment: AlignmentDirectional.centerStart,
                 child: Padding(
                   padding: EdgeInsets.only(top: 12),
-                  child: Text(AppLocalizations.of(context).registeredObligations),
+                  child:
+                      Text(AppLocalizations.of(context).registeredObligations),
                 ),
               ),
               for (final obligation in [
@@ -575,13 +619,17 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
                       const InputDecoration(labelText: 'eTIMS onboarding'),
                   items: [
                     DropdownMenuItem(
-                        value: 'not_started', child: Text(AppLocalizations.of(context).notStarted)),
+                        value: 'not_started',
+                        child: Text(AppLocalizations.of(context).notStarted)),
                     DropdownMenuItem(
-                        value: 'in_progress', child: Text(AppLocalizations.of(context).inProgress)),
+                        value: 'in_progress',
+                        child: Text(AppLocalizations.of(context).inProgress)),
                     DropdownMenuItem(
-                        value: 'onboarded', child: Text(AppLocalizations.of(context).onboarded)),
+                        value: 'onboarded',
+                        child: Text(AppLocalizations.of(context).onboarded)),
                     DropdownMenuItem(
-                        value: 'needs_review', child: Text(AppLocalizations.of(context).needsReview)),
+                        value: 'needs_review',
+                        child: Text(AppLocalizations.of(context).needsReview)),
                   ],
                   onChanged: submitting
                       ? null
@@ -594,13 +642,22 @@ class _TaxSettingsScreenState extends State<TaxSettingsScreen> {
                   decoration: const InputDecoration(labelText: 'eTIMS method'),
                   items: [
                     DropdownMenuItem(
-                        value: 'online', child: Text(AppLocalizations.of(context).onlineEclient)),
-                    DropdownMenuItem(value: 'oscu', child: Text(AppLocalizations.of(context).oscu)),
-                    DropdownMenuItem(value: 'vscu', child: Text(AppLocalizations.of(context).vscu)),
+                        value: 'online',
+                        child:
+                            Text(AppLocalizations.of(context).onlineEclient)),
+                    DropdownMenuItem(
+                        value: 'oscu',
+                        child: Text(AppLocalizations.of(context).oscu)),
+                    DropdownMenuItem(
+                        value: 'vscu',
+                        child: Text(AppLocalizations.of(context).vscu)),
                     DropdownMenuItem(value: 'epos', child: Text('ePOS')),
                     DropdownMenuItem(
-                        value: 'non_vat_lite', child: Text(AppLocalizations.of(context).nonVatLite)),
-                    DropdownMenuItem(value: 'other', child: Text(AppLocalizations.of(context).other)),
+                        value: 'non_vat_lite',
+                        child: Text(AppLocalizations.of(context).nonVatLite)),
+                    DropdownMenuItem(
+                        value: 'other',
+                        child: Text(AppLocalizations.of(context).other)),
                   ],
                   onChanged: submitting
                       ? null
@@ -760,6 +817,7 @@ class TaxSettingsPanel extends StatelessWidget {
     this.taxEntity,
     this.onEditTaxEntity,
     this.vatRateManagedByRule = false,
+    this.onExportVatCsv,
   });
 
   final bool loading;
@@ -797,6 +855,7 @@ class TaxSettingsPanel extends StatelessWidget {
   final TaxEntitySnapshot? taxEntity;
   final VoidCallback? onEditTaxEntity;
   final bool vatRateManagedByRule;
+  final Future<void> Function()? onExportVatCsv;
 
   @override
   Widget build(BuildContext context) {
@@ -948,19 +1007,9 @@ class TaxSettingsPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: FilledButton.icon(
-                  onPressed: () async {
-                    final path = await TaxExportService.exportVatReturnCsv(
-                      from: DateTime.now().subtract(const Duration(days: 30)),
-                      to: DateTime.now(),
-                    );
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Exported to $path')),
-                    );
-                  },
+                  onPressed: onExportVatCsv,
                   icon: const Icon(Icons.download_outlined),
-                  label: const Text(
-                      'Export VAT return (CSV) — local figures only, double-check before filing'),
+                  label: Text(l10n.taxSettingsExportVatCsv),
                 ),
               ),
               if (taxEntity != null && taxEntity!.kraPinSet)

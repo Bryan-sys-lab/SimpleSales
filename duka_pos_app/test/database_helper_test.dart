@@ -25,6 +25,174 @@ void main() {
       db = await DatabaseHelper.openInMemoryForTests();
     });
 
+    group('Report date windows', () {
+      late DatabaseHelper reportDb;
+
+      setUp(() async {
+        DatabaseHelper.resetForTests();
+        reportDb = await DatabaseHelper.openInMemoryForTests();
+      });
+
+      test('sales, shifts, and drawer events use a half-open date window',
+          () async {
+        final since = DateTime(2024, 3, 10);
+        final until = DateTime(2024, 3, 12);
+        final productId = await reportDb.upsertProduct(
+          Product(
+            name: 'Report range item',
+            category: 'Test',
+            costPrice: Money.fromMajor(1),
+            sellPrice: Money.fromMajor(2),
+            stockQty: 10,
+            reorderLevel: 0,
+            updatedAt: DateTime.now().toIso8601String(),
+          ),
+        );
+        final saleIds = <int>[];
+        for (var i = 0; i < 3; i++) {
+          saleIds.add(
+            await reportDb.recordSale(
+              staffName: 'Owner',
+              items: <SaleItem>[
+                SaleItem(
+                  saleId: 0,
+                  productId: productId,
+                  productName: 'Report range item',
+                  qty: 1,
+                  unitPrice: Money.fromMajor(2),
+                  unitCost: Money.fromMajor(1),
+                ),
+              ],
+            ),
+          );
+        }
+
+        final database = await reportDb.database;
+        final saleDates = <DateTime>[
+          since,
+          since.add(const Duration(days: 1)),
+          until,
+        ];
+        for (var i = 0; i < saleIds.length; i++) {
+          await database.update(
+            'sales',
+            <String, Object?>{'created_at': saleDates[i].toIso8601String()},
+            where: 'id = ?',
+            whereArgs: <Object?>[saleIds[i]],
+          );
+        }
+        final sales = await reportDb.getSales(since: since, until: until);
+        expect(sales.map((sale) => sale.id), containsAll(saleIds.take(2)));
+        expect(sales.map((sale) => sale.id), isNot(contains(saleIds.last)));
+
+        final shiftIds = <int>[];
+        for (var staffId = 1; staffId <= 3; staffId++) {
+          shiftIds.add(
+            await reportDb.openShift(
+              staffId: staffId,
+              staffName: 'Staff $staffId',
+              startFloat: Money.fromMajor(0),
+            ),
+          );
+        }
+        final shiftDates = <DateTime>[
+          since,
+          since.add(const Duration(days: 1)),
+          until
+        ];
+        for (var i = 0; i < shiftIds.length; i++) {
+          await database.update(
+            'shifts',
+            <String, Object?>{'start_time': shiftDates[i].toIso8601String()},
+            where: 'id = ?',
+            whereArgs: <Object?>[shiftIds[i]],
+          );
+        }
+        final shifts = await reportDb.getShifts(from: since, until: until);
+        expect(shifts.map((shift) => shift.id), containsAll(shiftIds.take(2)));
+        expect(shifts.map((shift) => shift.id), isNot(contains(shiftIds.last)));
+
+        final eventDates = <DateTime>[
+          since,
+          since.add(const Duration(days: 1)),
+          until,
+        ];
+        for (var i = 0; i < eventDates.length; i++) {
+          await reportDb.recordDrawerEvent(
+            uuid: 'report-window-$i',
+            shiftId: shiftIds.first,
+            eventType: 'no_sale',
+            reason: 'Report range test',
+            staffName: 'Owner',
+            staffId: 1,
+          );
+          await database.update(
+            'drawer_events',
+            <String, Object?>{
+              'created_at': eventDates[i].toIso8601String(),
+            },
+            where: 'uuid = ?',
+            whereArgs: <Object?>['report-window-$i'],
+          );
+        }
+        final events =
+            await reportDb.getDrawerEvents(since: since, until: until);
+        expect(
+            events.map((event) => event['uuid']),
+            containsAll(<String>[
+              'report-window-0',
+              'report-window-1',
+            ]));
+        expect(
+          events.map((event) => event['uuid']),
+          isNot(contains('report-window-2')),
+        );
+        expect(
+          () => reportDb.getDrawerEvents(since: since),
+          throwsArgumentError,
+        );
+      });
+
+      test('report sales queries stay within the selected staff id', () async {
+        final productId = await reportDb.upsertProduct(
+          Product(
+            name: 'Scoped report item',
+            category: 'Test',
+            costPrice: Money.fromMajor(1),
+            sellPrice: Money.fromMajor(2),
+            stockQty: 10,
+            reorderLevel: 0,
+            updatedAt: DateTime.now().toIso8601String(),
+          ),
+        );
+        for (var staffId = 1; staffId <= 2; staffId++) {
+          await reportDb.recordSale(
+            staffName: 'Staff $staffId',
+            staffId: staffId,
+            items: <SaleItem>[
+              SaleItem(
+                saleId: 0,
+                productId: productId,
+                productName: 'Scoped report item',
+                qty: 1,
+                unitPrice: Money.fromMajor(2),
+                unitCost: Money.fromMajor(1),
+              ),
+            ],
+          );
+        }
+
+        final sales = await reportDb.getSales(staffId: 1);
+        expect(sales, hasLength(1));
+        expect(sales.single.staffName, 'Staff 1');
+        expect(await reportDb.getSales(staffId: -1), isEmpty);
+
+        final staffRows = await reportDb.salesByStaff(staffId: 1);
+        expect(staffRows, hasLength(1));
+        expect(staffRows.single['staff_name'], 'Staff 1');
+      });
+    });
+
     test('shop profile defaults to duka and persists per shop', () async {
       expect(await db.getShopProfile(), ShopProfile.duka);
       expect(ShopProfile.open.requiresItemCostForSale, isFalse);
@@ -460,6 +628,7 @@ void main() {
     });
 
     test('pool records proceeds separately from item COGS', () async {
+      await db.setVatRatePercent(16);
       final productId = await db.upsertProduct(Product(
         name: 'Pooled stock',
         category: 'General',
@@ -497,9 +666,9 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocationRows.single['amount_minor'], 200);
-      expect(allocationRows.single['proceeds_minor'], 500);
+      expect(allocationRows.single['proceeds_minor'], 431);
       expect(allocationRows.single['recovery_minor'], 400);
-      expect(allocationRows.single['profit_minor'], 100);
+      expect(allocationRows.single['profit_minor'], 31);
       final events = await db.getFinancialEvents();
       expect(
         events
@@ -513,11 +682,58 @@ void main() {
           isEmpty);
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 400);
-      expect(pool['profit_minor'], 100);
+      expect(pool['profit_minor'], 31);
+    });
+
+    test('cost-pool profit excludes output VAT', () async {
+      final productId = await db.upsertProduct(Product(
+        name: 'VAT pooled stock',
+        category: 'General',
+        costPrice: Money.fromMajor(50),
+        sellPrice: Money.fromMajor(116),
+        stockQty: 1,
+        reorderLevel: 0,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+      final poolId = await db.createCostPool(
+        uuid: 'pool-vat-profit',
+        name: 'VAT pooled stock',
+        poolType: 'lot',
+        initialCost: Money.fromMajor(50),
+      );
+      await db.setVatRatePercent(16);
+
+      final saleId = await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'VAT pooled stock',
+            qty: 1,
+            unitPrice: Money.fromMajor(116),
+            unitCost: Money.fromMajor(50),
+          ),
+        ],
+        costPoolId: poolId,
+      );
+
+      final sale =
+          (await db.getSales()).singleWhere((entry) => entry.id == saleId);
+      final allocationRows = await (await db.database).query(
+        'sale_pool_allocations',
+        where: 'sale_id = ?',
+        whereArgs: <Object?>[saleId],
+      );
+      expect(sale.profit, Money.fromMajor(50));
+      expect(allocationRows.single['proceeds_minor'], 10000);
+      expect(allocationRows.single['profit_minor'], 5000);
+      expect((await db.getCostPools()).single['profit_minor'], 5000);
     });
 
     test('linked cost pool backs sales when no unit count is recorded',
         () async {
+      await db.setVatRatePercent(16);
       final poolId = await db.createCostPool(
         uuid: 'pool-limited-recovery',
         name: 'Limited recovery pool',
@@ -555,16 +771,16 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocations.single['amount_minor'], 200);
-      expect(allocations.single['proceeds_minor'], 500);
+      expect(allocations.single['proceeds_minor'], 431);
       expect(allocations.single['recovery_minor'], 200);
-      expect(allocations.single['profit_minor'], 300);
+      expect(allocations.single['profit_minor'], 231);
       final saleEvent = (await db.getFinancialEvents()).singleWhere(
         (event) => event.eventType == 'sale' && event.sourceId == saleId,
       );
       expect(saleEvent.cogsMinor, 200);
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 200);
-      expect(pool['profit_minor'], 300);
+      expect(pool['profit_minor'], 231);
       expect((await db.getProductById(productId))!.stockQty, 0);
 
       final secondSaleId = await db.recordSale(
@@ -588,12 +804,12 @@ void main() {
       ))
           .single;
       expect(secondAllocation['amount_minor'], 200);
-      expect(secondAllocation['proceeds_minor'], 500);
+      expect(secondAllocation['proceeds_minor'], 431);
       expect(secondAllocation['recovery_minor'], 0);
-      expect(secondAllocation['profit_minor'], 500);
+      expect(secondAllocation['profit_minor'], 431);
       final finalPool = (await db.getCostPools()).single;
       expect(finalPool['recovered_minor'], 200);
-      expect(finalPool['profit_minor'], 800);
+      expect(finalPool['profit_minor'], 662);
     });
 
     test('pool-linked products bypass ordinary item stock counts', () async {
@@ -638,6 +854,7 @@ void main() {
 
     test('pool-backed sales consume money without consuming pool quantity',
         () async {
+      await db.setVatRatePercent(16);
       final poolId = await db.createCostPool(
         uuid: 'pool-requires-unit-cost',
         name: 'Pool requires unit cost',
@@ -675,22 +892,23 @@ void main() {
         where: 'sale_id = ?',
         whereArgs: <Object?>[saleId],
       );
-      expect(allocations.single['amount_minor'], 600);
-      expect(allocations.single['proceeds_minor'], 600);
-      expect(allocations.single['recovery_minor'], 600);
+      expect(allocations.single['amount_minor'], 517);
+      expect(allocations.single['proceeds_minor'], 517);
+      expect(allocations.single['recovery_minor'], 517);
       expect(allocations.single['profit_minor'], 0);
       expect(allocations.single['quantity_microunits'], 0);
       final saleEvent = (await db.getFinancialEvents()).singleWhere(
         (event) => event.eventType == 'sale' && event.sourceId == saleId,
       );
-      expect(saleEvent.cogsMinor, 600);
+      expect(saleEvent.cogsMinor, 517);
       final pool = (await db.getCostPools()).single;
-      expect(pool['recovered_minor'], 600);
+      expect(pool['recovered_minor'], 517);
       expect(pool['remaining_quantity_microunits'], 1000000);
     });
 
     test('price-only pool sale works when its quantity basis is unknown',
         () async {
+      await db.setVatRatePercent(16);
       final poolId = await db.createCostPool(
         uuid: 'pool-missing-quantity',
         name: 'Pool missing quantity',
@@ -728,15 +946,16 @@ void main() {
         whereArgs: <Object?>[saleId],
       ))
           .single;
-      expect(allocation['amount_minor'], 500);
-      expect(allocation['proceeds_minor'], 500);
-      expect(allocation['recovery_minor'], 500);
+      expect(allocation['amount_minor'], 431);
+      expect(allocation['proceeds_minor'], 431);
+      expect(allocation['recovery_minor'], 431);
       expect((await db.getCostPools()).single['remaining_quantity_microunits'],
           isNull);
     });
 
     test('sales after investment recovery are recorded as pool profit',
         () async {
+      await db.setVatRatePercent(16);
       final poolId = await db.createCostPool(
         uuid: 'pool-sales-after-recovery',
         name: 'Fully recovered pool',
@@ -772,19 +991,19 @@ void main() {
 
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 100);
-      expect(pool['profit_minor'], 900);
+      expect(pool['profit_minor'], 762);
       final allocationLines = await (await db.database).query(
         'sale_pool_allocation_lines',
         orderBy: 'id ASC',
       );
       expect(allocationLines, hasLength(2));
-      expect(allocationLines[0]['proceeds_minor'], 500);
+      expect(allocationLines[0]['proceeds_minor'], 431);
       expect(allocationLines[0]['recovery_minor'], 100);
-      expect(allocationLines[0]['profit_minor'], 400);
+      expect(allocationLines[0]['profit_minor'], 331);
       expect(allocationLines[1]['amount_minor'], 0);
-      expect(allocationLines[1]['proceeds_minor'], 500);
+      expect(allocationLines[1]['proceeds_minor'], 431);
       expect(allocationLines[1]['recovery_minor'], 0);
-      expect(allocationLines[1]['profit_minor'], 500);
+      expect(allocationLines[1]['profit_minor'], 431);
 
       final saleIds = allocationLines
           .map((line) => (line['sale_id'] as num).toInt())
@@ -1136,6 +1355,7 @@ void main() {
 
     test('cost pool reload adds to the prior balance and stock valuation',
         () async {
+      await db.setVatRatePercent(16);
       final poolId = await db.createCostPool(
         uuid: 'pool-cumulative-reload',
         name: 'Cumulative reload pool',
@@ -1178,7 +1398,7 @@ void main() {
       final pool = (await db.getCostPools()).single;
       expect(pool['invested_minor'], 3000);
       expect(pool['recovered_minor'], 1500);
-      expect(pool['profit_minor'], 500);
+      expect(pool['profit_minor'], 224);
       expect(
         (pool['invested_minor'] as int) - (pool['recovered_minor'] as int),
         1500,

@@ -325,7 +325,9 @@ class CustomerRepository {
 
     // What has already come back, per sale line.
     final previous = await txn.rawQuery(
-      'SELECT sale_item_id, COALESCE(SUM(qty), 0) AS returned_qty '
+      'SELECT sale_item_id, COALESCE(SUM(qty), 0) AS returned_qty, '
+      'COALESCE(SUM(refund_minor), 0) AS refunded_minor, '
+      'COALESCE(SUM(vat_minor), 0) AS refunded_vat_minor '
       'FROM sale_return_items WHERE sale_item_id IN '
       '(${List.filled(lines.length, '?').join(',')}) '
       'GROUP BY sale_item_id',
@@ -334,6 +336,14 @@ class CustomerRepository {
     final returnedByItem = <int, double>{
       for (final row in previous)
         row['sale_item_id'] as int: (row['returned_qty'] as num).toDouble(),
+    };
+    final refundedByItem = <int, int>{
+      for (final row in previous)
+        row['sale_item_id'] as int: (row['refunded_minor'] as num).toInt(),
+    };
+    final refundedVatByItem = <int, int>{
+      for (final row in previous)
+        row['sale_item_id'] as int: (row['refunded_vat_minor'] as num).toInt(),
     };
 
     // The sale's own lines, so the returned quantity can be checked against
@@ -411,6 +421,8 @@ class CustomerRepository {
     final Map<int, int> cumulativeReturnedQuantityBySaleItem = <int, int>{};
     final Map<int, int> restockedQuantityBySaleItem = <int, int>{};
     final Map<int, int> restockedEstimateBySaleItem = <int, int>{};
+    final List<int> lineRefunds = <int>[];
+    final List<int> lineVats = <int>[];
     final now = DateTime.now().toIso8601String();
 
     final containerMlByProduct = <int, double>{};
@@ -432,16 +444,29 @@ class CustomerRepository {
       }
       // Count this line too, so the same sale line listed twice in one return
       // is checked against both copies and not each on its own.
-      returnedByItem[draft.saleItemId] = already + draft.qty;
+      final double cumulativeReturned = already + draft.qty;
+      returnedByItem[draft.saleItemId] = cumulativeReturned;
 
-      // The refund for the line: the line total scaled by the returned
-      // fraction, rounded half-up.
       final int lineTotal = sold.total.minorUnits;
-      final int refund =
-          DatabaseHelper.roundHalfUp(lineTotal * (draft.qty / soldQty));
+      final int refundTarget = DatabaseHelper.roundHalfUp(
+        lineTotal * (cumulativeReturned / soldQty),
+      );
+      final int refund = refundTarget - (refundedByItem[draft.saleItemId] ?? 0);
       final int soldVat = sold.vatMinor ?? 0;
+      final int vatTarget = DatabaseHelper.roundHalfUp(
+        soldVat * (cumulativeReturned / soldQty),
+      );
       final int lineVat =
-          DatabaseHelper.roundHalfUp(soldVat * (draft.qty / soldQty));
+          vatTarget - (refundedVatByItem[draft.saleItemId] ?? 0);
+      if (refund < 0 || lineVat < 0) {
+        throw StateError(
+          'Existing returns exceed the cumulative refund for that sale line',
+        );
+      }
+      refundedByItem[draft.saleItemId] = refundTarget;
+      refundedVatByItem[draft.saleItemId] = vatTarget;
+      lineRefunds.add(refund);
+      lineVats.add(lineVat);
       totalMinor += refund;
       vatMinor += lineVat;
       containerMlByProduct[sold.productId] ??= ((await txn.query(
@@ -669,9 +694,9 @@ class CustomerRepository {
       );
     }
 
-    for (final ReturnLineDraft draft in lines) {
+    for (var index = 0; index < lines.length; index++) {
+      final ReturnLineDraft draft = lines[index];
       final SaleItem sold = saleItems[draft.saleItemId]!;
-      final int lineTotal = sold.total.minorUnits;
       await txn.insert('sale_return_items', {
         'return_id': returnId,
         'sale_item_id': draft.saleItemId,
@@ -680,11 +705,8 @@ class CustomerRepository {
         'qty': draft.qty,
         'unit_price': sold.unitPrice.minorUnits,
         'unit_cost': sold.unitCost.minorUnits,
-        'refund_minor':
-            DatabaseHelper.roundHalfUp(lineTotal * (draft.qty / sold.qty)),
-        'vat_minor': DatabaseHelper.roundHalfUp(
-          (sold.vatMinor ?? 0) * (draft.qty / sold.qty),
-        ),
+        'refund_minor': lineRefunds[index],
+        'vat_minor': lineVats[index],
         'portion': sold.portion,
         'portion_ml': sold.portionMl,
         'restock': draft.restock ? 1 : 0,

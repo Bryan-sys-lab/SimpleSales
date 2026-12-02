@@ -29,6 +29,7 @@ import '../ui/components/surface.dart';
 import '../widgets/chart.dart';
 import '../ui/layout/page.dart';
 import '../utils/money.dart';
+import '../utils/report_date_window.dart';
 import 'analytics_shared.dart';
 import 'analytics_tables.dart';
 import 'duka_analytics_screen.dart';
@@ -38,16 +39,16 @@ import 'product_drilldown_sheet.dart';
 
 /// The windows the owner thinks in.
 ///
-/// Named as lengths rather than as two dates: "last 7 days" is what someone
-/// asks for at the counter, and it includes today. Keeping them as an enum
-/// means the query, the label and the bar chart can never disagree about which
-/// period is on screen.
+/// Preset ranges are named as lengths rather than as two dates: "last 7 days"
+/// is what someone asks for at the counter, and it includes today. Custom
+/// ranges use the same half-open date-window representation as those presets.
 enum AnalyticsRange {
   today('Today', 1),
   week('7 days', 7),
   month('30 days', 30),
   quarter('90 days', 90),
-  year('1 year', 365);
+  year('1 year', 365),
+  custom('Custom', 30);
 
   const AnalyticsRange(this.label, this.days);
 
@@ -55,29 +56,6 @@ enum AnalyticsRange {
 
   /// Days of history the window covers, today included.
   final int days;
-
-  /// Midnight today, and the start of the day [days] ago.
-  ///
-  /// `salesByDay`/`topProducts` take `since` inclusive, so a seven-day window
-  /// starts six days back — seven days *including today*, which is what the
-  /// label claims.
-  DateTime get since {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    return today.subtract(Duration(days: days - 1));
-  }
-
-  /// The window of equal length immediately before this one, as
-  /// `[previousSince, until)`.
-  ///
-  /// Derived from [since] rather than from a second `DateTime.now()`, so the
-  /// comparison window can never drift across midnight relative to the one it is
-  /// being compared with — the two windows are adjacent by construction, which
-  /// is the only way "up 12% on the week before" means anything.
-  DateTime get previousSince => since.subtract(Duration(days: days));
-
-  /// Exclusive end of the previous window, which is this window's start.
-  DateTime get previousUntil => since;
 }
 
 /// Which column the product table is ordered by.
@@ -235,6 +213,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
   bool _canShowPortfolio = false;
 
   AnalyticsRange _range = AnalyticsRange.week;
+  DateTimeRange? _customRange;
+  DateTime _rangeAnchor = DateTime.now();
   int _loadGeneration = 0;
   ProductSort _sort = ProductSort.revenue;
   bool _ascending = false;
@@ -247,6 +227,29 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
 
   /// The chart's bars, merged and pre-formatted at load time.
   List<PosLinePoint> _salesPoints = const <PosLinePoint>[];
+
+  ReportDateWindow get _activeWindow {
+    final custom = _customRange;
+    if (_range == AnalyticsRange.custom && custom != null) {
+      return ReportDateWindow.inclusive(
+        start: custom.start,
+        end: custom.end,
+      );
+    }
+    return ReportDateWindow.trailingDays(
+      anchor: _rangeAnchor,
+      days: _range.days,
+    );
+  }
+
+  String _selectedPeriodLabel(BuildContext context) {
+    final localizations = MaterialLocalizations.of(context);
+    final window = _activeWindow;
+    return AppLocalizations.of(context).reportsSelectedPeriod(
+      localizations.formatMediumDate(window.since),
+      localizations.formatMediumDate(window.lastIncludedDay),
+    );
+  }
 
   /// Every figure here is a roll-up, so any reason applies.
   @override
@@ -303,8 +306,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
     // aggregate query, and fetching it with the current one means the comparison
     // is answered by a single consistent read of the ledger rather than two
     // queries that could straddle a sale landing between them.
-    final AnalyticsRange range = _range;
-    final DateTime since = range.since;
+    if (_range != AnalyticsRange.custom) {
+      final DateTime now = DateTime.now();
+      _rangeAnchor = DateTime(now.year, now.month, now.day);
+    }
+    final ReportDateWindow window = _activeWindow;
+    final DateTime since = window.since;
+    final DateTime until = window.until;
+    final ReportDateWindow previousWindow = window.immediatelyPrevious;
     // WHOSE figures these are.
     //
     // Null for the owner and the manager: they read the whole shop. For a
@@ -325,22 +334,26 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
         appState.currentRole == requestRole;
     try {
       final List<Object> results = await Future.wait(<Future<Object>>[
-        db.salesTotalsFor(since: since, staffId: staffId),
-        db.salesByDay(since: since, staffId: staffId),
-        db.topProducts(since: since, limit: 20, staffId: staffId),
-        db.salesByPaymentMethod(since: since, staffId: staffId),
+        db.salesTotalsFor(since: since, until: until, staffId: staffId),
+        db.salesByDay(since: since, until: until, staffId: staffId),
+        db.topProducts(since: since, until: until, limit: 20, staffId: staffId),
+        db.salesByPaymentMethod(since: since, until: until, staffId: staffId),
         db.getProducts(),
         db.getExpiringProducts(),
         db.getExpiredProducts(),
-        db.getSlowMovingProducts(since: since, until: DateTime.now()),
+        db.getSlowMovingProducts(since: since, until: until),
         db.salesTotalsFor(
-          since: range.previousSince,
+          since: previousWindow.since,
           until: since,
           staffId: staffId,
         ),
-        loadShiftAnalytics(from: since, to: DateTime.now(), staffId: staffId),
+        loadShiftAnalytics(from: since, to: until, staffId: staffId),
         appState.shopProfile.navigation.showDrinkService
-            ? db.drinksAnalytics(since: since, staffId: staffId)
+            ? db.drinksAnalytics(
+                since: since,
+                until: until,
+                staffId: staffId,
+              )
             : Future<DrinksAnalyticsSnapshot>.value(
                 DrinksAnalyticsSnapshot.empty),
         db.getCostPools(),
@@ -350,7 +363,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
       final FinancialStatement? statement = staffId == null
           ? await db.getFinancialStatement(
               fromUtc: since.toUtc(),
-              untilUtc: DateTime.now().toUtc(),
+              untilUtc: until.toUtc(),
             )
           : null;
       if (!requestIsCurrent()) return;
@@ -397,8 +410,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
             payments: payments,
             outOfStock: products.where((Product p) => p.isOutOfStock).toList()
               ..sort((Product a, Product b) => a.name.compareTo(b.name)),
-            lowStock: products.where((Product p) => p.stockQty > 0 && p.isLow).toList()
-              ..sort((Product a, Product b) => a.stockQty.compareTo(b.stockQty)),
+            lowStock: products
+                .where((Product p) => p.stockQty > 0 && p.isLow)
+                .toList()
+              ..sort(
+                  (Product a, Product b) => a.stockQty.compareTo(b.stockQty)),
             costCoverage: costCoverage,
             stockValue: stockValue,
             expiring: expiring,
@@ -406,9 +422,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
             slowMovers: slowMovers,
             shifts: results[9] as ShiftAnalytics,
             drinks: results[10] as DrinksAnalyticsSnapshot,
-            pooledCosts: Money.fromMinor(pools.fold<int>(0, (sum, pool) => sum + ((pool['invested_minor'] as num?)?.toInt() ?? 0))),
+            pooledCosts: Money.fromMinor(pools.fold<int>(
+                0,
+                (sum, pool) =>
+                    sum + ((pool['invested_minor'] as num?)?.toInt() ?? 0))),
             receivables: Money.fromMinor(creditSummary.totalOwedMinor),
-            cashPosition: Money.fromMinor(financialSums.cashInMinor - financialSums.cashOutMinor),
+            cashPosition: Money.fromMinor(
+                financialSums.cashInMinor - financialSums.cashOutMinor),
             statement: statement,
           ));
         });
@@ -428,10 +448,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
           final remoteResults = await Future.wait<RemoteSalesSummary>([
             BackendService.remoteSalesSummary(
               from: since,
-              to: DateTime.now(),
+              to: until,
             ),
             BackendService.remoteSalesSummary(
-              from: range.previousSince,
+              from: previousWindow.since,
               to: since,
             ),
           ]);
@@ -450,7 +470,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
         try {
           final remoteProducts = await BackendService.remoteProductReport(
             from: since,
-            to: DateTime.now(),
+            to: until,
           );
           if (remoteProducts.products.isNotEmpty || productRows.isEmpty) {
             productRows = remoteProducts.products;
@@ -517,11 +537,49 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
     }
   }
 
-  void _setRange(AnalyticsRange range) {
-    if (range == _range) return;
+  Future<void> _setRange(AnalyticsRange range) async {
+    DateTimeRange? pickedRange;
+    if (range == AnalyticsRange.custom) {
+      final DateTime now = DateTime.now();
+      final DateTime today = DateTime(now.year, now.month, now.day);
+      final DateTime firstDate =
+          DateTime(today.year, today.month, today.day - 365);
+      final DateTimeRange savedRange = _customRange ??
+          DateTimeRange(
+            start: today.subtract(const Duration(days: 6)),
+            end: today,
+          );
+      final DateTime boundedEnd = savedRange.end.isAfter(today)
+          ? today
+          : savedRange.end.isBefore(firstDate)
+              ? firstDate
+              : savedRange.end;
+      final DateTime boundedStart = savedRange.start.isBefore(firstDate)
+          ? firstDate
+          : savedRange.start.isAfter(boundedEnd)
+              ? boundedEnd
+              : savedRange.start;
+      final DateTimeRange initial = DateTimeRange(
+        start: boundedStart,
+        end: boundedEnd,
+      );
+      pickedRange = await showDateRangePicker(
+        context: context,
+        firstDate: firstDate,
+        lastDate: today,
+        initialDateRange: initial,
+        helpText: AppLocalizations.of(context).analyticsCustomRangeHelp,
+      );
+      if (!mounted || pickedRange == null) return;
+    } else if (range == _range) {
+      return;
+    }
     HapticTheme.of(context).fire(HapticEvent.select);
     setState(() {
       _range = range;
+      final DateTime now = DateTime.now();
+      _rangeAnchor = DateTime(now.year, now.month, now.day);
+      _customRange = pickedRange;
       // Previous content stays on screen under the skeleton. A range change is a
       // question, not a reset: blanking the takings to answer it reads as the
       // shop having sold nothing.
@@ -597,6 +655,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
         AnalyticsScaffold(
           range: _range,
           onRangeChanged: _setRange,
+          periodDays: _activeWindow.calendarDays,
+          periodLabel: _selectedPeriodLabel(context),
           snapshot: previous,
           onRetry: _load,
           loading: true,
@@ -605,6 +665,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
       AnalyticsFailure(message: final String message) => AnalyticsScaffold(
           range: _range,
           onRangeChanged: _setRange,
+          periodDays: _activeWindow.calendarDays,
+          periodLabel: _selectedPeriodLabel(context),
           snapshot: AnalyticsSnapshot.empty,
           onRetry: _load,
           errorMessage: message,
@@ -615,6 +677,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
           ShopProfile.drinks => DrinksAnalyticsScreen(
               range: _range,
               onRangeChanged: _setRange,
+              periodDays: _activeWindow.calendarDays,
+              periodLabel: _selectedPeriodLabel(context),
               snapshot: snapshot,
               onRetry: _load,
               onSortBy: _sortBy,
@@ -638,7 +702,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
                       ? (row) => showProductDrilldownSheet(
                             context,
                             row: row,
-                            since: _range.since,
+                            since: _activeWindow.since,
+                            until: _activeWindow.until,
                           )
                       : null,
               drinks: state.shopProfile.navigation.showDrinkService
@@ -648,6 +713,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
           ShopProfile.duka => DukaAnalyticsScreen(
               range: _range,
               onRangeChanged: _setRange,
+              periodDays: _activeWindow.calendarDays,
+              periodLabel: _selectedPeriodLabel(context),
               snapshot: snapshot,
               onRetry: _load,
               onSortBy: _sortBy,
@@ -671,13 +738,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
                       ? (row) => showProductDrilldownSheet(
                             context,
                             row: row,
-                            since: _range.since,
+                            since: _activeWindow.since,
+                            until: _activeWindow.until,
                           )
                       : null,
             ),
           ShopProfile.fashion => FashionAnalyticsScreen(
               range: _range,
               onRangeChanged: _setRange,
+              periodDays: _activeWindow.calendarDays,
+              periodLabel: _selectedPeriodLabel(context),
               snapshot: snapshot,
               onRetry: _load,
               onSortBy: _sortBy,
@@ -701,13 +771,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
                       ? (row) => showProductDrilldownSheet(
                             context,
                             row: row,
-                            since: _range.since,
+                            since: _activeWindow.since,
+                            until: _activeWindow.until,
                           )
                       : null,
             ),
           ShopProfile.open => OpenAnalyticsScreen(
               range: _range,
               onRangeChanged: _setRange,
+              periodDays: _activeWindow.calendarDays,
+              periodLabel: _selectedPeriodLabel(context),
               snapshot: snapshot,
               onRetry: _load,
               onSortBy: _sortBy,
@@ -731,7 +804,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen>
                       ? (row) => showProductDrilldownSheet(
                             context,
                             row: row,
-                            since: _range.since,
+                            since: _activeWindow.since,
+                            until: _activeWindow.until,
                           )
                       : null,
             ),
@@ -747,6 +821,8 @@ class DrinksAnalyticsScreen extends StatelessWidget {
   const DrinksAnalyticsScreen({
     required this.range,
     required this.onRangeChanged,
+    required this.periodDays,
+    required this.periodLabel,
     required this.snapshot,
     required this.onRetry,
     this.onSortBy,
@@ -767,6 +843,8 @@ class DrinksAnalyticsScreen extends StatelessWidget {
 
   final AnalyticsRange range;
   final ValueChanged<AnalyticsRange> onRangeChanged;
+  final int periodDays;
+  final String periodLabel;
   final AnalyticsSnapshot snapshot;
   final Future<void> Function() onRetry;
   final void Function(ProductSort)? onSortBy;
@@ -794,6 +872,8 @@ class DrinksAnalyticsScreen extends StatelessWidget {
     return AnalyticsScaffold(
       range: range,
       onRangeChanged: onRangeChanged,
+      periodDays: periodDays,
+      periodLabel: periodLabel,
       snapshot: snapshot,
       onRetry: onRetry,
       onSortBy: onSortBy,
@@ -823,6 +903,7 @@ class DrinksAnalyticsScreen extends StatelessWidget {
             totals: snapshot.totals,
             previous: snapshot.previousTotals,
             range: range,
+            periodDays: periodDays,
           ),
         )),
         SizedBox(height: spacing.lg),
@@ -843,7 +924,7 @@ class DrinksAnalyticsScreen extends StatelessWidget {
         reveal(KpiGrid(
           totals: snapshot.totals,
           previous: snapshot.previousTotals,
-          days: range.days,
+          days: periodDays,
         )),
         SizedBox(height: spacing.lg),
         reveal(
@@ -914,6 +995,8 @@ class AnalyticsScaffold extends StatelessWidget {
     super.key,
     required this.range,
     required this.onRangeChanged,
+    this.periodDays,
+    this.periodLabel,
     required this.snapshot,
     required this.onRetry,
     this.loading = false,
@@ -937,6 +1020,8 @@ class AnalyticsScaffold extends StatelessWidget {
 
   final AnalyticsRange range;
   final ValueChanged<AnalyticsRange> onRangeChanged;
+  final int? periodDays;
+  final String? periodLabel;
   final AnalyticsSnapshot snapshot;
   final Future<void> Function() onRetry;
   final bool loading;
@@ -997,7 +1082,11 @@ class AnalyticsScaffold extends StatelessWidget {
               child: ScreenTitle(
                 title: title ?? AppLocalizations.of(context).navAnalytics,
                 // The range filter lives beside the title, not on its own row.
-                trailing: RangeBar(range: range, onChanged: onRangeChanged),
+                trailing: RangeBar(
+                  range: range,
+                  onChanged: onRangeChanged,
+                  periodLabel: periodLabel,
+                ),
                 padding: EdgeInsetsDirectional.only(bottom: spacing.md),
               ),
             ),
@@ -1032,6 +1121,7 @@ class AnalyticsScaffold extends StatelessWidget {
                     context: context,
                     shown: shown,
                     range: range,
+                    periodDays: periodDays ?? range.days,
                     chartSemantics: chartSemantics,
                     chartEmphasis: chartEmphasis,
                     statement: statement,

@@ -43,7 +43,7 @@ bool remoteAnalyticsIsAuthoritative({
 // Totals
 // ---------------------------------------------------------------------------
 
-/// One row: the whole ledger reduced to five numbers.
+/// One row: the selected ledger window reduced to report-ready totals.
 ///
 /// Covers the dashboard's "today" figures and the analytics screen's
 /// range figures without either screen ever holding a `List<Sale>`.
@@ -57,6 +57,9 @@ class DailyTotals {
     this.expensesMinor = 0,
     this.vatMinor = 0,
     this.taxableMinor = 0,
+    this.grossTotalMinor,
+    this.refundsMinor = 0,
+    this.refundTransactions = 0,
   });
 
   /// What an empty range aggregates to, rather than the NULL that `SUM`
@@ -69,8 +72,19 @@ class DailyTotals {
     averageMinor: 0,
   );
 
-  /// `SUM(total)`. Integer minor units.
+  /// Sales after refunds in the same report window. Integer minor units.
   final int totalMinor;
+
+  /// Sales before refunds when the local ledger supplied that figure.
+  final int? grossTotalMinor;
+
+  /// Refunds issued in the same report window, including VAT.
+  final int refundsMinor;
+
+  /// Return documents issued in the same report window.
+  final int refundTransactions;
+
+  int get grossSalesMinor => grossTotalMinor ?? totalMinor + refundsMinor;
 
   /// `SUM(profit)`. Integer minor units.
   final int profitMinor;
@@ -99,6 +113,8 @@ class DailyTotals {
   final int taxableMinor;
 
   Money get total => Money.fromMinor(totalMinor);
+  Money get grossSales => Money.fromMinor(grossSalesMinor);
+  Money get refunds => Money.fromMinor(refundsMinor);
   Money get profit => Money.fromMinor(profitMinor);
 
   Money get netProfit => Money.fromMinor(profitMinor - expensesMinor);
@@ -732,12 +748,24 @@ class PaymentMixRow {
         'card' => l10n?.analyticsPaymentMethodCard ?? 'Card',
         'bank_transfer' =>
           l10n?.analyticsPaymentMethodBankTransfer ?? 'Bank transfer',
+        'split' => l10n?.reportsSplitPayment ?? 'Split payment',
         _ => method,
       };
 
   /// Share of takings, 0–100. Zero rather than a NaN when nothing was taken.
   double sharePct(int rangeTotalMinor) =>
       rangeTotalMinor <= 0 ? 0 : (salesMinor / rangeTotalMinor) * 100;
+}
+
+@immutable
+class ReportCashier {
+  const ReportCashier({
+    required this.staffId,
+    required this.name,
+  });
+
+  final int staffId;
+  final String name;
 }
 
 // ---------------------------------------------------------------------------

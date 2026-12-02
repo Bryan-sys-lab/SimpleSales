@@ -215,6 +215,31 @@ void main() {
       expect(rows.single.action, AuditAction.taxSettingsChanged);
     });
 
+    test('the owner-relevant view includes staff sign-in security events',
+        () async {
+      for (final action in <AuditAction>[
+        AuditAction.staffLoginSucceeded,
+        AuditAction.staffLoginDenied,
+        AuditAction.staffLoginLocked,
+      ]) {
+        await db.recordAudit(entry(
+          action: action,
+          entity: AuditEntity.staff,
+          actorName: 'Amina',
+        ));
+      }
+
+      final rows = await db.ownerRelevantAudit();
+      expect(
+        rows.map((row) => row.action),
+        containsAll(<AuditAction>[
+          AuditAction.staffLoginSucceeded,
+          AuditAction.staffLoginDenied,
+          AuditAction.staffLoginLocked,
+        ]),
+      );
+    });
+
     test('a query with no filter returns the whole log', () async {
       await db.recordAudit(entry());
       await db.recordAudit(

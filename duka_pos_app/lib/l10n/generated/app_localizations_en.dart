@@ -3601,6 +3601,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taxSettingsVatSection => 'Value Added Tax';
 
   @override
+  String get taxSettingsExportVatCsv =>
+      'Export VAT return (CSV) — local figures only';
+
+  @override
+  String taxSettingsVatExported(String path) {
+    return 'VAT CSV exported to $path';
+  }
+
+  @override
+  String get taxSettingsVatExportFailed =>
+      'Could not export the VAT CSV. Check available storage and try again.';
+
+  @override
   String get taxSettingsWaitForReceipts => 'Wait for receipts to be issued';
 
   @override
@@ -5368,8 +5381,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp1 = intl.Intl.pluralLogic(
       entries,
       locale: localeName,
-      other: '$entries changes',
-      one: '1 change',
+      other: '$entries events',
+      one: '1 event',
     );
     return '$_temp0, $_temp1';
   }
@@ -5385,7 +5398,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get activityEmptyMessage =>
-      'Changes to stock, prices, staff, backups and settings will appear here for every shop on this phone.';
+      'Important changes and staff sign-in security events will appear here for every shop on this phone.';
 
   @override
   String get activityLoadFailed =>
@@ -5433,6 +5446,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get activityStaffPinReset => 'PIN reset';
+
+  @override
+  String get activityStaffLoginSucceeded => 'Staff sign-in succeeded';
+
+  @override
+  String get activityStaffLoginDenied => 'Staff sign-in denied';
+
+  @override
+  String get activityStaffLoginLocked => 'Staff sign-in throttled';
 
   @override
   String get activityPaymentChanged => 'Payment method changed';
@@ -6026,6 +6048,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get analyticsReportingPeriod => 'Shown for';
+
+  @override
+  String get analyticsCustomRangeHelp => 'Choose up to 366 days';
 
   @override
   String get analyticsNothingToCompare => 'nothing to compare against';
@@ -7077,6 +7102,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileFormAddProduct => 'Add product';
 
   @override
+  String get dukaFormTitle => 'Add loose goods';
+
+  @override
+  String get dukaFormSubtitle =>
+      'Set the stock amount and how you sell this product.';
+
+  @override
   String get dukaFieldProductName => 'Product name';
 
   @override
@@ -7086,7 +7118,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dukaFieldEach => 'Each';
 
   @override
+  String get dukaFieldContainerAmount => 'Amount in one full container (kg)';
+
+  @override
+  String get dukaFieldContainerAmountHint =>
+      'Enter the weight in kilograms, for example 10 for a 10 kg bag.';
+
+  @override
+  String get dukaFieldContainerCost => 'Cost of one full container (KSh)';
+
+  @override
+  String get dukaFieldContainerCostHint =>
+      'Enter what you paid for one full container.';
+
+  @override
+  String get dukaFieldContainerCount => 'Full containers in stock';
+
+  @override
+  String get dukaFieldContainerCountHint =>
+      'Enter how many full containers you have. Use 0 if stock has not arrived.';
+
+  @override
   String get dukaServingsTitle => 'Servings';
+
+  @override
+  String get dukaServingsHint =>
+      'Add each way you sell this product, such as a small or large portion.';
 
   @override
   String dukaServingLabel(Object n) {
@@ -7094,7 +7151,73 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dukaServingRemove => 'Remove this serving';
+
+  @override
   String get dukaServingAdd => 'Add serving';
+
+  @override
+  String get dukaServingName => 'Serving name';
+
+  @override
+  String get dukaServingNameHint =>
+      'For example: Small portion, Large portion.';
+
+  @override
+  String get dukaServingAmount => 'Amount per serving (g)';
+
+  @override
+  String get dukaServingAmountHint =>
+      'Enter the weight in grams, for example 500. Leave blank if you do not weigh servings.';
+
+  @override
+  String get dukaServingPrice => 'Price per serving (KSh)';
+
+  @override
+  String get dukaServingPriceHint => 'Enter what you charge for one serving.';
+
+  @override
+  String get dukaNameRequired => 'Enter the product name.';
+
+  @override
+  String get dukaContainerAmountInvalid =>
+      'Enter the amount in one full container using numbers only.';
+
+  @override
+  String get dukaContainerCountRequired =>
+      'Enter how many full containers you have. Use 0 if none have arrived.';
+
+  @override
+  String get dukaContainerCostInvalid =>
+      'Enter the cost of one full container using numbers only.';
+
+  @override
+  String get dukaServingRequired =>
+      'Add at least one way to sell this product.';
+
+  @override
+  String get dukaServingNameRequired => 'Enter a name for this serving.';
+
+  @override
+  String get dukaServingPriceInvalid =>
+      'Enter the serving price using numbers only.';
+
+  @override
+  String get dukaServingAmountInvalid =>
+      'Enter a valid serving weight, or leave it blank.';
+
+  @override
+  String get dukaServingTooLarge =>
+      'This serving cannot weigh more than the full container.';
+
+  @override
+  String dukaProductCreated(Object name) {
+    return '$name was added. You can now sell it using the servings you set.';
+  }
+
+  @override
+  String get dukaSaveFailed =>
+      'This product could not be saved. Your entries are still here — try again.';
 
   @override
   String get dukaSaveProduct => 'Save product';
@@ -7343,7 +7466,355 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reportsPdfReport => 'PDF report';
 
   @override
+  String get reportsEncryptedSalesExport => 'Encrypted sales workbook';
+
+  @override
+  String get reportsReadableWorkbook => 'Readable business workbook (.xlsx)';
+
+  @override
+  String get reportsChooseSections => 'Choose report sections';
+
+  @override
+  String get reportsSectionsHint =>
+      'Choose the sections to include in both exports.';
+
+  @override
+  String get reportsExportSelected => 'Export selected sections';
+
+  @override
+  String get reportsSectionSummary => 'Financial summary';
+
+  @override
+  String get reportsSectionDaily => 'Daily sales and trend';
+
+  @override
+  String get reportsSectionProducts => 'Products';
+
+  @override
+  String get reportsSectionStaff => 'Sales by cashier';
+
+  @override
+  String get reportsSectionPayments => 'Confirmed payments';
+
+  @override
+  String get reportsSectionShifts => 'Shift close reports';
+
+  @override
+  String get reportsSectionDrawer => 'Drawer activity';
+
+  @override
+  String get reportsSectionAudit => 'Local audit trail';
+
+  @override
+  String get reportsTabOverview => 'Overview';
+
+  @override
+  String get reportsTabSales => 'Sales';
+
+  @override
+  String get reportsTabProducts => 'Products';
+
+  @override
+  String get reportsTabPayments => 'Payments';
+
+  @override
+  String get reportsTabTeamAndTill => 'Team & till';
+
+  @override
+  String get reportsTransactionsByDay => 'Transactions by day';
+
+  @override
+  String get reportsTransactionsByDayHint =>
+      'Daily count of recorded sales, not sales value.';
+
+  @override
+  String get reportsDailyValues => 'View daily values';
+
+  @override
+  String get reportsDate => 'Date';
+
+  @override
+  String get reportsNoProductBreakdown =>
+      'No product breakdown is available for this period.';
+
+  @override
+  String get reportsCashierFilterHint =>
+      'Filter sales and till activity by cashier';
+
+  @override
+  String get reportsExport => 'Export report';
+
+  @override
   String get reportsPeriod => 'Period';
+
+  @override
+  String reportsRangeDays(int days) {
+    return 'Last $days days';
+  }
+
+  @override
+  String get reportsRangeYear => 'Last year';
+
+  @override
+  String get reportsRangeCustom => 'Custom dates';
+
+  @override
+  String reportsSelectedPeriod(Object start, Object end) {
+    return 'Period: $start – $end';
+  }
+
+  @override
+  String get reportsOverviewHeroTitle => 'Net receipts';
+
+  @override
+  String get reportsNetReceiptsBasis =>
+      'Gross sales less refunds; VAT included.';
+
+  @override
+  String get reportsTrendSectionTitle => 'Sales trend';
+
+  @override
+  String get reportsTrendNetReceipts => 'Net receipts';
+
+  @override
+  String get reportsTrendGrossProfit => 'Gross profit';
+
+  @override
+  String get reportsTrendTransactions => 'Transactions';
+
+  @override
+  String get reportsTrendHint =>
+      'Switch between net receipts, gross profit, and sale counts. Refunds can make net receipts negative. Tap a point to filter sales.';
+
+  @override
+  String get reportsTrendValues => 'View trend values';
+
+  @override
+  String get reportsGrossProfit => 'Gross profit';
+
+  @override
+  String get reportsGrossProfitBasis =>
+      'After recorded product costs and returns';
+
+  @override
+  String get reportsNetProfit => 'Net profit';
+
+  @override
+  String reportsPostedExpenses(String amount) {
+    return 'Posted expenses: $amount';
+  }
+
+  @override
+  String get reportsSaleReceipts => 'Sale receipts';
+
+  @override
+  String get reportsAverageReceipt => 'Average receipt';
+
+  @override
+  String get reportsAverageReceiptBasis => 'Average of original sale receipts';
+
+  @override
+  String get reportsRefunds => 'Refunds';
+
+  @override
+  String get reportsRefundsBasis => 'Issued during this period';
+
+  @override
+  String get reportsNetMargin => 'Net margin';
+
+  @override
+  String get reportsNetMarginBasis => 'Net profit divided by net receipts';
+
+  @override
+  String reportsPeriodChange(String change) {
+    return '$change vs previous period';
+  }
+
+  @override
+  String reportsPreviousPeriodValue(String start, String end, String amount) {
+    return 'Previous period ($start – $end): $amount';
+  }
+
+  @override
+  String get reportsComparisonUnavailable =>
+      'Previous-period comparison unavailable';
+
+  @override
+  String reportsViewSalesForPeriod(String period) {
+    return 'View sales for $period';
+  }
+
+  @override
+  String reportsSalesPeriodFilter(String period) {
+    return 'Filtered to $period';
+  }
+
+  @override
+  String get reportsClearDateFilter => 'Clear date filter';
+
+  @override
+  String get reportsNoSalesForFilters =>
+      'No sales match the selected date, cashier, payment, and product filters.';
+
+  @override
+  String get reportsCashierFilterLabel => 'Cashier';
+
+  @override
+  String get reportsAllCashiers => 'All cashiers';
+
+  @override
+  String get reportsPaymentFilterLabel => 'Payment method';
+
+  @override
+  String get reportsAllPaymentMethods => 'All payment methods';
+
+  @override
+  String get reportsProductFilterLabel => 'Product';
+
+  @override
+  String get reportsAllProducts => 'All products';
+
+  @override
+  String get reportsActiveFilters => 'Active filters';
+
+  @override
+  String get reportsResetFilters => 'Reset all filters';
+
+  @override
+  String reportsTrendSummary(
+      String metric, String total, String peak, String peakValue) {
+    return 'Across this period, $metric totaled $total. Highest bucket: $peak ($peakValue).';
+  }
+
+  @override
+  String get reportsTrendSummaryEmpty => 'No recorded activity in this period.';
+
+  @override
+  String get reportsProductSortLabel => 'Sort products by';
+
+  @override
+  String get reportsSortByRevenue => 'Revenue';
+
+  @override
+  String get reportsSortByUnits => 'Units sold';
+
+  @override
+  String get reportsSortByProfit => 'Profit';
+
+  @override
+  String get reportsProductColumn => 'Product';
+
+  @override
+  String get reportsUnitsSold => 'Units';
+
+  @override
+  String get reportsProductRevenue => 'Net revenue';
+
+  @override
+  String get reportsProductProfit => 'Gross profit';
+
+  @override
+  String get reportsProductContribution => 'Revenue share';
+
+  @override
+  String get reportsProductContributionBasis =>
+      'Share of net revenue across listed products; returns are deducted.';
+
+  @override
+  String get reportsPaymentBreakdownTitle => 'Payment methods';
+
+  @override
+  String get reportsPaymentsBasis =>
+      'Confirmed tender amounts before refunds. Shares are of confirmed payments in this period.';
+
+  @override
+  String get reportsPaymentAmount => 'Amount received';
+
+  @override
+  String get reportsPaymentShare => 'Share';
+
+  @override
+  String get reportsPaymentTransactions => 'Transactions';
+
+  @override
+  String get reportsSplitPayment => 'Split payment';
+
+  @override
+  String get reportsNoPayments => 'No confirmed payments in this period.';
+
+  @override
+  String get reportsTeamSales => 'Sales';
+
+  @override
+  String get reportsTeamProfit => 'Profit';
+
+  @override
+  String get reportsTeamTransactions => 'Transactions';
+
+  @override
+  String get reportsTeamAverageReceipt => 'Average receipt';
+
+  @override
+  String get reportsStaffComparisonBasis =>
+      'Sales and profit are from original receipts; refunds are shown separately in the overview.';
+
+  @override
+  String reportsStaffComparisonSpoken(
+      String name, int count, String sales, String profit, String average) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count transactions',
+      one: '1 transaction',
+    );
+    return '$name, $_temp0, sales $sales, profit $profit, average receipt $average';
+  }
+
+  @override
+  String get reportsViewReconciliation => 'View reconciliation';
+
+  @override
+  String get reportsReconciliationDetails => 'Shift reconciliation';
+
+  @override
+  String get reportsExpectedCash => 'Expected cash';
+
+  @override
+  String get reportsCountedCash => 'Counted cash';
+
+  @override
+  String get reportsVariance => 'Over / short';
+
+  @override
+  String reportsReconciliationRecordedAt(String date) {
+    return 'Recorded $date';
+  }
+
+  @override
+  String get reportsNoReconciliationDetails =>
+      'This shift has not been reconciled.';
+
+  @override
+  String get reportsReconciliationHistoryTitle => 'Count history';
+
+  @override
+  String get reportsShiftOpen => 'Still open';
+
+  @override
+  String get reportsShiftNotReconciled => 'Not reconciled';
+
+  @override
+  String get reportsShiftBalanced => 'Balanced';
+
+  @override
+  String get reportsShiftShort => 'Short';
+
+  @override
+  String get reportsShiftOver => 'Over';
+
+  @override
+  String get reportsIncompleteWarning =>
+      'Some report sections could not load. The displayed figures may be incomplete; refresh to try again.';
 
   @override
   String get reportsReconciledFinancialStatement =>

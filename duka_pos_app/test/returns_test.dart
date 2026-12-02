@@ -178,6 +178,55 @@ void main() {
       expect(returns.single.total, Money.fromMajor(200));
     });
 
+    test('sequential partial refunds reconcile to the original line amount',
+        () async {
+      final int productId = await seedProduct();
+      final Sale sale = await seedSale(productId: productId, qty: 1, price: 1);
+      await openShift();
+
+      for (var i = 0; i < 3; i++) {
+        await DatabaseHelper.instance.recordReturn(
+          sale: sale,
+          lines: <ReturnLineDraft>[
+            ReturnLineDraft(
+              saleItemId: sale.items.single.id!,
+              qty: 1 / 3,
+            ),
+          ],
+          reason: 'Partial return',
+          staffName: 'Amina',
+          staffId: 7,
+        );
+      }
+
+      final returns = await DatabaseHelper.instance.getReturnsForSale(sale.id!);
+      expect(
+        returns.fold<int>(0, (sum, entry) => sum + entry.total.minorUnits),
+        sale.items.single.total.minorUnits,
+      );
+      final returnItemRows =
+          await (await DatabaseHelper.instance.database).query(
+        'sale_return_items',
+        columns: <String>['refund_minor', 'vat_minor'],
+        where: 'sale_item_id = ?',
+        whereArgs: <Object?>[sale.items.single.id],
+      );
+      expect(
+        returnItemRows.fold<int>(
+          0,
+          (sum, row) => sum + (row['refund_minor'] as num).toInt(),
+        ),
+        sale.items.single.total.minorUnits,
+      );
+      expect(
+        returnItemRows.fold<int>(
+          0,
+          (sum, row) => sum + (row['vat_minor'] as num).toInt(),
+        ),
+        sale.items.single.vatMinor,
+      );
+    });
+
     test('a return reverses only the pool recovery actually allocated',
         () async {
       final int poolId = await DatabaseHelper.instance.createCostPool(
@@ -305,7 +354,7 @@ void main() {
           500);
       expect(
           (await DatabaseHelper.instance.getCostPools()).single['profit_minor'],
-          500);
+          362);
       final allocationLine =
           (await (await DatabaseHelper.instance.database).query(
         'sale_pool_allocation_lines',
@@ -314,9 +363,9 @@ void main() {
       ))
               .single;
       expect(allocationLine['amount_minor'], 500);
-      expect(allocationLine['proceeds_minor'], 1000);
+      expect(allocationLine['proceeds_minor'], 862);
       expect(allocationLine['recovery_minor'], 500);
-      expect(allocationLine['profit_minor'], 500);
+      expect(allocationLine['profit_minor'], 362);
       await openShift();
 
       final int returnId = await DatabaseHelper.instance.recordReturn(
@@ -332,7 +381,7 @@ void main() {
 
       final pool = (await DatabaseHelper.instance.getCostPools()).single;
       expect(pool['recovered_minor'], 250);
-      expect(pool['profit_minor'], 250);
+      expect(pool['profit_minor'], 181);
       expect(pool['remaining_quantity_microunits'], 2000000);
       final reversals = await (await DatabaseHelper.instance.database).query(
         'sale_pool_allocation_line_reversals',
@@ -340,9 +389,9 @@ void main() {
         whereArgs: <Object?>[returnId],
       );
       expect(reversals.single['amount_minor'], 250);
-      expect(reversals.single['proceeds_minor'], 500);
+      expect(reversals.single['proceeds_minor'], 431);
       expect(reversals.single['recovery_minor'], 250);
-      expect(reversals.single['profit_minor'], 250);
+      expect(reversals.single['profit_minor'], 181);
       expect(reversals.single['quantity_microunits'], 1000000);
       expect(reversals.single['pool_quantity_microunits'], 0);
     });
@@ -384,8 +433,7 @@ void main() {
       final Sale sale = (await DatabaseHelper.instance.getSales()).single;
       await openShift();
 
-      final int writeOffReturnId =
-          await DatabaseHelper.instance.recordReturn(
+      final int writeOffReturnId = await DatabaseHelper.instance.recordReturn(
         sale: sale,
         lines: <ReturnLineDraft>[
           ReturnLineDraft(
@@ -402,7 +450,7 @@ void main() {
 
       var pool = (await DatabaseHelper.instance.getCostPools()).single;
       expect(pool['recovered_minor'], 200);
-      expect(pool['profit_minor'], 300);
+      expect(pool['profit_minor'], 231);
       final db = await DatabaseHelper.instance.database;
       var reversal = (await db.query(
         'sale_pool_allocation_line_reversals',
@@ -411,9 +459,9 @@ void main() {
       ))
           .single;
       expect(reversal['amount_minor'], 0);
-      expect(reversal['proceeds_minor'], 500);
+      expect(reversal['proceeds_minor'], 431);
       expect(reversal['recovery_minor'], 200);
-      expect(reversal['profit_minor'], 300);
+      expect(reversal['profit_minor'], 231);
       expect(reversal['restocked_quantity_microunits'], 0);
       final aggregateReversal = (await db.query(
         'sale_pool_allocation_reversals',
@@ -422,7 +470,7 @@ void main() {
       ))
           .single;
       expect(aggregateReversal['amount_minor'], 0);
-      expect(aggregateReversal['proceeds_minor'], 500);
+      expect(aggregateReversal['proceeds_minor'], 431);
 
       final int restockedReturnId = await DatabaseHelper.instance.recordReturn(
         sale: sale,
@@ -445,9 +493,9 @@ void main() {
       ))
           .single;
       expect(reversal['amount_minor'], 200);
-      expect(reversal['proceeds_minor'], 500);
+      expect(reversal['proceeds_minor'], 431);
       expect(reversal['recovery_minor'], 200);
-      expect(reversal['profit_minor'], 300);
+      expect(reversal['profit_minor'], 231);
       expect(reversal['restocked_quantity_microunits'], 1000000);
     });
 

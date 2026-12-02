@@ -3,11 +3,11 @@
 // ## What this screen is for
 //
 // The ledger says what was sold and what the stock is. Neither says who
-// changed the VAT rate at 11pm, which cashier erased a backup, or whether the
-// manager who resigned still has an account that can sign in. This is the
-// screen that answers those, and it answers them for EVERY shop on this
-// device — an owner running two dukas from one phone should not have to switch
-// shops to learn what happened in each.
+// changed the VAT rate at 11pm, which cashier erased a backup, whether a
+// sign-in was denied, or whether the manager who resigned still has an account
+// that can sign in. This is the screen that answers those, and it answers them
+// for EVERY shop on this device — an owner running two dukas from one phone
+// should not have to switch shops to learn what happened in each.
 //
 // ## Why it is a panel built from a value
 //
@@ -461,7 +461,9 @@ class _ActivityRow extends StatelessWidget {
     final StatusTone tone = switch (entry.action) {
       AuditAction.backupErased ||
       AuditAction.staffRemoved ||
-      AuditAction.barcodeRemoved =>
+      AuditAction.barcodeRemoved ||
+      AuditAction.staffLoginDenied ||
+      AuditAction.staffLoginLocked =>
         StatusTone.danger,
       AuditAction.taxSettingsChanged ||
       AuditAction.paymentMethodChanged ||
@@ -471,7 +473,8 @@ class _ActivityRow extends StatelessWidget {
         StatusTone.warning,
       AuditAction.saleRecorded ||
       AuditAction.shiftOpened ||
-      AuditAction.shiftClosed =>
+      AuditAction.shiftClosed ||
+      AuditAction.staffLoginSucceeded =>
         StatusTone.success,
       _ => StatusTone.neutral,
     };
@@ -552,6 +555,9 @@ class _ActivityRow extends StatelessWidget {
       AuditAction.staffAdded => l10n.activityStaffAdded,
       AuditAction.staffRemoved => l10n.activityStaffRemoved,
       AuditAction.staffPinReset => l10n.activityStaffPinReset,
+      AuditAction.staffLoginSucceeded => l10n.activityStaffLoginSucceeded,
+      AuditAction.staffLoginDenied => l10n.activityStaffLoginDenied,
+      AuditAction.staffLoginLocked => l10n.activityStaffLoginLocked,
       AuditAction.paymentMethodChanged => l10n.activityPaymentChanged,
       AuditAction.printerPaired => l10n.activityPrinterPaired,
       AuditAction.printerSaved => l10n.activityPrinterSaved,

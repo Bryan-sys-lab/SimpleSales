@@ -7602,6 +7602,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   Future<List<Map<String, dynamic>>> getDrawerEvents({
     int? shiftId,
     int? staffId,
+    DateTime? since,
+    DateTime? until,
   }) async {
     final where = <String>[];
     final args = <Object?>[];
@@ -7612,6 +7614,15 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     if (staffId != null) {
       where.add('staff_id = ?');
       args.add(staffId);
+    }
+    if (since != null || until != null) {
+      if (since == null || until == null) {
+        throw ArgumentError('since and until must be supplied together');
+      }
+      where.add('created_at >= ?');
+      args.add(since.toIso8601String());
+      where.add('created_at < ?');
+      args.add(until.toIso8601String());
     }
     return (await database).query(
       'drawer_events',
@@ -9730,13 +9741,15 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
 
   /// Sales, newest first.
   ///
-  /// [since] is inclusive and [after] is exclusive. Incremental exports use
+  /// [since] is inclusive and [until] is exclusive. Incremental exports use
   /// [after] so a sale on the boundary is appended exactly once rather than
-  /// duplicated on every sync; one-shot range exports use [since].
+  /// duplicated on every sync; one-shot range exports use [since]/[until].
   Future<List<Sale>> getSales({
     DateTime? since,
+    DateTime? until,
     DateTime? after,
     String? staffName,
+    int? staffId,
     int? limit,
     bool withItems = true,
   }) async {
@@ -9750,9 +9763,17 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       where.add('created_at >= ?');
       args.add(since.toIso8601String());
     }
+    if (until != null) {
+      where.add('created_at < ?');
+      args.add(until.toIso8601String());
+    }
     if (staffName != null) {
       where.add('staff_name = ?');
       args.add(staffName);
+    }
+    if (staffId != null) {
+      where.add('staff_id = ?');
+      args.add(staffId);
     }
     final rows = await db.query(
       'sales',
@@ -9798,6 +9819,89 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
           )));
     }
     return sales;
+  }
+
+  Future<Set<int>> saleIdsForProduct({
+    required int productId,
+    required DateTime since,
+    DateTime? until,
+    int? staffId,
+  }) async {
+    final conditions = <String>[
+      's.created_at >= ?',
+      'si.product_id = ?',
+    ];
+    final args = <Object?>[since.toIso8601String(), productId];
+    if (until != null) {
+      conditions.add('s.created_at < ?');
+      args.add(until.toIso8601String());
+    }
+    if (staffId != null) {
+      conditions.add('s.staff_id = ?');
+      args.add(staffId);
+    }
+    final rows = await (await database).rawQuery('''
+      SELECT DISTINCT s.id AS sale_id
+      FROM sales s
+      JOIN sale_items si ON si.sale_id = s.id
+      WHERE ${conditions.join(' AND ')}
+    ''', args);
+    return <int>{
+      for (final row in rows)
+        if (row['sale_id'] is num) (row['sale_id'] as num).toInt(),
+    };
+  }
+
+  Future<Set<int>> saleIdsForPaymentMethod({
+    required String method,
+    required DateTime since,
+    DateTime? until,
+    int? staffId,
+  }) async {
+    final conditions = <String>[
+      's.created_at >= ?',
+    ];
+    final args = <Object?>[since.toIso8601String()];
+    if (until != null) {
+      conditions.add('s.created_at < ?');
+      args.add(until.toIso8601String());
+    }
+    if (staffId != null) {
+      conditions.add('s.staff_id = ?');
+      args.add(staffId);
+    }
+    args
+      ..add(method)
+      ..add(method);
+    final rows = await (await database).rawQuery('''
+      SELECT s.id AS sale_id
+      FROM sales s
+      WHERE ${conditions.join(' AND ')}
+        AND (
+          (
+            EXISTS (
+              SELECT 1 FROM sale_payments p
+              WHERE p.sale_id = s.id
+            )
+            AND EXISTS (
+              SELECT 1 FROM sale_payments p
+              WHERE p.sale_id = s.id
+                AND p.method = ?
+            )
+          )
+          OR (
+            NOT EXISTS (
+              SELECT 1 FROM sale_payments p
+              WHERE p.sale_id = s.id
+            )
+            AND s.payment_method = ?
+          )
+        )
+    ''', args);
+    return <int>{
+      for (final row in rows)
+        if (row['sale_id'] is num) (row['sale_id'] as num).toInt(),
+    };
   }
 
   /// Ascending sales after [after], used by Sheets sync so a shop with more
@@ -11135,6 +11239,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     final refunds = (await (await database).rawQuery('''
       SELECT
         CAST(COALESCE(SUM(total), 0) AS INTEGER) AS total_minor,
+        COUNT(*) AS transactions,
         CAST(COALESCE(SUM(vat_minor), 0) AS INTEGER) AS vat_minor,
         CAST(COALESCE(SUM(profit_minor), 0) AS INTEGER) AS profit_minor
       FROM ($_returnsReportSql)
@@ -11165,6 +11270,9 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     );
     return DailyTotals(
       totalMinor: ((row['total_minor'] as num?)?.toInt() ?? 0) - refundedMinor,
+      grossTotalMinor: (row['total_minor'] as num?)?.toInt() ?? 0,
+      refundsMinor: refundedMinor,
+      refundTransactions: (refunds['transactions'] as num?)?.toInt() ?? 0,
       profitMinor:
           ((row['profit_minor'] as num?)?.toInt() ?? 0) - refundedProfitMinor,
       transactions: (row['transactions'] as num?)?.toInt() ?? 0,
@@ -11177,6 +11285,44 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       taxableMinor: ((row['taxable_minor'] as num?)?.toInt() ?? 0) -
           (refundedMinor - refundedVatMinor),
     );
+  }
+
+  /// Sale receipts grouped by the cashier who recorded them.
+  ///
+  /// This is a gross activity breakdown: refunds are reported separately and
+  /// are not reassigned to the original seller or the cashier who processed
+  /// the return.
+  Future<List<Map<String, dynamic>>> salesByStaff({
+    DateTime? since,
+    DateTime? until,
+    int? staffId,
+  }) async {
+    final where =
+        _salesRangeWhere(since: since, until: until, staffId: staffId);
+    return (await database).rawQuery('''
+      SELECT COALESCE(NULLIF(TRIM(staff_name), ''), 'Unknown') AS staff_name,
+             COUNT(*) AS transactions,
+             CAST(COALESCE(SUM(total), 0) AS INTEGER) AS gross_minor,
+             CAST(COALESCE(SUM(profit), 0) AS INTEGER) AS profit_minor
+      FROM sales
+      ${where.clause}
+      GROUP BY staff_id, staff_name
+      ORDER BY gross_minor DESC, staff_name ASC
+    ''', where.args);
+  }
+
+  Future<List<ReportCashier>> getReportCashiers() async {
+    final rows = await (await database).rawQuery(
+      'SELECT id, name FROM staff ORDER BY name COLLATE NOCASE',
+    );
+    return <ReportCashier>[
+      for (final row in rows)
+        if (row['id'] is num && row['name'] is String)
+          ReportCashier(
+            staffId: (row['id'] as num).toInt(),
+            name: (row['name'] as String).trim(),
+          ),
+    ];
   }
 
   /// What sold, ranked, with the money each product actually produced.
@@ -11196,10 +11342,18 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     required DateTime since,
     DateTime? until,
     int? staffId,
-    int limit = 20,
+    int? limit = 20,
   }) async {
     final where =
         _salesRangeWhere(since: since, until: until, staffId: staffId);
+    final List<Object?> args = <Object?>[...where.args];
+    final String limitClause;
+    if (limit == null) {
+      limitClause = '';
+    } else {
+      limitClause = 'LIMIT ?';
+      args.add(limit);
+    }
     final rows = await (await database).rawQuery('''
       SELECT
         si.product_id AS product_id,
@@ -11214,8 +11368,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       ${where.clause}
       GROUP BY si.product_id
       ORDER BY revenue_minor DESC, units DESC, product_name ASC
-      LIMIT ?
-    ''', [...where.args, limit]);
+      $limitClause
+    ''', args);
     // What came back in the same range comes off each product, on the same
     // basis as the sales above, so a refunded line stops counting as a seller.
     final returnWhere = _salesRangeWhere(
@@ -11268,7 +11422,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       if (byUnits != 0) return byUnits;
       return a.productName.compareTo(b.productName);
     });
-    return products.take(limit).toList();
+    return limit == null ? products : products.take(limit).toList();
   }
 
   /// The smallest useful explanation of one product's period total.  All
@@ -12590,9 +12744,21 @@ $untilClause
   }
 
   /// Immutable Z snapshots, newest first. A closed shift has exactly one.
-  Future<List<Map<String, dynamic>>> getShiftReports({int limit = 100}) async {
-    return (await database)
-        .query('shift_reports', orderBy: 'report_number DESC', limit: limit);
+  Future<List<Map<String, dynamic>>> getShiftReports({
+    int limit = 100,
+    List<int>? shiftIds,
+  }) async {
+    if (shiftIds != null && shiftIds.isEmpty) return const [];
+    final where = shiftIds == null
+        ? null
+        : 'shift_id IN (${List.filled(shiftIds.length, '?').join(',')})';
+    return (await database).query(
+      'shift_reports',
+      where: where,
+      whereArgs: shiftIds,
+      orderBy: 'report_number DESC',
+      limit: limit,
+    );
   }
 
   /// Returns the immutable Z snapshot for one closed shift.

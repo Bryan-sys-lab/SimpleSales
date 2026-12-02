@@ -32,6 +32,7 @@ class IdentityService {
   }
 
   static const Duration _responseTimeout = Duration(seconds: 15);
+  static const Duration _tokenRefreshWindow = Duration(minutes: 5);
 
   static Future<bool> get isConfigured async {
     final url = backendUrl;
@@ -62,7 +63,7 @@ class IdentityService {
     final expiry = rawExpiry == null ? null : DateTime.tryParse(rawExpiry);
     if (token != null &&
         expiry != null &&
-        expiry.isAfter(DateTime.now().add(const Duration(seconds: 60)))) {
+        expiry.isAfter(DateTime.now().add(_tokenRefreshWindow))) {
       return token;
     }
     return null;
@@ -81,7 +82,7 @@ class IdentityService {
     final access = data['access_token'] as String?;
     final refresh = data['refresh_token'] as String?;
     final expiresIn =
-        (data['expires_in_seconds'] as num?)?.toInt() ?? (12 * 3600);
+        (data['expires_in_seconds'] as num?)?.toInt() ?? (15 * 60);
     if (access == null) return;
     await _storeTokens(
       accessToken: access,
@@ -143,7 +144,7 @@ class IdentityService {
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       final access = data['access_token'] as String?;
       final refresh = data['refresh_token'] as String?;
-      final expiresIn = data['expires_in_seconds'] as int? ?? (12 * 3600);
+      final expiresIn = data['expires_in_seconds'] as int? ?? (15 * 60);
       await _storeTokens(
         accessToken: access,
         refreshToken: refresh,
@@ -216,7 +217,7 @@ class IdentityService {
       if (resp.statusCode == 200) {
         final access = data['access_token'] as String?;
         final refresh = data['refresh_token'] as String?;
-        final expiresIn = data['expires_in_seconds'] as int? ?? (12 * 3600);
+        final expiresIn = data['expires_in_seconds'] as int? ?? (15 * 60);
         await _storeTokens(
           accessToken: access,
           refreshToken: refresh,
@@ -364,7 +365,7 @@ class IdentityService {
     final expiry = rawExpiry == null ? null : DateTime.tryParse(rawExpiry);
     if (refreshToken == null ||
         expiry == null ||
-        expiry.isAfter((now ?? DateTime.now()).add(const Duration(hours: 6)))) {
+        expiry.isAfter((now ?? DateTime.now()).add(_tokenRefreshWindow))) {
       return;
     }
     await renew();
@@ -388,7 +389,7 @@ class IdentityService {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final access = data['access_token'] as String?;
         final refresh = data['refresh_token'] as String? ?? refreshToken;
-        final expiresIn = data['expires_in_seconds'] as int? ?? (12 * 3600);
+        final expiresIn = data['expires_in_seconds'] as int? ?? (15 * 60);
         final tier = await tokenTier ?? 'access';
         await _storeTokens(
           accessToken: access,

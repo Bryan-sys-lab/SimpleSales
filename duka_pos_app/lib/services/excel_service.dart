@@ -127,8 +127,18 @@ class ExcelService {
   /// Exports every sale in the requested period by default. A limit is only
   /// applied when the caller explicitly asks for a bounded export; reports
   /// must never silently truncate a one-year history.
-  Future<File> exportSales({DateTime? since, int? limit}) async {
-    final sales = await _db.getSales(since: since, limit: limit);
+  Future<File> exportSales({
+    DateTime? since,
+    DateTime? until,
+    int? staffId,
+    int? limit,
+  }) async {
+    final sales = await _db.getSales(
+      since: since,
+      until: until,
+      staffId: staffId,
+      limit: limit,
+    );
     final book = xl.Excel.createExcel();
     final sheet = book['Sales'];
     sheet.appendRow(Sale.sheetHeaders.map((h) => xl.TextCellValue(h)).toList());
@@ -141,8 +151,18 @@ class ExcelService {
     return _save(book, 'duka-sales');
   }
 
-  Future<File> exportEncryptedSales({DateTime? since, int? limit}) async {
-    final workbook = await exportSales(since: since, limit: limit);
+  Future<File> exportEncryptedSales({
+    DateTime? since,
+    DateTime? until,
+    int? staffId,
+    int? limit,
+  }) async {
+    final workbook = await exportSales(
+      since: since,
+      until: until,
+      staffId: staffId,
+      limit: limit,
+    );
     final encrypted = await EncryptedBackupService.encryptToFile(
         await workbook.readAsBytes(),
         prefix: 'duka-sales');

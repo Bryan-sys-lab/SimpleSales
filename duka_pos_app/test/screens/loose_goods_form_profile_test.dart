@@ -28,14 +28,31 @@ void main() {
         ),
       );
 
+      expect(find.text(l10n.dukaFormTitle), findsOneWidget);
+      expect(find.text(l10n.dukaFormSubtitle), findsOneWidget);
       expect(find.text(l10n.dukaFieldProductName), findsAtLeastNWidgets(1));
       expect(find.text(l10n.dukaFieldProductNameHint), findsOneWidget);
+      expect(find.text(l10n.dukaFieldContainerAmount), findsOneWidget);
+      expect(find.text(l10n.dukaFieldContainerAmountHint), findsOneWidget);
+      expect(find.text(l10n.dukaFieldContainerCostHint), findsOneWidget);
+      expect(find.text(l10n.dukaFieldContainerCountHint), findsOneWidget);
       expect(find.text(l10n.dukaServingsTitle), findsAtLeastNWidgets(1));
+      expect(find.text(l10n.dukaServingsHint), findsOneWidget);
       expect(find.text(l10n.dukaServingLabel(1)), findsOneWidget);
+      expect(find.text(l10n.dukaServingNameHint), findsOneWidget);
+      expect(find.text(l10n.dukaServingAmountHint), findsOneWidget);
+      expect(find.text(l10n.dukaServingPriceHint), findsOneWidget);
       expect(find.text(l10n.dukaSaveProduct), findsOneWidget);
 
       // Drink/tank wording must not leak into the duka sheet.
       expect(find.text(l10n.tankFieldNameHint), findsNothing);
+      expect(find.text(l10n.tankFieldCapacityLHint), findsNothing);
+      expect(find.text(l10n.tankFieldTankCostHint), findsNothing);
+      expect(find.text(l10n.tankFieldTankCountHint), findsNothing);
+      expect(find.text(l10n.tankServingsHint), findsNothing);
+      expect(find.text(l10n.tankFieldServingNameHint), findsNothing);
+      expect(find.text(l10n.tankFieldServingMlHint), findsNothing);
+      expect(find.text(l10n.tankFieldServingPriceHint), findsNothing);
       expect(find.text('Cup 1'), findsNothing);
       tester.expectNoOverflow('duka loose-goods form');
     },

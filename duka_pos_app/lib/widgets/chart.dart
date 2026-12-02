@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
@@ -32,6 +33,16 @@ class PosLinePoint {
   final String? valueLabel;
 
   String get displayValue => valueLabel ?? '$value';
+
+  @override
+  bool operator ==(Object other) =>
+      other is PosLinePoint &&
+      other.label == label &&
+      other.value == value &&
+      other.valueLabel == valueLabel;
+
+  @override
+  int get hashCode => Object.hash(label, value, valueLabel);
 }
 
 /// A smooth path through [points].
@@ -128,6 +139,8 @@ class PosLineChart extends StatefulWidget {
     this.emphasis,
     this.minStride = 1,
     this.showTitle = true,
+    this.allowNegative = false,
+    this.onPointSelected,
   });
 
   final String title;
@@ -154,6 +167,13 @@ class PosLineChart extends StatefulWidget {
   /// narrower phone widens the stride further, so the axis can never become a
   /// wall of text.
   final int minStride;
+
+  /// Draws readings below zero. Intended for financial series where refunds
+  /// can exceed sales on a day.
+  final bool allowNegative;
+
+  /// Reports the selected reading index, or null when the selection is cleared.
+  final ValueChanged<int?>? onPointSelected;
 
   @override
   State<PosLineChart> createState() => _PosLineChartState();
@@ -215,8 +235,7 @@ class _PosLineChartState extends State<PosLineChart> {
     super.didUpdateWidget(oldWidget);
     // A fresh series makes the previous selection meaningless: the reading the
     // owner tapped is a different hour's money now.
-    if (!identical(oldWidget.points, widget.points) &&
-        oldWidget.points != widget.points) {
+    if (!listEquals(oldWidget.points, widget.points)) {
       _selected = null;
       _labelWidths.clear();
     }
@@ -241,10 +260,16 @@ class _PosLineChartState extends State<PosLineChart> {
     final int index = (fromStart / step).round().clamp(0, points.length - 1);
     if (!toggle) {
       if (_selected == index) return;
-      setState(() => _selected = index);
+      _setSelected(index);
       return;
     }
-    setState(() => _selected = _selected == index ? null : index);
+    _setSelected(_selected == index ? null : index);
+  }
+
+  void _setSelected(int? index) {
+    if (_selected == index) return;
+    setState(() => _selected = index);
+    widget.onPointSelected?.call(index);
   }
 
   void _selectRelative(int direction) {
@@ -252,8 +277,7 @@ class _PosLineChartState extends State<PosLineChart> {
     final int current =
         _selected ?? (direction > 0 ? -1 : widget.points.length);
     final int next = (current + direction).clamp(0, widget.points.length - 1);
-    if (_selected == next) return;
-    setState(() => _selected = next);
+    _setSelected(next);
   }
 
   /// What a screen reader says for this chart right now.
@@ -266,7 +290,7 @@ class _PosLineChartState extends State<PosLineChart> {
     final int? at = _selected;
     if (at == null || at >= widget.points.length) return base;
     final PosLinePoint point = widget.points[at];
-    if (point.value <= 0) return base;
+    if (point.value <= 0 && !widget.allowNegative) return base;
     return '$base. ${l10n.chartSpokenSelected(point.label, widget.title, point.displayValue)}';
   }
 
@@ -311,6 +335,7 @@ class _PosLineChartState extends State<PosLineChart> {
                   points: widget.points,
                   plotHeight: widget.height,
                   selected: _selected,
+                  allowNegative: widget.allowNegative,
                   accent: colors.accent,
                   grid: colors.outline,
                   gap: spacing.sm,
@@ -576,6 +601,7 @@ class _LineChartPainter extends CustomPainter {
     required this.points,
     required this.plotHeight,
     required this.selected,
+    required this.allowNegative,
     required this.accent,
     required this.grid,
     required this.gap,
@@ -588,6 +614,8 @@ class _LineChartPainter extends CustomPainter {
 
   /// The reading the finger revealed, or null for none.
   final int? selected;
+
+  final bool allowNegative;
 
   final Color accent;
 
@@ -630,12 +658,39 @@ class _LineChartPainter extends CustomPainter {
       axisHeight: axisHeight,
       labelHeight: labels.lineHeight(),
     );
-    final baseline = budget.baseline;
-    final plotHeight = budget.plotHeight;
-    final maxValue = math.max(_maxValue, 1);
+    final double baseline = budget.baseline;
+    final double plotHeight = budget.plotHeight;
+    final double plotTop = baseline - plotHeight;
+    final int maxPositiveValue = _maxValue;
+    final int minValue = points.fold<int>(
+      0,
+      (int current, PosLinePoint point) => math.min(current, point.value),
+    );
+    final double negativeMagnitude =
+        allowNegative && minValue < 0 ? -minValue.toDouble() : 0;
+    final bool includesNegative = negativeMagnitude > 0;
+    final double positiveHeight = includesNegative
+        ? plotHeight * maxPositiveValue / (maxPositiveValue + negativeMagnitude)
+        : plotHeight;
+    final double negativeHeight = plotHeight - positiveHeight;
+    final double zeroBaseline =
+        includesNegative ? plotTop + positiveHeight : baseline;
 
-    double yOf(int value) =>
-        baseline - (value <= 0 ? 0 : (value / maxValue) * plotHeight);
+    double yOf(int value) {
+      if (!includesNegative) {
+        return baseline -
+            (value <= 0
+                ? 0
+                : (value / math.max(maxPositiveValue, 1)) * plotHeight);
+      }
+      if (value >= 0) {
+        return zeroBaseline -
+            (maxPositiveValue == 0
+                ? 0
+                : (value / maxPositiveValue) * positiveHeight);
+      }
+      return zeroBaseline + (value / minValue) * negativeHeight;
+    }
 
     // The scale the shape is drawn against.
     //
@@ -651,17 +706,33 @@ class _LineChartPainter extends CustomPainter {
     final faintGridPaint = Paint()
       ..color = grid.withValues(alpha: 0.55)
       ..strokeWidth = 1;
-    final List<double> rules = gridLinesFor(budget);
-    canvas.drawLine(
-      Offset(0, rules[0].roundToDouble()),
-      Offset(size.width, rules[0].roundToDouble()),
-      gridPaint,
-    );
-    canvas.drawLine(
-      Offset(0, rules[1].roundToDouble()),
-      Offset(size.width, rules[1].roundToDouble()),
-      faintGridPaint,
-    );
+    if (includesNegative) {
+      canvas.drawLine(
+        Offset(0, zeroBaseline.roundToDouble()),
+        Offset(size.width, zeroBaseline.roundToDouble()),
+        gridPaint,
+      );
+      final double middle = plotTop + plotHeight / 2;
+      if ((middle - zeroBaseline).abs() > 1) {
+        canvas.drawLine(
+          Offset(0, middle.roundToDouble()),
+          Offset(size.width, middle.roundToDouble()),
+          faintGridPaint,
+        );
+      }
+    } else {
+      final List<double> rules = gridLinesFor(budget);
+      canvas.drawLine(
+        Offset(0, rules[0].roundToDouble()),
+        Offset(size.width, rules[0].roundToDouble()),
+        gridPaint,
+      );
+      canvas.drawLine(
+        Offset(0, rules[1].roundToDouble()),
+        Offset(size.width, rules[1].roundToDouble()),
+        faintGridPaint,
+      );
+    }
 
     final line = Paint()
       ..color = accent
@@ -688,8 +759,8 @@ class _LineChartPainter extends CustomPainter {
     // The area under the line, so the shape reads as a quantity and not just a
     // trajectory. Filled at low alpha: the line stays the signal.
     final area = Path.from(path)
-      ..lineTo(_x(points.length - 1, size.width), baseline)
-      ..lineTo(_x(0, size.width), baseline)
+      ..lineTo(_x(points.length - 1, size.width), zeroBaseline)
+      ..lineTo(_x(0, size.width), zeroBaseline)
       ..close();
     canvas.drawPath(
       area,
@@ -701,7 +772,7 @@ class _LineChartPainter extends CustomPainter {
             accent.withValues(alpha: 0.22),
             accent.withValues(alpha: 0.0),
           ],
-        ).createShader(Rect.fromLTWH(0, 0, size.width, baseline)),
+        ).createShader(Rect.fromLTWH(0, plotTop, size.width, plotHeight)),
     );
 
     canvas.drawPath(path, line);
@@ -738,7 +809,7 @@ class _LineChartPainter extends CustomPainter {
     }
     final int figureIndex = revealed ?? peakIndex;
     final peak = points[figureIndex];
-    if (peak.value > 0) {
+    if ((revealed != null && allowNegative) || peak.value > 0) {
       // One TextPainter for the caption: laid out once, reused for its width,
       // its height and the paint. Snapped through the shared rule.
       final value = labels.painterFor(peak.displayValue);
@@ -821,7 +892,8 @@ class _LineChartPainter extends CustomPainter {
       old.labels != labels ||
       old.accent != accent ||
       old.selected != selected ||
-      old.minStride != minStride;
+      old.minStride != minStride ||
+      old.allowNegative != allowNegative;
 }
 
 // ---------------------------------------------------------------------------

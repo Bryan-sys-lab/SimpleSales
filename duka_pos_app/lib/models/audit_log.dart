@@ -4,7 +4,8 @@
 /// "product_edited" in one call site and "productEdit" in another is a log that
 /// cannot be queried, and the admin dashboard reads this by value.
 ///
-/// Every member is a single event with a single actor and a single subject.
+/// Every member is one stable event kind. A denied sign-in has no authenticated
+/// actor, so its actor label identifies the attempted staff account when known.
 enum AuditAction {
   productCreated('product_created'),
   productUpdated('product_updated'),
@@ -23,6 +24,9 @@ enum AuditAction {
   staffAdded('staff_added'),
   staffRemoved('staff_removed'),
   staffPinReset('staff_pin_reset'),
+  staffLoginSucceeded('staff_login_succeeded'),
+  staffLoginDenied('staff_login_denied'),
+  staffLoginLocked('staff_login_locked'),
   paymentMethodChanged('payment_method_changed'),
   printerPaired('printer_paired'),
   printerSaved('printer_saved'),
@@ -219,6 +223,9 @@ const List<AuditAction> ownerVisibleAuditActions = <AuditAction>[
   AuditAction.staffAdded,
   AuditAction.staffRemoved,
   AuditAction.staffPinReset,
+  AuditAction.staffLoginSucceeded,
+  AuditAction.staffLoginDenied,
+  AuditAction.staffLoginLocked,
   AuditAction.productVariantRemoved,
   AuditAction.barcodeRemoved,
   AuditAction.barcodeKindChanged,

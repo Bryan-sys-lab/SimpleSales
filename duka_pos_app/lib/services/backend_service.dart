@@ -862,6 +862,36 @@ class BackendService {
     return acceptedIds.whereType<String>().toSet();
   }
 
+  /// Uploads locally queued sign-in events through the staff session that
+  /// authenticated this till. The backend derives the tenant from that session.
+  static Future<Set<String>> postClientSecurityEvents({
+    required String tenantId,
+    required String staffSessionToken,
+    required String deviceId,
+    required List<Map<String, dynamic>> events,
+  }) async {
+    if (events.isEmpty) return <String>{};
+    await ensureInitialized();
+    final response = await _dio.post<Map<String, dynamic>>(
+      '$backendUrl/tenant/security-events',
+      data: <String, dynamic>{
+        'deviceId': deviceId,
+        'events': events,
+      },
+      options: Options(extra: <String, dynamic>{
+        'staffSessionToken': staffSessionToken,
+        'staffTenantOverride': tenantId,
+        'suppressRevocationTracking': true,
+      }),
+    );
+    final acceptedIds = response.data?['acceptedClientEventIds'];
+    if (acceptedIds is! List || acceptedIds.any((id) => id is! String)) {
+      throw StateError(
+          'Security event upload response omitted accepted client event IDs');
+    }
+    return acceptedIds.cast<String>().toSet();
+  }
+
   static Future<void> ensureInitialized() async {
     if (_initialized) return;
 
@@ -944,7 +974,9 @@ class BackendService {
         if (!_isBackendRequest(error.requestOptions.uri)) {
           return handler.next(error);
         }
-        await _recordRevokedAccountAccess(error);
+        if (error.requestOptions.extra['suppressRevocationTracking'] != true) {
+          await _recordRevokedAccountAccess(error);
+        }
         if (error.response?.statusCode == 401 &&
             error.requestOptions.extra['staffSessionToken'] == null &&
             error.requestOptions.extra[_authRetriedKey] != true) {
@@ -1514,6 +1546,8 @@ class BackendService {
     return created;
   }
 
+  static Future<String> get syncDeviceId => _syncDeviceId();
+
   /// The single global key the active tenant used to live under.
   ///
   /// Kept only so an older install's value can be cleared, never read: a global
@@ -1970,21 +2004,14 @@ class BackendService {
     await ensureInitialized();
     final Uri endpoint = Uri.parse('$backendUrl/tenant/staff/authenticate');
     final Map<String, dynamic> diagnostics = <String, dynamic>{
-      'backendUrl': backendUrl,
-      'endpoint': endpoint.toString(),
+      'endpoint': endpoint.path,
       'method': 'POST',
-      'tenantId': tenantId,
-      'username': username,
-      'pinLength': pin.length,
       'hasTenantHeader': tenantId != null && tenantId.trim().isNotEmpty,
       'timestamp': DateTime.now().toIso8601String(),
     };
     try {
       if (kDebugMode) {
-        debugPrint(
-          '[StaffAuth] POST ${endpoint.toString()} tenant=$tenantId '
-          'user=$username pinLen=${pin.length}',
-        );
+        debugPrint('[StaffAuth] POST ${endpoint.path}');
       }
       final deviceId = await _syncDeviceId();
       final response = await _dio.post('$backendUrl/tenant/staff/authenticate',
@@ -2000,12 +2027,8 @@ class BackendService {
                   headers: <String, String>{'x-tenant-id': tenantId},
                 ));
       diagnostics['statusCode'] = response.statusCode;
-      diagnostics['responseHeaders'] = response.headers.map.map(
-        (String key, List<String> value) => MapEntry(key, value.join(',')),
-      );
-      diagnostics['responseData'] = _sanitizeStaffAuthDiagnosticsValue(
-        response.data,
-      );
+      final responseCode = _staffAuthDiagnosticCode(response.data);
+      if (responseCode != null) diagnostics['responseCode'] = responseCode;
       final data = response.data is Map<String, dynamic>
           ? Map<String, dynamic>.from(response.data as Map<String, dynamic>)
           : response.data is Map
@@ -2053,16 +2076,9 @@ class BackendService {
       return data;
     } on DioException catch (error) {
       diagnostics['dioType'] = error.type.name;
-      diagnostics['message'] = error.message;
       diagnostics['statusCode'] = error.response?.statusCode;
-      diagnostics['requestUri'] = error.requestOptions.uri.toString();
-      diagnostics['responseHeaders'] = error.response?.headers.map.map(
-        (String key, List<String> value) => MapEntry(key, value.join(',')),
-      );
-      diagnostics['responseData'] = _sanitizeStaffAuthDiagnosticsValue(
-        error.response?.data,
-      );
-      diagnostics['error'] = error.error?.toString();
+      final responseCode = _staffAuthDiagnosticCode(error.response?.data);
+      if (responseCode != null) diagnostics['responseCode'] = responseCode;
       // A reachable backend that rejected the credentials is authoritative:
       // do not silently turn an online deactivation or wrong PIN into an
       // offline login. Only transport failures and 5xx responses may use the
@@ -2071,10 +2087,9 @@ class BackendService {
       if (status != null && status < 500) {
         diagnostics['classification'] = 'rejected';
         if (kDebugMode) {
-          debugPrint(
-            '[StaffAuth] rejected status=$status type=${error.type.name} '
-            'data=${diagnostics['responseData']}',
-          );
+          final code = diagnostics['responseCode'];
+          debugPrint('[StaffAuth] rejected status=$status '
+              'type=${error.type.name}${code is String ? ' code=$code' : ''}');
         }
         return <String, dynamic>{
           '_rejected': true,
@@ -2083,23 +2098,18 @@ class BackendService {
       }
       diagnostics['classification'] = 'transport_failure';
       if (kDebugMode) {
-        debugPrint(
-          '[StaffAuth] transport/server failure status=$status '
-          'type=${error.type.name} message=${error.message} err=${error.error}',
-        );
+        debugPrint('[StaffAuth] transport/server failure status=$status '
+            'type=${error.type.name}');
       }
       return <String, dynamic>{
         '_transportFailure': true,
         '_diagnostics': diagnostics,
       };
-    } catch (error, stackTrace) {
+    } catch (error) {
       diagnostics['classification'] = 'exception';
       diagnostics['exceptionType'] = error.runtimeType.toString();
-      diagnostics['exception'] = error.toString();
-      diagnostics['stackTrace'] = stackTrace.toString();
       if (kDebugMode) {
-        debugPrint('[StaffAuth] exception ${error.runtimeType}: $error');
-        debugPrint(stackTrace.toString());
+        debugPrint('[StaffAuth] exception ${error.runtimeType}');
       }
       return <String, dynamic>{
         '_transportFailure': true,
@@ -2129,32 +2139,13 @@ class BackendService {
     return null;
   }
 
-  static Object? _sanitizeStaffAuthDiagnosticsValue(Object? value) {
-    if (value == null) return null;
-    if (value is String || value is num || value is bool) return value;
-    if (value is List) {
-      return value
-          .take(20)
-          .map(_sanitizeStaffAuthDiagnosticsValue)
-          .toList(growable: false);
+  static String? _staffAuthDiagnosticCode(Object? responseData) {
+    if (responseData is! Map) return null;
+    final code = responseData['code'];
+    if (code is! String || !RegExp(r'^[A-Z0-9_]{1,80}$').hasMatch(code)) {
+      return null;
     }
-    if (value is Map) {
-      final Map<String, Object?> sanitized = <String, Object?>{};
-      for (final MapEntry<dynamic, dynamic> entry in value.entries.take(30)) {
-        final String key = entry.key.toString();
-        final String lower = key.toLowerCase();
-        if (lower.contains('pin') ||
-            lower.contains('password') ||
-            lower.contains('token') ||
-            lower.contains('secret')) {
-          sanitized[key] = '[redacted]';
-        } else {
-          sanitized[key] = _sanitizeStaffAuthDiagnosticsValue(entry.value);
-        }
-      }
-      return sanitized;
-    }
-    return value.toString();
+    return code;
   }
 
   static Future<void> changeStaffPin({

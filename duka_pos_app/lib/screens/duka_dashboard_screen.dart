@@ -33,7 +33,6 @@ import 'inventory_screen.dart';
 import 'quick_sale_dialog.dart';
 
 const double _dukaDashboardMaxWidth = 1200;
-const double _dukaTwoColumnBreakpoint = 840;
 
 /// The duka profile dashboard.
 ///
@@ -104,8 +103,7 @@ class DukaDashboardScreen extends StatelessWidget {
 
     final Color topAccent = AppColors.of(context).accent;
     final Widget? topProducts = hasSales
-        ? DashboardTopProducts(
-            rows: data.topProducts, topAccent: topAccent)
+        ? DashboardTopProducts(rows: data.topProducts, topAccent: topAccent)
         : null;
 
     final Widget reorder = DashboardLowStockList(
@@ -207,99 +205,105 @@ class DukaDashboardScreen extends StatelessWidget {
       canStocktake: appState.hasPermission(PermissionKey.stocktake),
     );
 
-    final bool twoColumns =
-        MediaQuery.sizeOf(context).width >= _dukaTwoColumnBreakpoint;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool twoColumns = dashboardCanUseTwoColumns(
+          availableWidth: constraints.maxWidth,
+          textScale: dashboardTextScale(context),
+        );
 
-    final List<Widget> body = <Widget>[
-      header,
-      if (attention != null)
-        Semantics(
-          sortKey: const OrdinalSortKey(0),
-          child: attention,
-        ),
-      SizedBox(height: gap),
-    ];
+        final List<Widget> body = <Widget>[
+          header,
+          if (attention != null)
+            Semantics(
+              sortKey: const OrdinalSortKey(0),
+              child: attention,
+            ),
+          SizedBox(height: gap),
+        ];
 
-    if (twoColumns) {
-      body.addAll(<Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: spaced(
-                  <Widget?>[
-                    financialHero,
-                    quickActions,
-                    kpiGrid,
-                    BackupReminderBanner(onBackupNow: onBackupNow),
-                    sales,
-                    topProducts,
-                    if (data.tanks.isNotEmpty)
-                      _LooseGoodsCards(
-                        tanks: data.tanks,
-                        tankSales: data.tankSales,
-                        onOpenProduct: onOpenProduct,
-                      ),
-                  ],
-                  gap,
+        if (twoColumns) {
+          body.addAll(<Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: spaced(
+                      <Widget?>[
+                        financialHero,
+                        quickActions,
+                        kpiGrid,
+                        BackupReminderBanner(onBackupNow: onBackupNow),
+                        sales,
+                        topProducts,
+                        if (data.tanks.isNotEmpty)
+                          _LooseGoodsCards(
+                            tanks: data.tanks,
+                            tankSales: data.tankSales,
+                            onOpenProduct: onOpenProduct,
+                          ),
+                      ],
+                      gap,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            SizedBox(width: gap),
-            Expanded(
-              flex: 2,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: spaced(
-                  <Widget?>[
-                    reorder,
-                    shift,
-                    credit,
-                  ],
-                  gap,
+                SizedBox(width: gap),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: spaced(
+                      <Widget?>[
+                        reorder,
+                        shift,
+                        credit,
+                      ],
+                      gap,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ]);
-    } else {
-      body.addAll(spaced(
-        <Widget?>[
-          financialHero,
-          quickActions,
-          kpiGrid,
-          BackupReminderBanner(onBackupNow: onBackupNow),
-          sales,
-          topProducts,
-          if (data.tanks.isNotEmpty)
-            _LooseGoodsCards(
-              tanks: data.tanks,
-              tankSales: data.tankSales,
-              onOpenProduct: onOpenProduct,
-            ),
-          reorder,
-          shift,
-          credit,
-        ],
-        gap,
-      ));
-    }
+          ]);
+        } else {
+          body.addAll(spaced(
+            <Widget?>[
+              financialHero,
+              quickActions,
+              kpiGrid,
+              BackupReminderBanner(onBackupNow: onBackupNow),
+              sales,
+              topProducts,
+              if (data.tanks.isNotEmpty)
+                _LooseGoodsCards(
+                  tanks: data.tanks,
+                  tankSales: data.tankSales,
+                  onOpenProduct: onOpenProduct,
+                ),
+              reorder,
+              shift,
+              credit,
+            ],
+            gap,
+          ));
+        }
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: AdaptivePage(
-        scrollable: true,
-        maxContentWidth: _dukaDashboardMaxWidth,
-        padding: PageGutter.of(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: body,
-        ),
-      ),
+        return RefreshIndicator(
+          onRefresh: onRefresh,
+          child: AdaptivePage(
+            scrollable: true,
+            maxContentWidth: _dukaDashboardMaxWidth,
+            padding: PageGutter.of(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: body,
+            ),
+          ),
+        );
+      },
     );
   }
 
