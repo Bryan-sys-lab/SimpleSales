@@ -1,4 +1,5 @@
 ﻿import { createHmac } from 'node:crypto';
+import { getAuthJwtSecret } from './auth_secret';
 
 const DEFAULT_OFFLINE_LEASE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -20,9 +21,7 @@ function b64urlDecode(input: string): Buffer {
 }
 
 function getSecret(): string {
-  const secret = process.env.AUTH_JWT_SECRET;
-  if (!secret || !secret.trim()) throw new Error('AUTH_JWT_SECRET must be configured');
-  return secret;
+  return getAuthJwtSecret();
 }
 
 export interface OfflineLeaseClaims {

@@ -18,6 +18,14 @@ const toMinor = (value: unknown): number => {
   return Number.isFinite(major) ? Math.round(major * 100) : 0;
 };
 
+const netProductSales = Prisma.sql`
+  CASE
+    WHEN si.taxable_amount IS NOT NULL AND si.vat_amount IS NOT NULL
+      THEN si.taxable_amount + si.vat_amount
+    ELSE si.qty * si.unit_price
+  END
+`;
+
 router.get('/sales', requireRole('admin', 'manager', 'cashier'), asyncHandler(async (req: Request, res) => {
   const from = typeof req.query.from === 'string' ? new Date(req.query.from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const to = typeof req.query.to === 'string' ? new Date(req.query.to) : new Date();
@@ -280,9 +288,9 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
     SELECT si.product_id,
            si.product_name,
            SUM(si.qty) AS units,
-           COALESCE(SUM(si.qty * si.unit_price), 0) AS net_sales,
+           COALESCE(SUM(${netProductSales}), 0) AS net_sales,
            COALESCE(SUM(CASE WHEN COALESCE(p.cost_price, 0) > 0
-                             THEN si.qty * si.unit_price ELSE 0 END), 0) AS covered_sales,
+                             THEN ${netProductSales} ELSE 0 END), 0) AS covered_sales,
            COALESCE(SUM(COALESCE(si.taxable_amount, si.qty * si.unit_price) -
                         si.qty * si.unit_cost), 0) AS gross_profit,
            COUNT(DISTINCT si.sale_id) AS transactions
@@ -291,7 +299,7 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
       LEFT JOIN products p ON p.id = si.product_id AND p.tenant_id = si.tenant_id
      WHERE ${where}
      GROUP BY si.product_id, si.product_name
-     ORDER BY SUM(si.qty * si.unit_price) DESC
+     ORDER BY SUM(${netProductSales}) DESC
      LIMIT 500
   `),
     prisma.product.findMany({
@@ -305,9 +313,9 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
     // the owner's revenue and margin coverage silently too small.
     prisma.$queryRaw<Array<{ total_revenue: number | string; covered_revenue: number | string }>>(
       Prisma.sql`
-        SELECT COALESCE(SUM(si.qty * si.unit_price), 0) AS total_revenue,
+        SELECT COALESCE(SUM(${netProductSales}), 0) AS total_revenue,
                COALESCE(SUM(CASE WHEN COALESCE(p.cost_price, 0) > 0
-                                 THEN si.qty * si.unit_price ELSE 0 END), 0)
+                                 THEN ${netProductSales} ELSE 0 END), 0)
                  AS covered_revenue
           FROM sale_items si
           JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
@@ -337,10 +345,10 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
   const [staff, payments, hourly, daily, records, companions, stockMovements] = await Promise.all([
     prisma.$queryRaw<Array<{ staff_name: string; transactions: number; net_sales: number | string }>>(Prisma.sql`
       SELECT s.staff_name, COUNT(DISTINCT s.id) AS transactions,
-             COALESCE(SUM(si.qty * si.unit_price), 0) AS net_sales
+             COALESCE(SUM(${netProductSales}), 0) AS net_sales
         FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
        WHERE ${where}
-       GROUP BY s.staff_name ORDER BY SUM(si.qty * si.unit_price) DESC
+       GROUP BY s.staff_name ORDER BY SUM(${netProductSales}) DESC
     `),
     // A product can be paid by more than one tender. Allocate each tender
     // against that sale's product-line total, so the product drill-down keeps
@@ -352,7 +360,7 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
                s.tenant_id,
                s.total AS sale_total,
                s.payment_method,
-               SUM(si.qty * si.unit_price) AS product_total
+               SUM(${netProductSales}) AS product_total
           FROM sale_items si
           JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
          WHERE ${where}
@@ -381,7 +389,7 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
       SELECT CAST(strftime('%H', s.created_at) AS INTEGER) AS hour,
              COALESCE(SUM(si.qty), 0) AS units,
              COUNT(DISTINCT s.id) AS transactions,
-             COALESCE(SUM(si.qty * si.unit_price), 0) AS net_sales
+             COALESCE(SUM(${netProductSales}), 0) AS net_sales
         FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
        WHERE ${where}
        GROUP BY strftime('%H', s.created_at)
@@ -390,7 +398,7 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
     prisma.$queryRaw<Array<{ day: string; transactions: number; net_sales: number | string; gross_profit: number | string }>>(Prisma.sql`
       SELECT strftime('%Y-%m-%d', s.created_at) AS day,
              COUNT(DISTINCT s.id) AS transactions,
-             COALESCE(SUM(si.qty * si.unit_price), 0) AS net_sales,
+             COALESCE(SUM(${netProductSales}), 0) AS net_sales,
              COALESCE(SUM(COALESCE(si.taxable_amount, si.qty * si.unit_price) -
                           si.qty * si.unit_cost), 0) AS gross_profit
         FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
@@ -401,7 +409,7 @@ router.get('/products', requireRole('admin', 'manager'), asyncHandler(async (req
     prisma.$queryRaw<Array<{ sale_id: string; created_at: Date | string; staff_name: string; payment_method: string; sale_total: number | string; product_sales: number | string }>>(Prisma.sql`
       SELECT s.id AS sale_id, s.created_at, s.staff_name, s.payment_method,
              s.total AS sale_total,
-             COALESCE(SUM(si.qty * si.unit_price), 0) AS product_sales
+             COALESCE(SUM(${netProductSales}), 0) AS product_sales
         FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.tenant_id = si.tenant_id
        WHERE ${where}
        GROUP BY s.id, s.created_at, s.staff_name, s.payment_method, s.total

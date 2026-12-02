@@ -34,8 +34,8 @@ async function fetchWithTimeout(input: string, init: RequestInit): Promise<Respo
   const timer = setTimeout(() => controller.abort(), SAFARICOM_TIMEOUT_MS);
   try {
     return await fetch(input, { ...init, signal: controller.signal });
-  } catch (error) {
-    throw new SafaricomQrError(error instanceof Error ? error.message : 'Safaricom request failed', 'network');
+  } catch {
+    throw new SafaricomQrError('Safaricom request failed', 'network');
   } finally {
     clearTimeout(timer);
   }

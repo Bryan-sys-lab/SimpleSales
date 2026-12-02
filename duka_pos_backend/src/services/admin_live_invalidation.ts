@@ -52,6 +52,7 @@ const ROUTES: Array<{ pattern: RegExp; resources: string[] }> = [
   { pattern: /^\/admin\/telemetry\/events(?:\/|$)|^\/telemetry\/events(?:\/|$)/, resources: ['telemetry', 'sessions', 'dashboard'] },
   { pattern: /^\/tenant\/commercial-(?:consent|contributions)(?:\/|$)/, resources: ['commercial-ledger', 'commercial-policy', 'commercial-quality'] },
   { pattern: /^\/tenant\/staff\/(?:authenticate|self-pin|pin-reset-requests)(?:\/|$)/, resources: ['sessions', 'audit'] },
+  { pattern: /^\/tenant\/security-events$/, resources: ['audit'] },
   { pattern: /^\/tenant\/devices\/[^/]+\/(?:revoke|lease)(?:\/|$)/, resources: ['sessions'] },
   { pattern: /^\/business-context(?:\/|$)|^\/tenant\/business-context(?:\/|$)/, resources: ['business-context', 'tenants'] },
   { pattern: /^\/profile(?:\/|$)/, resources: ['users', 'tenants'] },

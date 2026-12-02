@@ -6,7 +6,7 @@ import { parseBody, paymentQrSchema, paymentSchema } from '../lib/validation';
 import { generateDynamicQr, SafaricomQrError } from '../services/safaricom_qr';
 import { initiateStkPush, PayHeroError, payHeroCallbackUrl, payHeroSettlementContractConfirmed, queryTransactionStatus } from '../services/payhero';
 import { requireRole } from '../middleware/auth';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import { toMajorUnits, toMinorUnits, wholeShillingsFromMinor } from '../lib/money';
 
 const router = Router();
@@ -140,7 +140,7 @@ router.post('/initiate', requireRole('admin', 'manager', 'cashier'), asyncHandle
         log('error', 'payment.ambiguous_initiation_not_persisted', {
           requestId: req.requestId,
           paymentId: payment.id,
-          message: persistenceError instanceof Error ? persistenceError.message : 'unknown',
+          errorType: safeErrorType(persistenceError),
         });
       }
       return res.status(202).json({ reference, amount, status: 'REQUIRES_REVIEW', reconciliation_pending: true });
@@ -154,7 +154,7 @@ router.post('/initiate', requireRole('admin', 'manager', 'cashier'), asyncHandle
         log('error', 'payment.ambiguous_initiation_not_persisted', {
           requestId: req.requestId,
           paymentId: payment.id,
-          message: persistenceError instanceof Error ? persistenceError.message : 'unknown',
+          errorType: safeErrorType(persistenceError),
         });
       }
       return res.status(202).json({ reference, amount, status: 'REQUIRES_REVIEW', reconciliation_pending: true });
@@ -267,7 +267,7 @@ router.get('/status', requireRole('admin', 'manager', 'cashier'), asyncHandler(a
         });
       }
     } catch (error) {
-      log('warn', 'payment.status_refresh_failed', { requestId: req.requestId, paymentId: payment.id, message: error instanceof Error ? error.message : 'unknown' });
+      log('warn', 'payment.status_refresh_failed', { requestId: req.requestId, paymentId: payment.id, errorType: safeErrorType(error) });
     }
   }
   const refreshed = await prisma.payment.findUnique({ where: { id: payment.id } });

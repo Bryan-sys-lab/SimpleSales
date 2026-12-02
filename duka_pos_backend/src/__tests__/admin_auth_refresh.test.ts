@@ -6,6 +6,9 @@ import { issueAccessToken, verifyAccessToken } from '../lib/jwt';
 
 const mocks = vi.hoisted(() => ({
   adminKeyFindUnique: vi.fn(),
+  revokeAccessToken: vi.fn(),
+  isAccessTokenRevoked: vi.fn(),
+  recordAuthAuditEvent: vi.fn(),
 }));
 
 vi.mock('../lib/prisma', () => ({
@@ -15,6 +18,18 @@ vi.mock('../lib/prisma', () => ({
     },
   },
   getD1DatabaseBinding: vi.fn(),
+}));
+
+vi.mock('../lib/simple_rate_limit', () => ({
+  simpleRateLimit: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
+
+vi.mock('../lib/access_token_revocation', () => ({
+  revokeAccessToken: mocks.revokeAccessToken,
+  isAccessTokenRevoked: mocks.isAccessTokenRevoked,
+}));
+vi.mock('../lib/auth_audit', () => ({
+  recordAuthAuditEvent: mocks.recordAuthAuditEvent,
 }));
 
 process.env.AUTH_JWT_SECRET = 'test-secret-at-least-32-bytes-long-xxxxxxxx';
@@ -33,6 +48,7 @@ describe('admin session refresh', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isAccessTokenRevoked.mockResolvedValue(false);
     mocks.adminKeyFindUnique.mockResolvedValue({
       id: 'key-1',
       email: 'analyst@example.com',
@@ -63,17 +79,39 @@ describe('admin session refresh', () => {
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body).toMatchObject({
       token_type: 'Bearer',
-      expires_in: 3600,
+      expires_in: 15 * 60,
     });
     expect(response.body.access_token).not.toBe(original.token);
+    const originalClaims = verifyAccessToken(original.token)!;
+    expect(mocks.revokeAccessToken).toHaveBeenCalledWith(originalClaims.jti, originalClaims.exp);
     expect(verifyAccessToken(response.body.access_token)).toMatchObject({
       sub: 'admin:key-1',
       email: 'analyst@example.com',
       token_use: 'admin',
     });
+
   });
 
-  it('preserves an opted-in 30-day session when refreshing', async () => {
+  it('revokes the active administrator token on logout', async () => {
+    const original = issueAccessToken({
+      userId: 'admin:key-1',
+      email: 'analyst@example.com',
+      emailVerified: true,
+      tier: 'admin',
+    });
+
+    const response = await supertest(app)
+      .post('/admin/auth/logout')
+      .set('authorization', `Bearer ${original.token}`)
+      .send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('logged_out');
+    const claims = verifyAccessToken(original.token)!;
+    expect(mocks.revokeAccessToken).toHaveBeenCalledWith(claims.jti, claims.exp);
+  });
+
+  it('preserves an opted-in seven-day session when refreshing', async () => {
     const original = issueAccessToken({
       userId: 'admin:key-1',
       email: 'analyst@example.com',
@@ -88,7 +126,7 @@ describe('admin session refresh', () => {
       .send({});
 
     expect(response.status).toBe(200);
-    expect(response.body.expires_in).toBe(30 * 24 * 60 * 60);
+    expect(response.body.expires_in).toBe(7 * 24 * 60 * 60);
     expect(verifyAccessToken(response.body.access_token)).toMatchObject({
       sub: 'admin:key-1',
       remembered: true,

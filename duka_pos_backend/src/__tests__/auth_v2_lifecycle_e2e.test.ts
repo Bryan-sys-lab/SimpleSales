@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(),
   profileFindMany: vi.fn(),
   tenantSubscriptionFindUnique: vi.fn(),
+  isAccessTokenRevoked: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../lib/jwt', () => ({
@@ -19,6 +20,10 @@ vi.mock('../lib/prisma', () => ({
     profile: { findMany: mocks.profileFindMany },
     tenantSubscription: { findUnique: mocks.tenantSubscriptionFindUnique },
   },
+}));
+vi.mock('../lib/access_token_revocation', () => ({
+  isAccessTokenRevoked: mocks.isAccessTokenRevoked,
+  revokeAccessToken: vi.fn(),
 }));
 
 describe('auth v2 lifecycle e2e', () => {

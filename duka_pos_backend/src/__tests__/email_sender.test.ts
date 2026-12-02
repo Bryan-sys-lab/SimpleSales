@@ -143,4 +143,36 @@ describe("verification email branding", () => {
     expect(sent.text).toContain("does not grant free access");
     expect(sent.html).toContain("matching plan checkout");
   });
+
+  it('sends escaped security summaries without event metadata', async () => {
+    setCloudflareEmailBinding(null);
+    let sent: any;
+    const transport = createCloudflareEmailTransport({
+      accountId: 'account-1',
+      apiToken: 'token-1',
+      post: async (_url, init) => {
+        sent = JSON.parse(init.body);
+        return { status: 200, text: async () => '' };
+      },
+    });
+
+    await transport.send({
+      kind: 'security_alert',
+      to: 'dev@nerva.co.ke',
+      urgency: 'urgent',
+      periodStart: '2026-12-02T08:00:00.000Z',
+      periodEnd: '2026-12-02T08:15:00.000Z',
+      totalEvents: 1,
+      eventCounts: [{ eventType: '<admin_login_failure>', outcome: 'failure', count: 1 }],
+      hasMore: false,
+      adminUrl: 'https://admin.example.test/security',
+    });
+
+    expect(sent.to).toEqual(['dev@nerva.co.ke']);
+    expect(sent.subject).toContain('High-risk security activity');
+    expect(sent.html).toContain('&lt;admin_login_failure&gt;');
+    expect(sent.html).not.toContain('<admin_login_failure>');
+    expect(sent.text).toContain('Recorded security events: 1');
+    expect(sent.text).not.toMatch(/authorization|password|token|ip address/i);
+  });
 });

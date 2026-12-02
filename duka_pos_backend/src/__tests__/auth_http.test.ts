@@ -63,6 +63,7 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   redeemVoucherAtomically: vi.fn(),
   emailConfigured: true,
+  revokeAccessToken: vi.fn(),
   d1: {
     statements: [] as Array<{ sql: string; values: unknown[] }>,
     prepare: vi.fn(),
@@ -79,7 +80,7 @@ vi.mock('../lib/email_sender', () => ({
 }));
 vi.mock('../middleware/auth', () => ({
   authMiddleware: (req: any, _res: any, next: () => void) => {
-    req.auth = { sub: 'user-1', email: 'owner@example.com', email_verified: true, token_use: 'access' };
+    req.auth = { sub: 'user-1', email: 'owner@example.com', email_verified: true, token_use: 'access', jti: 'owner-jti', exp: 1_800_000_000 };
     req.user = { id: 'profile-1', tenantId: 'tenant-1', role: 'admin', name: 'Owner' };
     next();
   },
@@ -87,8 +88,14 @@ vi.mock('../middleware/auth', () => ({
   requireOwner: (_req: any, _res: any, next: () => void) => next(),
   requireRole: () => (_req: any, _res: any, next: () => void) => next(),
 }));
+vi.mock('../lib/simple_rate_limit', () => ({
+  simpleRateLimit: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
 vi.mock('../lib/voucher_redemption', () => ({
   redeemVoucherAtomically: mocks.redeemVoucherAtomically,
+}));
+vi.mock('../lib/access_token_revocation', () => ({
+  revokeAccessToken: mocks.revokeAccessToken,
 }));
 
 // ensure env
@@ -334,6 +341,8 @@ describe('auth http', () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
     const res = await supertest(app).post('/auth/login').send({ email: 'x@example.com', password: '123456' });
     expect(res.status).toBe(401);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers.pragma).toBe('no-cache');
   });
 
   it('keeps administrator login out of the app-auth endpoint', async () => {
@@ -382,6 +391,7 @@ describe('auth http', () => {
     });
 
     expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.voucher_redeemed).toBe(false);
     expect(res.body.access_token).toEqual(expect.any(String));
     expect(mocks.prisma.profile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
@@ -549,5 +559,17 @@ describe('auth http', () => {
     mocks.prisma.profile.updateMany.mockResolvedValue({ count: 1 });
     const res = await supertest(app).post('/auth/logout').send({});
     expect(res.status).toBe(200);
+    expect(mocks.revokeAccessToken).toHaveBeenCalledWith('owner-jti', 1_800_000_000);
+  });
+
+  it('rejects malformed logout options before changing session state', async () => {
+    const res = await supertest(app)
+      .post('/auth/logout')
+      .send({ all: 'false' });
+
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.profile.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.authSession.updateMany).not.toHaveBeenCalled();
+    expect(mocks.revokeAccessToken).not.toHaveBeenCalled();
   });
 });

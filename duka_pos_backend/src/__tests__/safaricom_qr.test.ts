@@ -57,4 +57,21 @@ describe('Safaricom Dynamic QR boundary', () => {
       creditPartyIdentifier: '123456',
     })).rejects.toMatchObject({ kind: 'misconfigured' } satisfies Partial<SafaricomQrError>);
   });
+
+  it('does not expose transport exception details to the client', async () => {
+    process.env.SAFARICOM_CONSUMER_KEY = 'consumer-key';
+    process.env.SAFARICOM_CONSUMER_SECRET = 'consumer-secret';
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Bearer token=secret-value')));
+
+    await expect(generateDynamicQr({
+      merchantName: 'Nerva Shop',
+      reference: 'DUKA-12345678-1234-1234-1234-123456789abc',
+      amount: 100,
+      transactionCode: 'PB',
+      creditPartyIdentifier: '123456',
+    })).rejects.toMatchObject({
+      message: 'Safaricom request failed',
+      kind: 'network',
+    });
+  });
 });

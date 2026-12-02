@@ -10,7 +10,7 @@ import {
   isR2Configured,
   type ProfileImageStorage,
 } from '../lib/r2';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import { prisma } from '../lib/prisma';
 import { parseBody } from '../lib/validation';
 import { systemAdminMiddleware } from '../middleware/auth';
@@ -226,7 +226,7 @@ router.post('/photo/confirm', asyncHandler(async (req, res) => {
       } catch (error) {
         log('warn', 'admin.profile.invalid_photo_cleanup_failed', {
           adminId: subject,
-          message: error instanceof Error ? error.message : String(error),
+          errorType: safeErrorType(error),
         });
       }
     }
@@ -244,7 +244,7 @@ router.post('/photo/confirm', asyncHandler(async (req, res) => {
     } catch (error) {
       log('warn', 'admin.profile.old_photo_cleanup_failed', {
         adminId: subject,
-        message: error instanceof Error ? error.message : String(error),
+        errorType: safeErrorType(error),
       });
     }
   }

@@ -32,9 +32,8 @@ import membershipRoutes from './routes/membership';
 import paymentRoutes from './routes/payment';
 import productRoutes from './routes/product';
 import { handlePayheroCallback } from './routes/payhero-callback';
-import { requestContext, log } from './lib/observability';
+import { requestContext, log, safeErrorType } from './lib/observability';
 import { simpleRateLimit } from './lib/simple_rate_limit';
-import { prisma } from './lib/prisma';
 import reportRoutes from './routes/report';
 import systemRoutes from './routes/system';
 import authRoutes from './routes/auth';
@@ -60,11 +59,14 @@ import commercialConsentRoutes from './routes/commercial_consent';
 import commercialContributionsRoutes from './routes/commercial_contributions';
 import partnerRoutes from './routes/partner';
 import saleEvidenceRoutes from './routes/sale_evidence';
+import { prisma } from './lib/prisma';
 import { verifyAccessToken } from './lib/jwt';
 import { addLiveClient, broadcastAll, broadcastTenantChange, removeLiveClient } from './services/live_broker';
 import { addAdminLiveClient, broadcastAdmin, removeAdminLiveClient } from './services/admin_live_broker';
 import { consumeAdminWebSocketTicket } from './services/admin_ws_tickets';
 import { adminLiveInvalidationFor } from './services/admin_live_invalidation';
+import { hasActiveTenantMembership } from './services/live_auth';
+import { isAccessTokenRevoked } from './lib/access_token_revocation';
 
 if (typeof module !== 'undefined') { dotenv.config(); }
 
@@ -342,7 +344,7 @@ if (isNode) {
           type: 'admin_data_changed',
           ...invalidation,
           at: new Date().toISOString(),
-        }).catch((error) => console.error('admin data invalidation publish failed', error));
+        }).catch((error) => console.error('admin data invalidation publish failed', { errorType: safeErrorType(error) }));
       });
     }
     next();
@@ -424,21 +426,36 @@ if (isNode && typeof require !== 'undefined' && typeof module !== 'undefined' &&
   const server = app.listen(PORT, () =>
     log('info', 'server.started', { port: PORT, environment: process.env.NODE_ENV ?? 'development' }),
   );
-  const wss = new WebSocketServer({ server, path: '/api/live' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/api/live',
+    maxPayload: 4096,
+    verifyClient: ({ origin }, callback) => {
+      callback(!origin || allowedOrigins.includes(origin), 403, 'Invalid origin');
+    },
+  });
   wss.on('connection', async (ws, request) => {
     const token = request.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
     const tenantId = request.headers['x-tenant-id'];
     const claims = token ? verifyAccessToken(token) : null;
-    if (!claims || typeof tenantId !== 'string' || tenantId.trim() === '') {
+    if (!claims || claims.token_use === 'admin' || typeof tenantId !== 'string' || tenantId.trim() === '' || tenantId.length > 128) {
       ws.close(1008, 'Authentication required');
       return;
     }
-    const profile = await prisma.profile.findFirst({
-      where: { userId: claims.sub, tenantId, active: true, deletedAt: null },
-      select: { id: true },
-    }).catch(() => null);
-    if (!profile) {
-      ws.close(1008, 'Tenant access denied');
+    try {
+      if (await isAccessTokenRevoked(claims.jti)) {
+        ws.close(1008, 'Authentication required');
+        return;
+      }
+      if (!(await hasActiveTenantMembership(claims.sub, tenantId))) {
+        ws.close(1008, 'Tenant access denied');
+        return;
+      }
+    } catch (error) {
+      log('error', 'live.tenant_authorization_failed', {
+        errorType: safeErrorType(error),
+      });
+      ws.close(1011, 'Live authorization is unavailable');
       return;
     }
     const client = { socket: ws, tenantId };
@@ -462,31 +479,52 @@ if (isNode && typeof require !== 'undefined' && typeof module !== 'undefined' &&
     ws.send(JSON.stringify({ type: 'connected', at: new Date().toISOString() }));
   });
 
-  const adminWss = new WebSocketServer({ server, path: '/api/admin/live' });
-  adminWss.on('connection', async (ws, request) => {
-    const requestUrl = new URL(request.url ?? '/', 'http://localhost');
-    const ticket = requestUrl.searchParams.get('ticket') ?? '';
-    const expectedOrigin = process.env.ADMIN_APP_ORIGIN;
-    const origin = request.headers.origin;
-    const access = consumeAdminWebSocketTicket(ticket);
-    if ((expectedOrigin && origin !== expectedOrigin) || !access) {
-      ws.close(1008, 'System administrator access required');
-      return;
-    }
-    const client = { socket: ws, ...access };
-    addAdminLiveClient(client);
-    ws.once('close', () => removeAdminLiveClient(client));
+  const expectedAdminOrigin = process.env.ADMIN_APP_ORIGIN;
+  const adminWss = new WebSocketServer({
+    server,
+    path: '/api/admin/live',
+    maxPayload: 4096,
+    verifyClient: ({ origin }, callback) => {
+      callback(Boolean(expectedAdminOrigin && origin === expectedAdminOrigin), 403, 'Invalid origin');
+    },
+  });
+  adminWss.on('connection', (ws) => {
+    let client: { socket: typeof ws; isSuperAdmin: boolean; permissions: string[] } | null = null;
+    const authTimeout = setTimeout(() => {
+      if (!client && ws.readyState === ws.OPEN) ws.close(1008, 'Authentication required');
+    }, 5000);
+    ws.once('close', () => {
+      clearTimeout(authTimeout);
+      if (client) removeAdminLiveClient(client);
+    });
     ws.on('message', (raw) => {
       try {
-        const message = JSON.parse(raw.toString()) as { type?: unknown };
+        const message = JSON.parse(raw.toString()) as { type?: unknown; ticket?: unknown };
+        if (!client) {
+          if (message.type !== 'authenticate' || typeof message.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.ticket)) {
+            ws.close(1008, 'Authentication required');
+            return;
+          }
+          const access = consumeAdminWebSocketTicket(message.ticket);
+          if (!access) {
+            ws.close(1008, 'Invalid or expired ticket');
+            return;
+          }
+          client = { socket: ws, ...access };
+          clearTimeout(authTimeout);
+          addAdminLiveClient(client);
+          ws.send(JSON.stringify({ type: 'connected', at: new Date().toISOString() }));
+          return;
+        }
         if (message.type === 'read' && ws.readyState === ws.OPEN) {
           ws.send(JSON.stringify({ type: 'snapshot', reasons: [], at: new Date().toISOString() }));
+        } else if (message.type === 'ping' && ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'pong' }));
         }
       } catch {
-        // ignore
+        if (!client) ws.close(1008, 'Invalid authentication message');
       }
     });
-    ws.send(JSON.stringify({ type: 'connected', at: new Date().toISOString() }));
   });
 
   setMpesaPaymentNotifier(() => {
@@ -501,15 +539,11 @@ if (isNode && typeof require !== 'undefined' && typeof module !== 'undefined' &&
   // Reap rows that crossed the 24-hour boundary while this container was
   // asleep or scaled to zero before starting the recurring sweep.
   void expireOldUnclaimed().catch((error) =>
-    log('warn', 'mpesa.expiry_failed', {
-      message: error instanceof Error ? error.message : 'unknown',
-    }),
+    log('warn', 'mpesa.expiry_failed', { errorType: safeErrorType(error) }),
   );
   const mpesaExpiryTimer = setInterval(() => {
     void expireOldUnclaimed().catch((error) =>
-      log('warn', 'mpesa.expiry_failed', {
-        message: error instanceof Error ? error.message : 'unknown',
-      }),
+      log('warn', 'mpesa.expiry_failed', { errorType: safeErrorType(error) }),
     );
   }, 24 * 60 * 60 * 1000);
   const shutdown = (signal: string) => {
@@ -521,11 +555,11 @@ if (isNode && typeof require !== 'undefined' && typeof module !== 'undefined' &&
   };
   process.once('SIGTERM', () => shutdown('SIGTERM'));
   process.once('SIGINT', () => shutdown('SIGINT'));
-  process.on('unhandledRejection', (reason: any) =>
-    log('error', 'process.unhandled_rejection', { message: reason instanceof Error ? reason.message : 'unknown' }),
+  process.on('unhandledRejection', (reason: unknown) =>
+    log('error', 'process.unhandled_rejection', { errorType: safeErrorType(reason) }),
   );
   process.on('uncaughtException', (error: Error) => {
-    log('error', 'process.uncaught_exception', { message: error.message, stack: error.stack });
+    log('error', 'process.uncaught_exception', { errorType: safeErrorType(error) });
     shutdown('uncaughtException');
   });
 }

@@ -1343,6 +1343,17 @@ model SystemSettings {
   @@map("system_settings")
 }
 
+model SecurityAlertDeliveryState {
+  stream          String  @id
+  cursorCreatedAt String  @map("cursor_created_at")
+  cursorEventId   String  @default("") @map("cursor_event_id")
+  lastSentAt      String? @map("last_sent_at")
+  leaseUntil      String? @map("lease_until")
+  leaseToken      String? @map("lease_token")
+
+  @@map("security_alert_delivery_state")
+}
+
 /// Support ticket or feature request pushed from a till phone.
 model SupportTicket {
   id       String @id @default(cuid())

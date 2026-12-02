@@ -24,6 +24,7 @@ import {
   payHeroConfigurationStatus,
   queryTransactionStatus,
   registerPaymentChannel,
+  verifyPayHeroAccount,
 } from '../services/payhero';
 import { payheroReferenceFromCallback } from '../routes/payhero-callback';
 
@@ -94,6 +95,15 @@ describe('PayHero integration', () => {
     })).rejects.toThrow('Central-account merchant settlement has not been confirmed');
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not expose transport exception details from the provider', async () => {
+    configurePayHero();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Authorization: Bearer secret-value')));
+
+    await expect(verifyPayHeroAccount()).rejects.toMatchObject({
+      message: 'PayHero request failed',
+    });
   });
 
   it('reuses an exact active channel after verifying the configured PayHero account', async () => {

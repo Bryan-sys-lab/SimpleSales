@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client';
 import { asyncHandler, HttpError, requireUser } from '../lib/http';
 import { parseBody } from '../lib/validation';
-import { provisionSchema, settingsSchema, staffSyncSchema, deletionSchema, staffAuthenticateSchema, staffSelfPinSchema, staffPinResetRequestSchema, staffPinResetApproveSchema, mpesaChannelSchema, taxEntitySchema, vatReturnStatusSchema, subscriptionPaymentSchema } from '../lib/validation';
+import { provisionSchema, settingsSchema, staffSyncSchema, deletionSchema, staffAuthenticateSchema, staffSelfPinSchema, staffPinResetRequestSchema, staffPinResetApproveSchema, mpesaChannelSchema, taxEntitySchema, vatReturnStatusSchema, subscriptionPaymentSchema, clientSecurityEventsSchema } from '../lib/validation';
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { authMiddleware } from '../middleware/auth';
 import { simpleRateLimit } from '../lib/simple_rate_limit';
@@ -22,6 +22,7 @@ import {
   verifyStaffPinHash as verifyStaffPinHashV2,
 } from '../lib/auth_v2_crypto';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
+import { safeErrorType } from '../lib/observability';
 import { issueOfflineLease } from '../lib/auth_device_lease';
 import { registerPaymentChannel, initiateStkPush, queryTransactionStatus, PayHeroError, payHeroCallbackUrl, payHeroSettlementContractConfirmed } from '../services/payhero';
 import { wholeShillingsFromMinor } from '../lib/money';
@@ -178,6 +179,26 @@ const staffAuthLimiter = simpleRateLimit('tenant:staff-auth', {
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   keyGenerator: staffAuthKey,
+  sharedStore: true,
+});
+const staffAuthIpLimiter = simpleRateLimit('tenant:staff-auth-ip', {
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    `${req.header('x-tenant-id')?.trim() || req.user?.tenantId || 'unknown'}:${req.get('cf-connecting-ip')?.trim() || req.ip || 'unknown'}`,
+  sharedStore: true,
+});
+
+const clientSecurityEventsLimiter = simpleRateLimit('tenant:client-security-events', {
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    `${req.user?.tenantId ?? 'unknown'}:${req.get('cf-connecting-ip')?.trim() || req.ip || 'unknown'}`,
+  sharedStore: true,
 });
 
 async function verifyStaffPin(pin: string, stored: string | null): Promise<boolean> {
@@ -312,6 +333,51 @@ async function saveTaxReturnStatus(params: {
 // (authMiddleware is applied in index.ts at the /api level; we apply role
 // checks inline here.)
 router.use(authMiddleware);
+
+router.post('/security-events', clientSecurityEventsLimiter, asyncHandler(async (req, res) => {
+  const user = requireUser(req);
+  const { deviceId, events } = parseBody(clientSecurityEventsSchema, req.body);
+  if (
+    req.auth?.token_use === 'staff' &&
+    (typeof req.auth.deviceId !== 'string' || req.auth.deviceId !== deviceId)
+  ) {
+    return res.status(403).json({ error: 'Device does not match the staff session', code: 'DEVICE_MISMATCH' });
+  }
+
+  const eventTypes = {
+    staff_login_succeeded: 'client_reported_staff_login_succeeded',
+    staff_login_denied: 'client_reported_staff_login_denied',
+    staff_login_locked: 'client_reported_staff_login_locked',
+  } as const;
+  const receivedAt = new Date().toISOString();
+  const db = getD1DatabaseBinding();
+  const statements = events.map((event) => {
+    const id = createHash('sha256')
+      .update(`client-security-event\0${user.tenantId}\0${deviceId}\0${event.clientEventId}`)
+      .digest('hex');
+    const metadata = JSON.stringify({
+      source: 'client_reported',
+      reportedAt: event.occurredAt,
+    });
+    return db.prepare(`
+      INSERT OR IGNORE INTO auth_audit_events (
+        id, tenant_id, profile_id, user_id, device_id, event_type, outcome,
+        reason, ip, user_agent, metadata, created_at
+      ) VALUES (?, ?, NULL, NULL, NULL, ?, ?, 'client_reported', NULL, NULL, ?, ?)
+    `).bind(
+      id,
+      user.tenantId,
+      eventTypes[event.eventType],
+      event.eventType === 'staff_login_succeeded' ? 'success' : 'denied',
+      metadata,
+      receivedAt,
+    );
+  });
+  await db.batch(statements);
+  return res.status(201).json({
+    acceptedClientEventIds: events.map((event) => event.clientEventId),
+  });
+}));
 
 router.get('/subscription', asyncHandler(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Tenant selection required' });
@@ -1928,6 +1994,7 @@ router.delete(
 
 router.post(
   '/staff/authenticate',
+  staffAuthIpLimiter,
   staffAuthLimiter,
   asyncHandler(async (req, res) => {
     const requestId = (req as any).requestId ?? req.header('x-request-id') ?? null;
@@ -1935,12 +2002,7 @@ router.post(
     const authTenantId = req.user?.tenantId ?? null;
     console.info('[staff-auth] request received', {
       requestId,
-      path: req.originalUrl,
       method: req.method,
-      hasAuthUser: Boolean(req.user),
-      authTenantId,
-      headerTenantId,
-      ip: req.ip,
     });
 
     try {
@@ -1950,11 +2012,7 @@ router.post(
       const pin = typeof parsed.pin === 'string' ? parsed.pin.trim() : '';
       console.info('[staff-auth] parsed request', {
         requestId,
-        headerTenantId,
-        authTenantId,
-        rawUsernameLength: rawUsername.length,
-        normalizedUsername: username,
-        pinLength: pin.length,
+        stage: 'validated',
       });
 
       // On a fresh till there is no bearer token yet. The shop was selected in
@@ -1964,9 +2022,6 @@ router.post(
       if (!tenantId || tenantId.trim().length === 0) {
         console.warn('[staff-auth] rejected: missing tenant/shop selection', {
           requestId,
-          headerTenantId,
-          authTenantId,
-          normalizedUsername: username,
           status: 400,
           code: 'SHOP_SELECTION_REQUIRED',
         });
@@ -1977,12 +2032,8 @@ router.post(
       if (!entitlement.allowed) {
         console.warn('[staff-auth] rejected: entitlement/subscription required', {
           requestId,
-          tenantId,
-          normalizedUsername: username,
           status: 402,
           code: 'SUBSCRIPTION_REQUIRED',
-          entitlementState: (entitlement as any)?.state ?? null,
-          entitlementReason: (entitlement as any)?.reason ?? null,
         });
         return res.status(402).json({
           error: 'An active subscription or voucher is required',
@@ -2023,21 +2074,14 @@ router.post(
 
       console.info('[staff-auth] profile lookup result', {
         requestId,
-        tenantId,
-        normalizedUsername: username,
         found: Boolean(profile),
-        profileId: profile?.id ?? null,
-        localId: profile?.local_id ?? null,
         role: profile?.role ?? null,
-        active: profile?.active ?? null,
         hasPinHash: profile ? Boolean(profile.pin_hash) : null,
       });
 
       if (!profile) {
         console.warn('[staff-auth] rejected: staff not found or inactive', {
           requestId,
-          tenantId,
-          normalizedUsername: username,
           status: 401,
           code: 'STAFF_NOT_FOUND_OR_INACTIVE',
         });
@@ -2071,10 +2115,6 @@ router.post(
       const pinValid = await verifyStaffPin(pin, profile.pin_hash);
       console.info('[staff-auth] pin verification result', {
         requestId,
-        tenantId,
-        normalizedUsername: username,
-        profileId: profile.id,
-        role: profile.role,
         pinValid,
       });
       if (!pinValid) {
@@ -2100,10 +2140,6 @@ router.post(
         });
         console.warn('[staff-auth] rejected: invalid staff credentials', {
           requestId,
-          tenantId,
-          normalizedUsername: username,
-          profileId: profile.id,
-          role: profile.role,
           status: lockout ? 423 : 401,
           code: lockout ? 'STAFF_PIN_LOCKED' : 'INVALID_STAFF_CREDENTIALS',
           failedAttempts,
@@ -2186,6 +2222,18 @@ router.post(
             credentialVersion,
           },
         });
+        if (!existingDevice) {
+          await recordAuthAuditEvent({
+            tenantId,
+            actorType: 'staff',
+            actorId: profile.id,
+            action: 'device.enroll',
+            outcome: 'success',
+            ip: req.ip,
+            userAgent: req.get('user-agent'),
+            metadata: { deviceId },
+          });
+        }
         offlineLease = { token: lease.token, expires_at: lease.expiresAt };
       }
 
@@ -2243,27 +2291,14 @@ router.post(
       });
       console.info('[staff-auth] authentication succeeded', {
         requestId,
-        tenantId,
-        normalizedUsername: username,
-        profileId: profile.id,
-        localId: profile.local_id ?? null,
         role: profile.role,
-        shopName: profile.shop_name,
         status: 200,
       });
       return res.json(response);
     } catch (error) {
-      const err = error as any;
       console.error('[staff-auth] unhandled error', {
         requestId,
-        headerTenantId,
-        authTenantId,
-        path: req.originalUrl,
-        name: err?.name ?? null,
-        message: err?.message ?? String(error),
-        status: err?.status ?? err?.statusCode ?? null,
-        code: err?.code ?? null,
-        stack: err?.stack ?? null,
+        errorType: safeErrorType(error),
       });
       throw error;
     }

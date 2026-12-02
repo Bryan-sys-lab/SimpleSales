@@ -3,7 +3,7 @@ import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { activateSubscriptionPaymentAtomically } from '../lib/subscription_settlement';
 import { billingIntervalForMonths } from '../lib/subscription_pricing';
 import { payHeroSettlementContractConfirmed, queryTransactionStatus } from '../services/payhero';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import { toMajorUnits, toMinorUnits, wholeShillingsFromMinor } from '../lib/money';
 
 export function payheroReferenceFromCallback(body: unknown): string | undefined {
@@ -192,7 +192,7 @@ export const handlePayheroCallback = async (req: Request, res: Response) => {
 
     res.json({ received: true });
   } catch (error) {
-    log('error', 'payment.webhook_failed', { requestId: req.requestId, message: error instanceof Error ? error.message : 'unknown' });
+    log('error', 'payment.webhook_failed', { requestId: req.requestId, errorType: safeErrorType(error) });
     res.status(500).json({ error: 'Webhook processing failed', requestId: req.requestId });
   }
 };

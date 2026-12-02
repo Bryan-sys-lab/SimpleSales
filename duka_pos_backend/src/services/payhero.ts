@@ -62,10 +62,8 @@ async function fetchWithTimeout(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(input, { ...init, signal: controller.signal });
-  } catch (error) {
-    throw new PayHeroError(
-      error instanceof Error ? error.message : 'PayHero request failed',
-    );
+  } catch {
+    throw new PayHeroError('PayHero request failed');
   } finally {
     clearTimeout(timer);
   }

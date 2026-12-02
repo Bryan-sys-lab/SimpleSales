@@ -11,6 +11,7 @@ import {
   authVerifyCodeSchema,
   authVerifySchema,
   authLoginSchema,
+  authLogoutSchema,
   authRefreshSchema,
   authForgotPasswordSchema,
   authResetPasswordSchema,
@@ -20,7 +21,8 @@ import {
   voucherRedeemSchema,
   parseBody,
 } from '../lib/validation';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
+import { revokeAccessToken } from '../lib/access_token_revocation';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
 import {
   CODE_REQUEST_WINDOW_MINUTES,
@@ -43,8 +45,13 @@ import { hashVoucher, tenantEntitlement } from '../lib/entitlements';
 import { redeemVoucherAtomically } from '../lib/voucher_redemption';
 
 const router = Router();
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
 
-const REFRESH_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GRACE_WINDOW_MS = 10 * 1000;
 
 function verificationSecret(): string {
@@ -62,14 +69,29 @@ function notConfigured(res: Response, requestId?: string) {
 function addressKey(req: Request): string {
   const body = req.body as { email?: unknown };
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-  return `${req.ip ?? 'unknown'}:${email}`;
+  const address = req.get('cf-connecting-ip')?.trim() || req.ip || 'unknown';
+  return `${address}:${email}`;
 }
 
-const linkLimiter = simpleRateLimit('auth:link', { windowMs: CODE_REQUEST_WINDOW_MINUTES * 60_000, limit: MAX_CODES_PER_WINDOW, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey });
-const verifyLimiter = simpleRateLimit('auth:verify', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey });
-const loginLimiter = simpleRateLimit('auth:login', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey });
-const refreshLimiter = simpleRateLimit('auth:refresh', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey });
-const pinResetLimiter = simpleRateLimit('auth:pin-reset', { windowMs: CODE_REQUEST_WINDOW_MINUTES * 60_000, limit: MAX_CODES_PER_WINDOW, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey });
+const credentialIpLimiter = simpleRateLimit('auth:credential-ip', {
+  windowMs: 10 * 60_000,
+  limit: 100,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  sharedStore: true,
+});
+const emailActionIpLimiter = simpleRateLimit('auth:email-action-ip', {
+  windowMs: 60 * 60_000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  sharedStore: true,
+});
+const linkLimiter = simpleRateLimit('auth:link', { windowMs: CODE_REQUEST_WINDOW_MINUTES * 60_000, limit: MAX_CODES_PER_WINDOW, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey, sharedStore: true });
+const verifyLimiter = simpleRateLimit('auth:verify', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey, sharedStore: true });
+const loginLimiter = simpleRateLimit('auth:login', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey, sharedStore: true });
+const refreshLimiter = simpleRateLimit('auth:refresh', { windowMs: 10 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey, sharedStore: true });
+const pinResetLimiter = simpleRateLimit('auth:pin-reset', { windowMs: CODE_REQUEST_WINDOW_MINUTES * 60_000, limit: MAX_CODES_PER_WINDOW, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: addressKey, sharedStore: true });
 
 function buildMailer() {
   return createCloudflareEmailTransport({
@@ -229,7 +251,7 @@ async function ensureOwnerProfile(input: { userId: string; email: string; shopNa
       data: { tenantId: tenant.id, status: 'pending' },
     });
   } catch (error) {
-    console.error('tenant_subscription_create_failed', error);
+    console.error('tenant_subscription_create_failed', { errorType: safeErrorType(error) });
   }
   return { tenantId: tenant.id, shopName: tenant.shopName, profileId: profile.id, created: true };
 }
@@ -303,7 +325,7 @@ async function rotateRefreshToken(
 }
 
 // POST /auth/link
-router.post('/link', linkLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/link', emailActionIpLimiter, linkLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email, password, shopName } = parseBody(authLinkSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
@@ -373,7 +395,7 @@ router.post('/link', linkLimiter, asyncHandler(async (req: Request, res: Respons
 // POST /auth/verify-code
 // Confirms the email code before showing the voucher paywall. It deliberately
 // leaves the challenge unused; /verify rechecks it when the voucher is submitted.
-router.post('/verify-code', verifyLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/verify-code', credentialIpLimiter, verifyLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email, password, code } = parseBody(authVerifyCodeSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
@@ -386,7 +408,7 @@ router.post('/verify-code', verifyLimiter, asyncHandler(async (req: Request, res
 }));
 
 // POST /auth/verify
-router.post('/verify', verifyLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/verify', credentialIpLimiter, verifyLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email, password, code, voucherCode, claimVoucher, shopName, ownerName } = parseBody(authVerifySchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
@@ -496,7 +518,7 @@ router.post('/verify', verifyLimiter, asyncHandler(async (req: Request, res: Res
 }));
 
 // POST /auth/login
-router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/login', credentialIpLimiter, loginLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email, password } = parseBody(authLoginSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
@@ -828,8 +850,12 @@ router.post('/change-password', authMiddleware, asyncHandler(async (req: Request
 router.post('/logout', authMiddleware, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const userId = req.auth?.sub;
-  const { refreshToken, all } = req.body ?? {};
+  const { refreshToken, all } = parseBody(authLogoutSchema, req.body ?? {});
   if (!userId) return res.status(401).json({ error: 'Unauthorized', requestId });
+  if (typeof req.auth?.jti !== 'string' || typeof req.auth.exp !== 'number') {
+    return res.status(401).json({ error: 'Unauthorized', requestId });
+  }
+  await revokeAccessToken(req.auth.jti, req.auth.exp);
 
   if (all) {
     await prisma.profile.updateMany({ where: { userId }, data: { refreshTokenHash: null, refreshTokenPreviousHash: null } });
@@ -959,7 +985,7 @@ router.get('/me', authMiddleware, asyncHandler(async (req: Request, res: Respons
 
 
 // POST /auth/pin-reset/request
-router.post('/pin-reset/request', pinResetLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/pin-reset/request', emailActionIpLimiter, pinResetLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email } = parseBody(pinResetRequestSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);
@@ -1011,7 +1037,7 @@ router.post('/pin-reset/request', pinResetLimiter, asyncHandler(async (req: Requ
 }));
 
 // POST /auth/pin-reset/confirm
-router.post('/pin-reset/confirm', loginLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/pin-reset/confirm', credentialIpLimiter, loginLimiter, asyncHandler(async (req: Request, res: Response) => {
   const requestId = req.requestId;
   const { email, challengeId, code, newPin } = parseBody(pinResetConfirmSchema, req.body);
   if (!isConfigured()) return notConfigured(res, requestId);

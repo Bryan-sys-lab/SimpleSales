@@ -34,7 +34,27 @@ export type AdminKeyEmail = {
   email: string;
 };
 
-export type EmailMessage = VerificationEmail | AccessVoucherEmail | AdminKeyEmail;
+export type SecurityAlertEmail = {
+  kind: 'security_alert';
+  to: string;
+  urgency: 'urgent' | 'digest';
+  periodStart: string;
+  periodEnd: string;
+  totalEvents: number;
+  eventCounts: Array<{
+    eventType: string;
+    outcome: string;
+    count: number;
+  }>;
+  hasMore: boolean;
+  adminUrl?: string;
+};
+
+export type EmailMessage =
+  | VerificationEmail
+  | AccessVoucherEmail
+  | AdminKeyEmail
+  | SecurityAlertEmail;
 
 export type EmailTransport = (message: EmailMessage) => Promise<void>;
 
@@ -230,6 +250,59 @@ export function createCloudflareEmailTransport(
             contentId: NERVA_LOGO_CONTENT_ID,
           },
         ],
+      };
+    }
+
+    if (message.kind === 'security_alert') {
+      const title = message.urgency === 'urgent'
+        ? 'High-risk security activity detected'
+        : 'Security activity digest';
+      const eventLines = message.eventCounts.map(({ eventType, outcome, count }) =>
+        `${eventType} (${outcome}): ${count}`,
+      );
+      const text = [
+        appName,
+        '',
+        title,
+        '',
+        `Period: ${message.periodStart} to ${message.periodEnd}`,
+        `Recorded security events: ${message.totalEvents}`,
+        '',
+        ...eventLines,
+        ...(message.hasMore ? ['', 'More events are queued for a later notification.'] : []),
+        ...(message.adminUrl ? ['', `Review activity: ${message.adminUrl}`] : []),
+        '',
+        'This notification contains event summaries only. It does not include account credentials, network addresses, or device identifiers.',
+      ].join('\n');
+      const rows = message.eventCounts.map(({ eventType, outcome, count }) =>
+        `<tr><td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;">${escapeHtml(eventType)}</td><td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;">${escapeHtml(outcome)}</td><td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;text-align:right;">${count}</td></tr>`,
+      ).join('');
+      const reviewLink = message.adminUrl
+        ? `<p style="font-size:14px;line-height:1.6;"><a href="${escapeHtml(message.adminUrl)}">Review security activity in the admin app</a></p>`
+        : '';
+      const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px;background:#f3f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1b1d21;">
+  <main style="max-width:680px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:28px;">
+    <h1 style="font-size:22px;line-height:1.3;margin:0 0 12px;">${escapeHtml(title)}</h1>
+    <p style="font-size:14px;line-height:1.6;color:#4b5563;">${escapeHtml(appName)} recorded ${message.totalEvents} security events from ${escapeHtml(message.periodStart)} to ${escapeHtml(message.periodEnd)}.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
+      <thead><tr><th style="padding:8px 12px;border-bottom:2px solid #d1d5db;">Event</th><th style="padding:8px 12px;border-bottom:2px solid #d1d5db;">Outcome</th><th style="padding:8px 12px;border-bottom:2px solid #d1d5db;text-align:right;">Count</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${message.hasMore ? '<p style="font-size:13px;color:#7c2d12;">More events are queued for a later notification.</p>' : ''}
+    ${reviewLink}
+    <p style="font-size:12px;line-height:1.5;color:#6b7280;">This notification contains event summaries only. It does not include account credentials, network addresses, or device identifiers.</p>
+  </main>
+</body>
+</html>`.trim();
+      return {
+        to: [message.to],
+        from,
+        subject: `${appName} security: ${title}`,
+        text,
+        html,
       };
     }
 

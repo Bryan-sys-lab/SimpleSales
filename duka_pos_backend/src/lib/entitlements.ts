@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from './prisma';
 import { billingIntervalMonths, effectiveSubscriptionDiscountPercent } from './subscription_pricing';
+import { getAuthJwtSecret } from './auth_secret';
 
 export type Entitlement = {
   allowed: boolean;
@@ -14,10 +15,8 @@ export type Entitlement = {
   discountVoucherDurationMonths?: number;
 };
 
-const secret = () => process.env.AUTH_JWT_SECRET ?? 'development-entitlement-secret';
-
 export function hashVoucher(code: string): string {
-  return createHash('sha256').update(`${secret()}:${code.trim().toUpperCase()}`).digest('hex');
+  return createHash('sha256').update(`${getAuthJwtSecret()}:${code.trim().toUpperCase()}`).digest('hex');
 }
 
 export function generateVoucher(): { code: string; hash: string; prefix: string } {

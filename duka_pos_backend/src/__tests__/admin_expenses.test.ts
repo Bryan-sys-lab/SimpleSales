@@ -5,6 +5,8 @@ import { errorHandler } from '../lib/http';
 
 const mocks = vi.hoisted(() => ({
   prisma: {
+    $queryRaw: vi.fn(),
+    sale: { findMany: vi.fn(), aggregate: vi.fn() },
     syncRecord: { findMany: vi.fn() },
     creditLedger: { findMany: vi.fn() },
     costPool: { findMany: vi.fn() },
@@ -73,6 +75,29 @@ describe('admin expense listing', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('nets refunds and credit notes from the admin sales summary', async () => {
+    mocks.prisma.sale.findMany.mockResolvedValue([]);
+    mocks.prisma.sale.aggregate.mockResolvedValue({
+      _sum: { total: 150, profit: 50 },
+      _count: { _all: 1 },
+    });
+    mocks.prisma.$queryRaw.mockResolvedValue([
+      { total_minor: 5000, profit_minor: 1000 },
+    ]);
+
+    const response = await supertest(app).get(
+      '/admin/sales?from=2026-10-01T00:00:00.000Z&to=2026-10-31T23:59:59.999Z',
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.summary).toEqual({
+      total: 100,
+      profit: 40,
+      transactions: 1,
+    });
+    expect(mocks.prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it('includes shop expenses and identifies platform expenses separately', async () => {
@@ -751,6 +776,34 @@ describe('admin expense listing', () => {
     expect(response.body.deviceAuthorizations[0]).not.toHaveProperty('label');
   });
 
+  it('labels client-reported sign-in events and exposes only their reported time', async () => {
+    mocks.prisma.authAuditEvent.findMany.mockResolvedValue([{
+      id: 'client-event-1',
+      tenantId: 'shop-1',
+      eventType: 'client_reported_staff_login_denied',
+      outcome: 'denied',
+      createdAt: new Date('2026-11-28T12:05:00.000Z'),
+      metadata: {
+        source: 'client_reported',
+        reportedAt: '2026-11-28T12:00:00.000Z',
+        username: 'must-not-be-returned',
+      },
+    }]);
+    mocks.prisma.deviceAuthorization.findMany.mockResolvedValue([]);
+
+    const response = await supertest(app).get('/admin/security-records');
+
+    expect(response.status).toBe(200);
+    expect(response.body.authEvents[0]).toMatchObject({
+      id: 'client-event-1',
+      source: 'client_reported',
+      reportedAt: '2026-11-28T12:00:00.000Z',
+    });
+    expect(response.body.authEvents[0]).not.toHaveProperty('metadata');
+    expect(JSON.stringify(response.body.authEvents[0]))
+      .not.toContain('must-not-be-returned');
+  });
+
   it('shows backup, receipt-link, and deletion metadata without opaque payloads or subject identities', async () => {
     mocks.prisma.cloudBackup.findMany.mockResolvedValue([{
       id: 'backup-1',
@@ -766,7 +819,7 @@ describe('admin expense listing', () => {
       id: 'link-1',
       tenantId: 'shop-1',
       createdAt: new Date('2026-11-28T12:00:00.000Z'),
-      expiresAt: new Date('2026-12-01T12:00:00.000Z'),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       revokedAt: null,
       token: 'private-token',
       snapshot: { buyerName: 'Private buyer' },

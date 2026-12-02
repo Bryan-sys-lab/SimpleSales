@@ -7,6 +7,12 @@ import { setCloudflareEmailBinding } from "./lib/email_sender.js";
 import { setD1DatabaseBinding } from "./lib/prisma.js";
 import type { BackupStorage, ProfileImageStorage } from "./lib/r2.js";
 import { withAdminLivePublisher } from "./services/admin_live_broker.js";
+import { hasActiveTenantMembership } from "./services/live_auth.js";
+import { safeErrorType } from "./lib/observability.js";
+import {
+  isAccessTokenRevoked,
+  pruneExpiredAccessTokenRevocations,
+} from "./lib/access_token_revocation.js";
 import {
   consumeAdminLiveTicket,
   registerAdminLiveTicket,
@@ -15,14 +21,14 @@ import {
 import { adminLiveInvalidationFor } from "./services/admin_live_invalidation.js";
 import { commercialRetentionCutoff } from "./lib/commercial_controls.js";
 
-function makeSocket(): Duplex {
+function makeSocket(remoteAddress = "127.0.0.1"): Duplex {
   const socket = new Duplex({
     read() {},
     write(chunk, enc, cb) {
       cb();
     },
   });
-  (socket as any).remoteAddress = "127.0.0.1";
+  (socket as any).remoteAddress = remoteAddress;
   return socket;
 }
 
@@ -53,13 +59,36 @@ export default {
         ?.match(/^Bearer\s+(.+)$/i)?.[1]
         ?.trim();
       const tenantId = request.headers.get("x-tenant-id")?.trim();
+      const origin = request.headers.get("Origin");
+      const allowedOrigins = (env?.FRONTEND_URL ?? "")
+        .split(",")
+        .map((value: string) => value.trim())
+        .filter(Boolean);
+      if (origin && !allowedOrigins.includes(origin)) {
+        return new Response("Invalid origin", { status: 403 });
+      }
+      const claims = token ? verifyAccessToken(token) : null;
       if (
+        request.method !== "GET" ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
         !token ||
         !tenantId ||
-        !verifyAccessToken(token)
+        tenantId.length > 128 ||
+        !claims ||
+        claims.token_use === "admin"
       ) {
         return new Response("Authentication required", { status: 401 });
+      }
+      try {
+        if (await isAccessTokenRevoked(claims.jti)) {
+          return new Response("Authentication required", { status: 401 });
+        }
+        if (!(await hasActiveTenantMembership(claims.sub, tenantId))) {
+          return new Response("Tenant access denied", { status: 403 });
+        }
+      } catch {
+        console.error("live tenant authorization check failed");
+        return new Response("Live authorization is unavailable", { status: 503 });
       }
       // One room per tenant prevents a till in shop A from receiving shop B's
       // change signals. The HTTP API remains the source of truth and the
@@ -74,12 +103,17 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       try {
         bodyText = await request.text();
-      } catch (e) {
-        console.error("body read error", e);
+      } catch (error) {
+        console.error("body read error", { errorType: safeErrorType(error) });
       }
     }
 
-    const socket = makeSocket();
+    const cfAddress = request.headers.get("CF-Connecting-IP")?.trim();
+    const remoteAddress =
+      cfAddress && cfAddress.length <= 45 && /^[0-9a-fA-F:.]+$/.test(cfAddress)
+        ? cfAddress
+        : "127.0.0.1";
+    const socket = makeSocket(remoteAddress);
 
     const response = await new Promise<Response>((resolve) => {
       const timer = setTimeout(
@@ -178,7 +212,7 @@ export default {
           }),
         );
       } catch (error) {
-        console.error("admin live ticket registration failed", error);
+        console.error("admin live ticket registration failed", { errorType: safeErrorType(error) });
         return Response.json({ error: "Admin live service is unavailable" }, { status: 503 });
       }
       if (!registered.ok) {
@@ -224,24 +258,42 @@ export default {
         );
         if (!published.ok) console.error("admin data invalidation publish failed", published.status);
       } catch (error) {
-        console.error("admin data invalidation publish failed", error);
+        console.error("admin data invalidation publish failed", { errorType: safeErrorType(error) });
       }
     }
     return response;
   },
   async scheduled(event: any, env: any, _ctx: any) {
     setD1DatabaseBinding(env?.DB);
+    setCloudflareEmailBinding(
+      env?.EMAIL && typeof env.EMAIL.send === "function" ? env.EMAIL : null,
+    );
     for (const [k, v] of Object.entries(env || {})) {
       if (typeof v === "string") process.env[k] = v;
     }
-    try {
-      const { prisma } = await import("./lib/prisma.js");
-      await prisma.user.count();
-      console.log("db warm ping ok");
-    } catch (e) {
-      console.error("db warm ping failed", e);
+    if (event?.cron === "*/5 * * * *" || event?.cron === "0 2 * * *") {
+      try {
+        const { prisma } = await import("./lib/prisma.js");
+        await prisma.user.count();
+        console.log("db warm ping ok");
+      } catch (error) {
+        console.error("db warm ping failed", { errorType: safeErrorType(error) });
+      }
+    }
+    if (event?.cron === "*/1 * * * *") {
+      try {
+        const { dispatchSecurityAlerts } = await import("./services/security_alerts.js");
+        await dispatchSecurityAlerts();
+      } catch (error) {
+        console.error("security alert dispatch failed", { errorType: safeErrorType(error) });
+      }
     }
     if (event?.cron === "0 2 * * *") {
+      try {
+        await pruneExpiredAccessTokenRevocations();
+      } catch (error) {
+        console.error("access token revocation cleanup failed", { errorType: safeErrorType(error) });
+      }
       try {
         const { prisma } = await import("./lib/prisma.js");
         const cutoff = commercialRetentionCutoff();
@@ -261,7 +313,7 @@ export default {
           cutoff: cutoff.toISOString(),
         });
       } catch (error) {
-        console.error("commercial retention failed", error);
+        console.error("commercial retention failed", { errorType: safeErrorType(error) });
       }
     }
   },
@@ -296,6 +348,7 @@ export class LiveRoom extends DurableObject {
     server.addEventListener("close", () => this.sessions.delete(server));
     server.addEventListener("message", (ev: any) => {
       try {
+        if (typeof ev.data !== "string" || ev.data.length > 4096) return;
         const message = JSON.parse(String(ev.data));
         if (message?.type === "read" && server.readyState === 1) {
           server.send(
@@ -341,6 +394,7 @@ export class AdminLiveHub extends DurableObject {
       for (const socket of this.ctx.getWebSockets()) {
         if (socket.readyState !== WebSocket.OPEN) continue;
         const access = socket.deserializeAttachment() as AdminLiveAccess | null;
+        if (!isAdminLiveAccess(access)) continue;
         if (
           requiredPermissions.length > 0 &&
           !access?.isSuperAdmin &&
@@ -388,33 +442,71 @@ export class AdminLiveHub extends DurableObject {
     }
     if (
       (url.pathname !== "/api/admin/live" && url.pathname !== "/live") ||
+      request.method !== "GET" ||
       request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
     ) {
       return new Response("Expected websocket", { status: 426 });
     }
-    const ticket = url.searchParams.get("ticket");
-    if (!ticket || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
-      return new Response("Invalid or expired ticket", { status: 401 });
+    const pendingConnections = this.ctx
+      .getWebSockets()
+      .filter((socket) => !isAdminLiveAccess(socket.deserializeAttachment())).length;
+    if (pendingConnections >= 32) {
+      return new Response("Too many pending websocket authentications", { status: 503 });
     }
-    const access = await consumeAdminLiveTicket(this.ctx.storage, ticket);
-    if (!access) return new Response("Invalid or expired ticket", { status: 401 });
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment(access);
-    server.send(JSON.stringify({ type: "connected", at: new Date().toISOString() }));
+    server.serializeAttachment({ pendingExpiresAt: Date.now() + 5000 });
+    await this.schedulePendingAuthSweep();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== "string") return;
+    if (typeof message !== "string" || message.length > 4096) {
+      if (!isAdminLiveAccess(socket.deserializeAttachment())) socket.close(1008, "Authentication required");
+      return;
+    }
     try {
-      const payload = JSON.parse(message) as { type?: unknown };
+      const payload = JSON.parse(message) as { type?: unknown; ticket?: unknown };
+      if (!isAdminLiveAccess(socket.deserializeAttachment())) {
+        if (payload.type !== "authenticate" || typeof payload.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(payload.ticket)) {
+          socket.close(1008, "Authentication required");
+          return;
+        }
+        const attachment = socket.deserializeAttachment();
+        const expiresAt = pendingAuthExpiry(attachment);
+        if (expiresAt === null || expiresAt <= Date.now()) {
+          socket.close(1008, "Authentication timed out");
+          return;
+        }
+        const access = await consumeAdminLiveTicket(this.ctx.storage, payload.ticket);
+        if (!access) {
+          socket.close(1008, "Invalid or expired ticket");
+          return;
+        }
+        socket.serializeAttachment(access);
+        await this.schedulePendingAuthSweep();
+        socket.send(JSON.stringify({ type: "connected", at: new Date().toISOString() }));
+        return;
+      }
       if (payload.type === "ping") socket.send(JSON.stringify({ type: "pong" }));
     } catch {
-      // Ignore malformed optional signal frames.
+      if (!isAdminLiveAccess(socket.deserializeAttachment())) socket.close(1008, "Invalid authentication message");
     }
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    for (const socket of this.ctx.getWebSockets()) {
+      const attachment = socket.deserializeAttachment();
+      if (isAdminLiveAccess(attachment)) continue;
+      const expiresAt = pendingAuthExpiry(attachment);
+      if (expiresAt === null || expiresAt <= now) {
+        socket.close(1008, "Authentication timed out");
+      }
+    }
+    await this.schedulePendingAuthSweep();
   }
 
   async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
@@ -423,6 +515,29 @@ export class AdminLiveHub extends DurableObject {
     } else {
       socket.close();
     }
+    await this.schedulePendingAuthSweep();
   }
 
+  private async schedulePendingAuthSweep(): Promise<void> {
+    const expiries = this.ctx.getWebSockets()
+      .map((socket) => pendingAuthExpiry(socket.deserializeAttachment()))
+      .filter((expiresAt): expiresAt is number => expiresAt !== null);
+    if (expiries.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.setAlarm(Math.min(...expiries));
+  }
+}
+
+function isAdminLiveAccess(value: unknown): value is AdminLiveAccess {
+  if (!value || typeof value !== "object") return false;
+  const access = value as Partial<AdminLiveAccess>;
+  return typeof access.isSuperAdmin === "boolean" && Array.isArray(access.permissions);
+}
+
+function pendingAuthExpiry(value: unknown): number | null {
+  if (!value || typeof value !== "object") return null;
+  const expiresAt = (value as { pendingExpiresAt?: unknown }).pendingExpiresAt;
+  return typeof expiresAt === "number" && Number.isFinite(expiresAt) ? expiresAt : null;
 }

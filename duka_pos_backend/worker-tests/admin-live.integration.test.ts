@@ -33,9 +33,9 @@ async function registerTicket(ticket: string, permissions: string[]): Promise<vo
   expect(response.status).toBe(204);
 }
 
-async function connect(ticket: string, origin = 'https://admin.test'): Promise<WebSocket> {
+async function connect(origin = 'https://admin.test'): Promise<WebSocket> {
   const response = await exports.default.fetch(new Request(
-    `https://backend.test/api/admin/live?ticket=${encodeURIComponent(ticket)}`,
+    'https://backend.test/api/admin/live',
     { headers: { Upgrade: 'websocket', Origin: origin } },
   ));
   expect(response.status).toBe(101);
@@ -44,6 +44,21 @@ async function connect(ticket: string, origin = 'https://admin.test'): Promise<W
   if (!socket) throw new Error('Worker returned no WebSocket client');
   activeSockets.push(socket);
   return socket;
+}
+
+function nextClose(socket: WebSocket, timeoutMs = 2000): Promise<CloseEvent> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.removeEventListener('close', onClose);
+      reject(new Error('Timed out waiting for admin live close'));
+    }, timeoutMs);
+    const onClose = (event: CloseEvent) => {
+      clearTimeout(timer);
+      socket.removeEventListener('close', onClose);
+      resolve(event);
+    };
+    socket.addEventListener('close', onClose);
+  });
 }
 
 function nextMessage(socket: WebSocket): Promise<unknown> {
@@ -78,16 +93,20 @@ describe('admin live Worker and Durable Object integration', () => {
     await registerTicket(salesTicket, ['sales:read']);
     await registerTicket(telemetryTicket, ['telemetry:read']);
 
-    const salesSocket = await connect(salesTicket);
-    const telemetrySocket = await connect(telemetryTicket);
-    await expect(nextMessage(salesSocket)).resolves.toMatchObject({ type: 'connected' });
-    await expect(nextMessage(telemetrySocket)).resolves.toMatchObject({ type: 'connected' });
+    const salesSocket = await connect();
+    const salesConnected = nextMessage(salesSocket);
+    salesSocket.send(JSON.stringify({ type: 'authenticate', ticket: salesTicket }));
+    await expect(salesConnected).resolves.toMatchObject({ type: 'connected' });
 
-    const reusedTicket = await exports.default.fetch(new Request(
-      `https://backend.test/api/admin/live?ticket=${encodeURIComponent(salesTicket)}`,
-      { headers: { Upgrade: 'websocket', Origin: 'https://admin.test' } },
-    ));
-    expect(reusedTicket.status).toBe(401);
+    const telemetrySocket = await connect();
+    const telemetryConnected = nextMessage(telemetrySocket);
+    telemetrySocket.send(JSON.stringify({ type: 'authenticate', ticket: telemetryTicket }));
+    await expect(telemetryConnected).resolves.toMatchObject({ type: 'connected' });
+
+    const reusedSocket = await connect();
+    const reusedClosed = nextClose(reusedSocket);
+    reusedSocket.send(JSON.stringify({ type: 'authenticate', ticket: salesTicket }));
+    await expect(reusedClosed).resolves.toMatchObject({ code: 1008 });
 
     const hub = env.ADMIN_LIVE.get(env.ADMIN_LIVE.idFromName('admin'));
     const published = await hub.fetch(new Request('https://admin-live.internal/broadcast', {
@@ -105,5 +124,9 @@ describe('admin live Worker and Durable Object integration', () => {
       nextMessage(telemetrySocket),
       new Promise((resolve) => setTimeout(() => resolve('no-message'), 100)),
     ])).resolves.toBe('no-message');
+
+    const pendingSocket = await connect();
+    const pendingClosed = nextClose(pendingSocket, 7000);
+    await expect(pendingClosed).resolves.toMatchObject({ code: 1008 });
   });
 });

@@ -1,4 +1,11 @@
 import jwt from 'jsonwebtoken';
+import { getAuthJwtSecret, getAuthJwtSecrets } from './auth_secret';
+
+function secureJti(): string {
+  const jti = globalThis.crypto?.randomUUID?.();
+  if (!jti) throw new Error('Cryptographically secure UUID generation is unavailable');
+  return jti;
+}
 
 export type TokenTier = 'device' | 'access' | 'admin';
 export type StaffSessionClaims = {
@@ -24,12 +31,16 @@ export type AccessTokenClaims = {
   jti: string;
 };
 
-const DEVICE_TTL_SECONDS = 12 * 60 * 60;
-const ACCESS_TTL_SECONDS = 12 * 60 * 60;
-const ADMIN_TTL_SECONDS = 60 * 60;
-const REMEMBERED_ADMIN_TTL_SECONDS = 30 * 24 * 60 * 60;
+const DEVICE_TTL_SECONDS = 15 * 60;
+const ACCESS_TTL_SECONDS = 15 * 60;
+const ADMIN_TTL_SECONDS = 15 * 60;
+const REMEMBERED_ADMIN_TTL_SECONDS = 7 * 24 * 60 * 60;
 const CLOCK_SKEW_SECONDS = 60;
-const STAFF_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const STAFF_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+const LEGACY_ACCESS_TTL_SECONDS = 12 * 60 * 60;
+const LEGACY_ADMIN_TTL_SECONDS = 60 * 60;
+const LEGACY_REMEMBERED_ADMIN_TTL_SECONDS = 30 * 24 * 60 * 60;
+const LEGACY_STAFF_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export function issueAccessToken(params: {
   userId: string;
@@ -44,9 +55,8 @@ export function issueAccessToken(params: {
     : params.tier === 'admin'
       ? remembered ? REMEMBERED_ADMIN_TTL_SECONDS : ADMIN_TTL_SECONDS
       : ACCESS_TTL_SECONDS;
-  const secret = process.env.AUTH_JWT_SECRET;
-  if (!secret) throw new Error('AUTH_JWT_SECRET must be configured');
-  const jti = (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2));
+  const secret = getAuthJwtSecret();
+  const jti = secureJti();
   const token = jwt.sign(
     {
       sub: params.userId,
@@ -63,23 +73,34 @@ export function issueAccessToken(params: {
 }
 
 export function verifyAccessToken(token: string): AccessTokenClaims | null {
-  const candidateSecrets = [process.env.AUTH_JWT_SECRET ?? '', process.env.AUTH_JWT_SECRET_PREVIOUS ?? ''].filter(Boolean);
-  if (candidateSecrets.length === 0) return null;
+  let candidateSecrets: string[];
+  try {
+    candidateSecrets = getAuthJwtSecrets();
+  } catch {
+    return null;
+  }
   for (const secret of candidateSecrets) {
     try {
       const decoded = jwt.verify(token, secret, {
         algorithms: ['HS256'],
         clockTolerance: CLOCK_SKEW_SECONDS,
       }) as AccessTokenClaims;
-      if (!decoded || typeof decoded.sub !== 'string') return null;
+      if (
+        !decoded ||
+        typeof decoded.sub !== 'string' ||
+        typeof decoded.jti !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(decoded.jti)
+      ) return null;
       if (decoded.remembered !== undefined && typeof decoded.remembered !== 'boolean') return null;
       if (decoded.remembered && decoded.token_use !== 'admin') return null;
       if (typeof decoded.iat === 'number' && typeof decoded.exp === 'number') {
-        const maxLifetime = decoded.token_use === 'device'
+        const maxLifetime = Math.max(decoded.token_use === 'device'
           ? DEVICE_TTL_SECONDS
           : decoded.token_use === 'admin'
             ? decoded.remembered ? REMEMBERED_ADMIN_TTL_SECONDS : ADMIN_TTL_SECONDS
-            : ACCESS_TTL_SECONDS;
+            : ACCESS_TTL_SECONDS, decoded.token_use === 'admin'
+              ? decoded.remembered ? LEGACY_REMEMBERED_ADMIN_TTL_SECONDS : LEGACY_ADMIN_TTL_SECONDS
+              : LEGACY_ACCESS_TTL_SECONDS);
         if (decoded.exp - decoded.iat > maxLifetime + CLOCK_SKEW_SECONDS) return null;
       }
       if (decoded.token_use !== 'device' && decoded.token_use !== 'access' && decoded.token_use !== 'admin') return null;
@@ -99,9 +120,8 @@ export function issueStaffSessionToken(params: {
   deviceId?: string;
   pinCredentialVersion?: number | null;
 }): { token: string; expiresIn: number } {
-  const secret = process.env.AUTH_JWT_SECRET;
-  if (!secret) throw new Error('AUTH_JWT_SECRET must be configured');
-  const jti = (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2));
+  const secret = getAuthJwtSecret();
+  const jti = secureJti();
   return {
     token: jwt.sign(
       {
@@ -121,16 +141,22 @@ export function issueStaffSessionToken(params: {
 }
 
 export function verifyStaffSessionToken(token: string): StaffSessionClaims | null {
-  const secret = process.env.AUTH_JWT_SECRET;
-  if (!secret) return null;
   try {
+    const secret = getAuthJwtSecret();
     const claims = jwt.verify(token, secret, {
       algorithms: ['HS256'],
       clockTolerance: CLOCK_SKEW_SECONDS,
     }) as StaffSessionClaims;
-    if (claims.token_use !== 'staff' || !claims.sub || !claims.tenantId || !claims.profileId) return null;
+    if (
+      claims.token_use !== 'staff' ||
+      !claims.sub ||
+      !claims.tenantId ||
+      !claims.profileId ||
+      typeof claims.jti !== 'string' ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(claims.jti)
+    ) return null;
     if (claims.deviceId !== undefined && (typeof claims.deviceId !== 'string' || !claims.deviceId.trim())) return null;
-    if (claims.exp - claims.iat > STAFF_SESSION_TTL_SECONDS + CLOCK_SKEW_SECONDS) return null;
+    if (claims.exp - claims.iat > LEGACY_STAFF_SESSION_TTL_SECONDS + CLOCK_SKEW_SECONDS) return null;
     return claims;
   } catch {
     return null;

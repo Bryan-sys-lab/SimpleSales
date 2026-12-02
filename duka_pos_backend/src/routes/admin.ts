@@ -8,13 +8,14 @@
 import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client';
 import { asyncHandler } from '../lib/http';
 import { adminAuditSchema, adminListQuerySchema, billingProviderSchema, billingProviderSelectionSchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema } from '../lib/validation';
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { prepareAdminAudit } from '../lib/admin_audit_d1';
 import { requiredD1String } from '../lib/d1_results';
 import { runRetention } from '../lib/retention';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import { authMiddleware, requireRole, systemAdminMiddleware } from '../middleware/auth';
 import { broadcastAdmin } from '../services/admin_live_broker';
 import { COMMERCIAL_POLICY } from '../lib/commercial_policy';
@@ -959,7 +960,7 @@ router.post('/billing/vouchers', asyncHandler(async (req: Request, res: Response
     });
     log('error', 'admin.voucher_email_failed', {
       voucherId: voucher.id,
-      message: error instanceof Error ? error.message : 'email_provider_error',
+      errorType: safeErrorType(error),
     });
     return res.status(502).json({
       error: 'Voucher email could not be sent. The code was revoked; issue a new voucher and retry.',
@@ -1716,7 +1717,7 @@ router.get(
     }
     const where: Record<string, unknown> = { createdAt: { gte: fromDate, lte: toDate } };
     if (tenantId) where.tenantId = tenantId;
-    const [rows, summary] = await Promise.all([
+    const [rows, summary, returnAdjustments] = await Promise.all([
       prisma.sale.findMany({
         where,
         select: {
@@ -1737,15 +1738,44 @@ router.get(
         _count: { _all: true },
         _sum: { total: true, profit: true },
       }),
+      prisma.$queryRaw<Array<{ total_minor: unknown; profit_minor: unknown }>>(
+        Prisma.sql`
+          SELECT
+            COALESCE(SUM(CAST(json_extract(payload, '$.total') AS INTEGER)), 0)
+              AS total_minor,
+            COALESCE(SUM(CAST(json_extract(payload, '$.profit') AS INTEGER)), 0)
+              AS profit_minor
+          FROM sync_records
+          WHERE kind = 'returns'
+            AND created_at >= ${fromDate}
+            AND created_at <= ${toDate}
+            AND json_extract(payload, '$.kind') IN ('refund', 'credit_note')
+            ${tenantId ? Prisma.sql`AND tenant_id = ${tenantId}` : Prisma.empty}
+        `,
+      ),
     ]);
+    const returnTotalMinor = Number(returnAdjustments[0]?.total_minor ?? 0);
+    const returnProfitMinor = Number(returnAdjustments[0]?.profit_minor ?? 0);
+    if (
+      !Number.isSafeInteger(returnTotalMinor) ||
+      !Number.isSafeInteger(returnProfitMinor)
+    ) {
+      throw new Error('Stored return totals exceed the supported money range');
+    }
     const hasMore = rows.length > limit;
     const sales = hasMore ? rows.slice(0, limit) : rows;
     return res.json({
       sales,
       nextCursor: hasMore ? sales[sales.length - 1]?.id ?? null : null,
       summary: {
-        total: Number(summary._sum.total ?? 0),
-        profit: Number(summary._sum.profit ?? 0),
+        total:
+          (Math.round(Number(summary._sum.total ?? 0) * 100) -
+            returnTotalMinor) /
+          100,
+        profit:
+          (Math.round(Number(summary._sum.profit ?? 0) * 100) -
+            returnProfitMinor) /
+          100,
         transactions: summary._count._all,
       },
     });
@@ -3144,6 +3174,7 @@ router.get('/security-records', asyncHandler(async (req: Request, res: Response)
         tenantId: true,
         eventType: true,
         outcome: true,
+        metadata: true,
         createdAt: true,
       },
     }),
@@ -3176,6 +3207,16 @@ router.get('/security-records', asyncHandler(async (req: Request, res: Response)
       eventType: event.eventType,
       outcome: event.outcome,
       createdAt: event.createdAt.toISOString(),
+      source: event.metadata && typeof event.metadata === 'object' &&
+          !Array.isArray(event.metadata) && event.metadata.source === 'client_reported'
+        ? 'client_reported'
+        : 'server',
+      reportedAt: event.metadata && typeof event.metadata === 'object' &&
+          !Array.isArray(event.metadata) &&
+          typeof event.metadata.reportedAt === 'string' &&
+          !Number.isNaN(Date.parse(event.metadata.reportedAt))
+        ? event.metadata.reportedAt
+        : null,
     })),
     deviceAuthorizations: deviceAuthorizationPage.records.map((device) => ({
       id: device.id,

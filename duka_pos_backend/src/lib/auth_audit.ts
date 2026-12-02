@@ -1,4 +1,5 @@
 ﻿import { prisma } from './prisma.js';
+import { safeErrorType } from './observability.js';
 
 export interface AuthAuditInput {
   tenantId?: string | null;
@@ -48,7 +49,7 @@ export async function recordAuthAuditEvent(input: AuthAuditInput): Promise<void>
     console.warn('[auth-audit] failed to record event', {
       eventType,
       outcome: input.outcome,
-      error: error instanceof Error ? error.message : String(error),
+      errorType: safeErrorType(error),
     });
   }
 }

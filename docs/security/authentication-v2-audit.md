@@ -257,19 +257,27 @@ Target: unified online and offline staff authentication, PBKDF2-HMAC-SHA256, 6-d
 
 ---
 
-## J. Implementation plan (stages, independently testable)
+## J. Implementation status
 
-1. **Stage 0 — Audit approval (gate).** This document. No code changes until approved.
-2. **Stage 1 — PIN policy enforcement.** Update `validation.ts` schemas and client validators to `/^\d{6}$/`. Tests: auth_http, staff flows.
-3. **Stage 2 — Rate limiting in Worker.** Implement native throttling for `/staff/authenticate`, `/staff/self-pin`, admin login. Tests: new rate-limit tests.
-4. **Stage 3 — Online authority.** Remove client override on remote PIN mismatch; clear local credential on authoritative rejection. Tests: staff_login_screen tests.
-5. **Stage 4 — Session hardening.** Add revocation store (D1 table) or shorten TTL + refresh; load role from DB in middleware. Tests: auth_middleware.
-6. **Stage 5 — Sync versioning.** Add `pin_hash_version`/`updated_at` to profiles; reject stale writes. Tests: staff_sync_http.
-7. **Stage 6 — Legacy removal.** Remove SHA-256 legacy path after migration window; force reset for legacy hashes. Tests: AuthService tests.
-8. **Stage 7 — Client cache cleanup.** Remove redundant salt; use null for no-credential. Tests: staff_credential_cache tests.
-9. **Stage 8 — Integration/e2e.** Live auth journey (`npm run test:live:auth`) against staging; manual device test.
+The user approved continuing implementation after this audit. Current work adds a
+D1-backed shared rate-limit store for authentication endpoints, clears cached
+staff sessions and offline leases after authoritative server denial, and reduces
+account-identifying staff-auth console output.
 
-Each stage independently deployable behind feature flags where possible. Approval checkpoint after Stage 0 and after Stage 4.
+The following migrations remain rollout-gated and have not been applied:
+
+- `20261202090000_security_alert_delivery_state`
+- `20261202094500_security_rate_limit_state`
+
+The following changes intentionally remain separate because they need a
+compatibility and rollout plan rather than an in-place policy flip:
+
+- Enforce exactly six digits for every existing staff PIN; V1 4-digit PINs are
+  still accepted during migration.
+- Remove client-side legacy SHA-256 verification after all credentials are
+  upgraded or reset.
+- Add explicit credential-hash version conflict handling to staff sync.
+- Complete staging live-auth and device-level validation before production.
 
 ---
 
@@ -303,4 +311,6 @@ Existing tests passing: `auth_http.test.ts` (14), `staff_sync_http.test.ts` (24)
 
 ## Audit completion
 
-Audit complete. No fixes implemented, no credentials changed, no migrations created, no deployments performed. Awaiting explicit approval before implementation.
+Initial audit completed read-only. Subsequent hardening is tracked in the
+implementation status above; no credentials have been changed and no migrations
+have been applied or deployed.

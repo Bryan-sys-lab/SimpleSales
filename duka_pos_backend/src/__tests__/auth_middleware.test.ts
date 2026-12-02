@@ -1,21 +1,26 @@
 import express from 'express';
 import supertest from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.AUTH_JWT_SECRET = 'test-secret-at-least-32-bytes-long-xxxxxxxx';
 process.env.NODE_ENV = 'test';
 
 const mocks = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(),
+  verifyStaffSessionToken: vi.fn(),
   profileFindMany: vi.fn(),
   profileFindFirst: vi.fn(),
   userFindUnique: vi.fn(),
   tenantSubscriptionFindUnique: vi.fn(),
   adminKeyFindUnique: vi.fn(),
+  authSessionFindUnique: vi.fn(),
+  deviceAuthorizationFindUnique: vi.fn(),
+  isAccessTokenRevoked: vi.fn(),
 }));
 
 vi.mock('../lib/jwt', () => ({
   verifyAccessToken: mocks.verifyAccessToken,
+  verifyStaffSessionToken: mocks.verifyStaffSessionToken,
 }));
 vi.mock('../lib/prisma', () => ({
   prisma: {
@@ -26,10 +31,20 @@ vi.mock('../lib/prisma', () => ({
     user: { findUnique: mocks.userFindUnique },
     tenantSubscription: { findUnique: mocks.tenantSubscriptionFindUnique },
     adminKey: { findUnique: mocks.adminKeyFindUnique },
+    authSession: { findUnique: mocks.authSessionFindUnique },
+    deviceAuthorization: { findUnique: mocks.deviceAuthorizationFindUnique },
   },
+}));
+vi.mock('../lib/access_token_revocation', () => ({
+  isAccessTokenRevoked: mocks.isAccessTokenRevoked,
+  revokeAccessToken: vi.fn(),
 }));
 
 describe('auth middleware staff bootstrap', () => {
+  beforeEach(() => {
+    mocks.isAccessTokenRevoked.mockReset().mockResolvedValue(false);
+  });
+
   it('keeps administrator sessions out of shop profile lookup and reports stale admin routes clearly',
     async () => {
       const { authMiddleware } = await import('../middleware/auth');
@@ -93,6 +108,29 @@ describe('auth middleware staff bootstrap', () => {
     }
   });
 
+  it('rejects a revoked administrator access token before loading account permissions', async () => {
+    const { systemAdminMiddleware } = await import('../middleware/auth');
+    mocks.verifyAccessToken.mockReset().mockReturnValue({
+      sub: 'admin:admin-1',
+      email: 'admin@example.com',
+      token_use: 'admin',
+      jti: 'revoked-jti',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+    mocks.isAccessTokenRevoked.mockReset().mockResolvedValue(true);
+    mocks.adminKeyFindUnique.mockReset();
+
+    const app = express();
+    app.use('/api', systemAdminMiddleware);
+    app.get('/api/admin/profile', (_req, res) => res.status(204).end());
+    const response = await supertest(app)
+      .get('/api/admin/profile')
+      .set('authorization', 'Bearer revoked-token');
+
+    expect(response.status).toBe(401);
+    expect(mocks.adminKeyFindUnique).not.toHaveBeenCalled();
+  });
+
   it('allows the tenant-scoped staff PIN bootstrap without a bearer token',
     async () => {
       const { authMiddleware } = await import('../middleware/auth');
@@ -111,6 +149,58 @@ describe('auth middleware staff bootstrap', () => {
       expect(response.status).toBe(204);
       expect(mocks.verifyAccessToken).not.toHaveBeenCalled();
     });
+
+  it('accepts an active staff session only for the tenant security upload route', async () => {
+    const { authMiddleware } = await import('../middleware/auth');
+    mocks.verifyStaffSessionToken.mockReset().mockReturnValue({
+      sub: 'profile-1',
+      profileId: 'profile-1',
+      tenantId: 'tenant-1',
+      deviceId: 'device-install-1234567890',
+      jti: 'staff-session-1',
+      pin_cv: 2,
+    });
+    mocks.deviceAuthorizationFindUnique.mockReset().mockResolvedValue({
+      status: 'active',
+      revokedAt: null,
+    });
+    mocks.authSessionFindUnique.mockReset().mockResolvedValue(null);
+    mocks.profileFindFirst.mockReset().mockResolvedValue({
+      id: 'profile-1',
+      tenantId: 'tenant-1',
+      role: 'cashier',
+      name: 'Amina',
+      pinCredentialVersion: 2,
+    });
+    mocks.verifyAccessToken.mockClear();
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api', authMiddleware);
+    app.post('/api/tenant/security-events', (req, res) => {
+      res.json({ user: req.user, auth: req.auth });
+    });
+
+    const response = await supertest(app)
+      .post('/api/tenant/security-events')
+      .set('authorization', 'Bearer staff-token')
+      .set('x-tenant-id', 'tenant-1')
+      .send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.user).toEqual({
+      id: 'profile-1',
+      tenantId: 'tenant-1',
+      role: 'cashier',
+      name: 'Amina',
+    });
+    expect(response.body.auth).toMatchObject({
+      sub: 'profile-1',
+      token_use: 'staff',
+      deviceId: 'device-install-1234567890',
+    });
+    expect(mocks.verifyAccessToken).not.toHaveBeenCalled();
+  });
 
   it('still requires a bearer token for an unscoped protected request',
     async () => {

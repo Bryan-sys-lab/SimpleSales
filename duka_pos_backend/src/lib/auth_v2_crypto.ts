@@ -96,7 +96,7 @@ export function parseStaffPinHash(stored: string | null | undefined): ParsedStaf
     if (parts.length === 4 && parts[0] === 'pbkdf2') {
       // Legacy/current format: pbkdf2$<iterations>$<salt>$<key>
       const iterations = Number.parseInt(parts[1], 10);
-      if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > STAFF_PIN_MAX_ITERATIONS) return null;
+      if (!Number.isSafeInteger(iterations) || iterations < STAFF_PIN_MIN_ITERATIONS || iterations > STAFF_PIN_MAX_ITERATIONS) return null;
       const salt = decodeBase64Url(parts[2]);
       const key = decodeBase64Url(parts[3]);
       if (salt.length < 1 || key.length < 16 || key.length > 64) return null;

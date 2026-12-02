@@ -11,6 +11,19 @@ const remoteIdentifier = z.string().trim().min(1).max(120).regex(
   /^[A-Za-z0-9_-]+$/,
 );
 
+export const clientSecurityEventsSchema = z.object({
+  deviceId: z.string().trim().min(16).max(128).regex(/^[A-Za-z0-9._:-]+$/),
+  events: z.array(z.object({
+    clientEventId: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9._:-]+$/),
+    eventType: z.enum([
+      'staff_login_succeeded',
+      'staff_login_denied',
+      'staff_login_locked',
+    ]),
+    occurredAt: z.string().datetime({ offset: true }),
+  }).strict()).min(1).max(50),
+}).strict();
+
 /**
  * First-time shop provisioning.
  */
@@ -642,6 +655,11 @@ export const subscriptionPaymentSchema = z.object({
 export const authRefreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
+
+export const authLogoutSchema = z.object({
+  refreshToken: z.string().min(1).max(2048).nullable().optional(),
+  all: z.boolean().optional(),
+}).strict();
 
 export const authForgotPasswordSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),

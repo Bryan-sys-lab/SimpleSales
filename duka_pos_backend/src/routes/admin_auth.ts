@@ -9,6 +9,7 @@ import { parseBody } from '../lib/validation';
 import { issueAccessToken } from '../lib/jwt';
 import { systemAdminMiddleware } from '../middleware/auth';
 import { log } from '../lib/observability';
+import { revokeAccessToken } from '../lib/access_token_revocation';
 import { issueAdminWebSocketTicket } from '../services/admin_ws_tickets';
 import { recordAuthAuditEvent } from '../lib/auth_audit';
 import { hashPassword, verifyPassword } from '../lib/password';
@@ -21,15 +22,23 @@ import {
 } from '../lib/admin_access_catalog';
 
 const router = Router();
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
 function adminLoginKey(req: Request): string {
   const body = req.body as { email?: unknown };
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-  return `${req.ip || req.socket?.remoteAddress || 'unknown'}:${email}`;
+  const address = req.get('cf-connecting-ip')?.trim() || req.ip || req.socket?.remoteAddress || 'unknown';
+  return `${address}:${email}`;
 }
 
-const loginLimiter = simpleRateLimit('admin:login', { windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, skipSuccessfulRequests: true, keyGenerator: adminLoginKey });
-const refreshLimiter = simpleRateLimit('admin:refresh', { windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false });
-const pinChangeLimiter = simpleRateLimit('admin:pin-change', { windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false });
+const loginLimiter = simpleRateLimit('admin:login', { windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: adminLoginKey, sharedStore: true });
+const loginIpLimiter = simpleRateLimit('admin:login-ip', { windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, sharedStore: true });
+const refreshLimiter = simpleRateLimit('admin:refresh', { windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, sharedStore: true });
+const pinChangeLimiter = simpleRateLimit('admin:pin-change', { windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, sharedStore: true });
 const permissionOptions = adminPermissionOptions;
 const packageId = z.string().refine((value) => adminPackages.some((item) => item.id === value));
 const loginSchema = z.object({
@@ -146,7 +155,7 @@ async function clearAdminLockout(email: string): Promise<void> {
   }
 }
 
-router.post('/login', loginLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/login', loginIpLimiter, loginLimiter, asyncHandler(async (req: Request, res: Response) => {
   const input = parseBody(loginSchema, req.body);
   const failureKey = (input.email || '').toLowerCase();
   const failureState = await readAdminLockout(failureKey);
@@ -230,6 +239,10 @@ router.post('/refresh', refreshLimiter, systemAdminMiddleware, asyncHandler(asyn
   if (!auth || auth.token_use !== 'admin' || typeof auth.sub !== 'string' || typeof auth.email !== 'string') {
     return res.status(401).json({ error: 'Active administrator session required' });
   }
+  if (typeof auth.jti !== 'string' || typeof auth.exp !== 'number') {
+    return res.status(401).json({ error: 'Active administrator session required' });
+  }
+  await revokeAccessToken(auth.jti, auth.exp);
   const { token, expiresIn } = issueAccessToken({
     userId: auth.sub,
     email: auth.email,
@@ -240,6 +253,25 @@ router.post('/refresh', refreshLimiter, systemAdminMiddleware, asyncHandler(asyn
   await recordAuthAuditEvent({ eventType: 'admin_refresh_success', actorType: 'admin', actorId: auth.sub, outcome: 'success', email: auth.email, ip: req.ip, requestId: req.requestId, userAgent: req.header('user-agent') || undefined });
   res.setHeader('cache-control', 'no-store');
   return res.json({ access_token: token, token_type: 'Bearer', expires_in: expiresIn });
+}));
+
+router.post('/logout', systemAdminMiddleware, asyncHandler(async (req: Request, res: Response) => {
+  const auth = req.auth;
+  if (!auth || typeof auth.jti !== 'string' || typeof auth.exp !== 'number') {
+    return res.status(401).json({ error: 'Active administrator session required' });
+  }
+  await revokeAccessToken(auth.jti, auth.exp);
+  await recordAuthAuditEvent({
+    eventType: 'admin_logout',
+    actorType: auth.sub === 'super-admin' ? 'super_admin' : 'admin',
+    actorId: auth.sub,
+    outcome: 'success',
+    email: typeof auth.email === 'string' ? auth.email : undefined,
+    ip: req.ip,
+    requestId: req.requestId,
+    userAgent: req.header('user-agent') || undefined,
+  });
+  return res.json({ status: 'logged_out' });
 }));
 
 router.get('/session', systemAdminMiddleware, (req, res) => res.json({

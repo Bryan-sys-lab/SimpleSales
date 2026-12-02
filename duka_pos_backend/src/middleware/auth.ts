@@ -12,6 +12,8 @@ import { verifyAccessToken } from '../lib/jwt';
 import { resolveActiveStaffSession } from '../lib/staff_session';
 import { tenantEntitlement } from '../lib/entitlements';
 import { effectiveAdminPermissions, normalizeAdminPackages } from '../lib/admin_access_catalog';
+import { isAccessTokenRevoked } from '../lib/access_token_revocation';
+import { getAuthJwtSecrets } from '../lib/auth_secret';
 
 declare global {
   namespace Express {
@@ -23,6 +25,7 @@ declare global {
         token_use?: string;
         remembered?: boolean;
         jti?: string;
+        exp?: number;
         [key: string]: unknown;
       };
       user?: {
@@ -46,11 +49,7 @@ declare global {
   }
 }
 
-// Startup validation: AUTH_JWT_SECRET must be configured.
-const jwtSecret = process.env.AUTH_JWT_SECRET;
-if (!jwtSecret || jwtSecret.trim() === '') {
-  throw new Error('AUTH_JWT_SECRET must be configured');
-}
+getAuthJwtSecrets();
 
 // ---------------------------------------------------------------------------
 // Auth middleware: verify JWT, load profiles, attach req.user
@@ -92,7 +91,11 @@ export const authMiddleware = async (req: express.Request, res: express.Response
     err.status = 401;
     return next(err);
   }
-  if (req.method === 'POST' && normalizedOriginalPath === '/tenant/staff/self-pin') {
+  if (
+    req.method === 'POST' &&
+    (normalizedOriginalPath === '/tenant/staff/self-pin' ||
+      normalizedOriginalPath === '/tenant/security-events')
+  ) {
     const tenantId = req.header('x-tenant-id');
     const activeStaff = tenantId ? await resolveActiveStaffSession(token, tenantId, prisma) : null;
     if (!activeStaff) {
@@ -115,12 +118,22 @@ export const authMiddleware = async (req: express.Request, res: express.Response
       err.status = 401;
       return next(err);
     }
-    req.auth = { sub: staffClaims.sub, token_use: 'staff' };
+    req.auth = {
+      sub: staffClaims.sub,
+      token_use: 'staff',
+      jti: staffClaims.jti,
+      deviceId: staffClaims.deviceId,
+    };
     req.user = { id: profile.id, tenantId: profile.tenantId, role: profile.role, name: profile.name };
     return next();
   }
   const claims = verifyAccessToken(token);
   if (!claims) {
+    const err: any = new Error('Invalid or expired token');
+    err.status = 401;
+    return next(err);
+  }
+  if (await isAccessTokenRevoked(claims.jti)) {
     const err: any = new Error('Invalid or expired token');
     err.status = 401;
     return next(err);
@@ -131,6 +144,7 @@ export const authMiddleware = async (req: express.Request, res: express.Response
     email_verified: claims.email_verified,
     token_use: claims.token_use,
     jti: claims.jti,
+    exp: claims.exp,
   };
 
   if (claims.token_use === 'admin') {
@@ -240,6 +254,7 @@ export const authMiddleware = async (req: express.Request, res: express.Response
       normalizedOriginalPath === '/tenant/subscription' ||
       normalizedOriginalPath.startsWith('/tenant/subscription/') ||
       normalizedOriginalPath.startsWith('/tenant/membership') ||
+      normalizedOriginalPath === '/tenant/security-events' ||
       normalizedOriginalPath === '/telemetry/support' ||
       normalizedOriginalPath === '/tenant/staff/sync';
     if (!billingExemption) {
@@ -280,6 +295,9 @@ export const systemAdminMiddleware = async (req: express.Request, res: express.R
   if (!token) return res.status(401).json({ error: 'Missing bearer token', requestId: req.requestId });
   const claims = verifyAccessToken(token);
   if (!claims || claims.token_use !== 'admin') return res.status(401).json({ error: 'Invalid or expired administrator token', requestId: req.requestId });
+  if (await isAccessTokenRevoked(claims.jti)) {
+    return res.status(401).json({ error: 'Invalid or expired administrator token', requestId: req.requestId });
+  }
   let permissions: string[] = [];
   let packages: string[] = [];
   let keyId: string | null = null;
@@ -312,6 +330,8 @@ export const systemAdminMiddleware = async (req: express.Request, res: express.R
     email_verified: claims.email_verified,
     token_use: claims.token_use,
     remembered: claims.remembered,
+    jti: claims.jti,
+    exp: claims.exp,
   };
   if (isSuperAdmin) return next();
 
@@ -330,6 +350,7 @@ export const systemAdminMiddleware = async (req: express.Request, res: express.R
     selfServiceProfilePath ||
     (method === 'GET' && path === '/admin/auth/session') ||
     (method === 'POST' && path === '/admin/auth/refresh') ||
+    (method === 'POST' && path === '/admin/auth/logout') ||
     (method === 'POST' && path === '/admin/auth/ws-ticket') ||
     (method === 'POST' && path === '/admin/auth/change-pin')
   ) return next();

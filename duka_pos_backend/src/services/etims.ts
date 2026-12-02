@@ -21,7 +21,7 @@
  */
 
 import { prisma } from '../lib/prisma';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import {
   DEFAULT_BRANCH_ID,
   TAX_TYPE_VAT,
@@ -353,7 +353,7 @@ export async function registerDevice(params: {
       // missing rather than discovering it as a rejected invoice.
       log('warn', 'etims.code_list_failed', {
         tenantId: params.tenantId,
-        message: error instanceof Error ? error.message : 'unknown',
+        errorType: safeErrorType(error),
       });
     }
 
@@ -735,7 +735,7 @@ export async function uploadPendingBatch(params: {
     log('warn', 'etims.batch_failed', {
       tenantId: params.tenantId,
       count: outstanding.length,
-      message: error instanceof Error ? error.message : 'unknown',
+      errorType: safeErrorType(error),
     });
     if (error instanceof KraError && (error.kind === 'rejected' || error.kind === 'misconfigured')) {
       // A refusal applies to the batch as a whole — usually a stale clock or an

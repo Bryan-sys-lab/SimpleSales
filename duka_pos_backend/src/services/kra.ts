@@ -5,7 +5,7 @@ import {
   randomBytes,
   createHash,
 } from 'node:crypto';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 
 // ---------------------------------------------------------------------------
 // Endpoints
@@ -445,7 +445,7 @@ async function callEndpoint<T>(
     }
     log('warn', 'kra.transport_error', {
       path,
-      message: error instanceof Error ? error.message : 'unknown',
+      errorType: safeErrorType(error),
     });
     // Never the raw error: it can carry a URL with a token in it, and this text
     // reaches the till.

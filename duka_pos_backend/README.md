@@ -289,6 +289,32 @@ those keys sign every invoice the shop will ever file.
 - ✓ Rate limits on API and PayHero webhook traffic
 - ✓ PayHero secrets never exposed to client
 
+### Security event notifications
+
+The admin Security page remains the source for reviewing the full, paginated
+authentication and device-authorization activity. The Worker sends a
+privacy-minimized email digest to `SECURITY_ALERT_EMAIL` every 15 minutes when
+there are new auth-audit events. Failed administrator logins/lockouts,
+refresh-token reuse, administrator account or PIN changes, and device
+revocations trigger a separate high-risk notification on the next one-minute
+Worker check. Urgent notifications are rate-limited to one per 15 minutes and
+bundle events during a burst; all events remain in the audit log and are
+included in a later digest.
+
+Email contains event types, outcomes, counts and a link to the admin Security
+page; it deliberately excludes account email addresses, tenant/device IDs,
+network addresses, user agents, and event metadata. The Worker uses the
+Cloudflare Email Sending binding. Configure `SECURITY_ALERT_EMAIL` and verify
+the `EMAIL` binding and `CLOUDFLARE_EMAIL_FROM` before relying on delivery.
+
+Authentication endpoints use shared D1-backed per-account and per-client-IP
+rate-limit counters so separate Worker isolates enforce the same limits. The
+counters contain a keyed hash of the limiter identity rather than the submitted
+email, username, or IP address, and inactive rows expire after one day. Apply the
+`20261202094500_security_rate_limit_state` D1 migration before deploying code
+that enables these shared limits. See
+`docs/security/operations-runbook.md` for deployment checks and incident steps.
+
 ### PostgreSQL RLS and mobile workspace isolation
 
 Tenant isolation is currently enforced **in the application layer**: the

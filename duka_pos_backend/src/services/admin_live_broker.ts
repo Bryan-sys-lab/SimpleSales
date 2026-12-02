@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { WebSocket } from 'ws';
+import { safeErrorType } from '../lib/observability';
 
 export type AdminLiveClient = {
   socket: WebSocket;
@@ -46,7 +47,7 @@ export async function broadcastAdmin(message: unknown): Promise<void> {
     try {
       await publishToWorkerClients(encoded);
     } catch (error) {
-      console.error('admin live broadcast failed', error);
+      console.error('admin live broadcast failed', { errorType: safeErrorType(error) });
     }
   }
 }

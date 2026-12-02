@@ -2,6 +2,7 @@ import express from 'express';
 import supertest from 'supertest';
 import { pbkdf2Sync, randomBytes } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { errorHandler } from '../lib/http';
 
 process.env.AUTH_JWT_SECRET = 'test-secret-at-least-32-bytes-long-xxxxxxxx';
 
@@ -67,6 +68,9 @@ vi.mock('../lib/prisma', () => ({
 vi.mock('../middleware/auth', () => ({
   authMiddleware: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+vi.mock('../lib/simple_rate_limit', () => ({
+  simpleRateLimit: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
 
 describe('staff registration, pull and bootstrap contracts', () => {
   let app: express.Express;
@@ -82,6 +86,10 @@ describe('staff registration, pull and bootstrap contracts', () => {
         email_verified: true,
         token_use: 'access',
       };
+      if (req.header('x-test-token-use')) {
+        req.auth.token_use = req.header('x-test-token-use');
+        req.auth.deviceId = req.header('x-test-device-id');
+      }
       if (req.path !== '/shops') {
         req.user = {
           id: 'owner-1',
@@ -93,6 +101,7 @@ describe('staff registration, pull and bootstrap contracts', () => {
       next();
     });
     app.use('/tenant', tenantRoutes);
+    app.use(errorHandler);
   });
 
   beforeEach(() => {
@@ -243,6 +252,75 @@ describe('staff registration, pull and bootstrap contracts', () => {
     expect(mocks.d1.statements).toHaveLength(2);
     expect(mocks.d1.statements[0].sql).toContain('UPDATE tenants');
     expect(mocks.d1.statements[1].sql).toContain('UPDATE business_context');
+  });
+
+  it('stores only allowlisted client-reported sign-in events with idempotent IDs', async () => {
+    const body = {
+      deviceId: 'device-install-1234567890',
+      events: [{
+        clientEventId: 'device-install-1234567890:42',
+        eventType: 'staff_login_denied',
+        occurredAt: '2026-12-02T10:00:00.000Z',
+      }],
+    };
+    const first = await supertest(app).post('/tenant/security-events').send(body);
+    const firstId = mocks.d1.statements[0].values[0];
+    const second = await supertest(app).post('/tenant/security-events').send(body);
+
+    expect(first.status).toBe(201);
+    expect(first.body.acceptedClientEventIds).toEqual([
+      'device-install-1234567890:42',
+    ]);
+    expect(second.status).toBe(201);
+    expect(mocks.d1.batch).toHaveBeenCalledTimes(2);
+    expect(mocks.d1.statements[0].values[0]).toBe(firstId);
+    expect(mocks.d1.statements[0].values[1]).toBe('tenant-1');
+    expect(mocks.d1.statements[0].values[2]).toBe(
+      'client_reported_staff_login_denied',
+    );
+    expect(mocks.d1.statements[0].values[3]).toBe('denied');
+    expect(JSON.parse(mocks.d1.statements[0].values[4] as string)).toEqual({
+      source: 'client_reported',
+      reportedAt: '2026-12-02T10:00:00.000Z',
+    });
+    expect(mocks.d1.statements[0].sql).toContain('INSERT OR IGNORE');
+    expect(JSON.stringify(mocks.d1.statements)).not.toContain('username');
+  });
+
+  it('rejects unknown client event fields and event types before writing', async () => {
+    const response = await supertest(app)
+      .post('/tenant/security-events')
+      .send({
+        deviceId: 'device-install-1234567890',
+        events: [{
+          clientEventId: 'device-install-1234567890:42',
+          eventType: 'staff_login_denied',
+          occurredAt: '2026-12-02T10:00:00.000Z',
+          username: 'private-user',
+        }],
+      });
+
+    expect(response.status).toBe(400);
+    expect(mocks.d1.batch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a client event whose device does not match the staff session', async () => {
+    const response = await supertest(app)
+      .post('/tenant/security-events')
+      .set('x-test-token-use', 'staff')
+      .set('x-test-device-id', 'device-install-1234567890')
+      .send({
+        deviceId: 'another-install-1234567890',
+        events: [{
+          clientEventId: 'another-install-1234567890:42',
+          eventType: 'staff_login_denied',
+          occurredAt: '2026-12-02T10:00:00.000Z',
+        }],
+      });
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('DEVICE_MISMATCH');
+    expect(mocks.d1.batch).not.toHaveBeenCalled();
   });
 
   for (const role of ['manager', 'cashier']) {

@@ -58,6 +58,16 @@ describe('admin live invalidation mapping', () => {
     expect(contribution?.requiredPermissions).toEqual(['commercial:read']);
   });
 
+  it('refreshes security activity after client-reported sign-in events arrive', () => {
+    expect(adminLiveInvalidationFor(
+      'POST',
+      '/api/tenant/security-events',
+    )).toEqual({
+      resources: ['audit'],
+      requiredPermissions: ['audit:read'],
+    });
+  });
+
   it('refreshes operational records after app ledger uploads', () => {
     const shifts = adminLiveInvalidationFor('POST', '/api/shifts/sync');
     const evidence = adminLiveInvalidationFor('POST', '/api/evidence/sync');

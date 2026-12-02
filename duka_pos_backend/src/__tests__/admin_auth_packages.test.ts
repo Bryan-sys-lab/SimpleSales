@@ -50,6 +50,10 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 
+vi.mock('../lib/simple_rate_limit', () => ({
+  simpleRateLimit: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
+
 vi.mock('../lib/auth_audit', () => ({
   recordAuthAuditEvent: mocks.audit,
 }));

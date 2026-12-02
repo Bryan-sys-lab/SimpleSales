@@ -24,7 +24,7 @@ import { randomBytes, timingSafeEqual } from 'crypto';
 import type { Prisma } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
 import { asyncHandler, HttpError, requireUser } from '../lib/http';
-import { log } from '../lib/observability';
+import { log, safeErrorType } from '../lib/observability';
 import { finalizeSale } from './payhero-callback';
 
 let mpesaPaymentNotifier: (() => void) | null = null;
@@ -196,7 +196,7 @@ mpesaWebhookRoutes.post(
         log('error', 'mpesa.qr_finalize_failed', {
           transId,
           paymentId: qrPayment.id,
-          message: error instanceof Error ? error.message : 'unknown',
+          errorType: safeErrorType(error),
         });
       }
     }
