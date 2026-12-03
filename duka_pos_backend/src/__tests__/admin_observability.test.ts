@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     churnSnapshot: { findMany: vi.fn() },
     tenant: { findMany: vi.fn() },
     sale: { groupBy: vi.fn(), findMany: vi.fn(), aggregate: vi.fn() },
+    $queryRaw: vi.fn(),
   },
   database: { prepare: vi.fn(), batch: vi.fn() },
   statement: { bind: vi.fn(), all: vi.fn() },
@@ -56,6 +57,9 @@ describe('admin observability summaries', () => {
     mocks.statement.all.mockResolvedValue({
       results: [{ hour: '2026-11-23T12:00:00Z', count: 7 }],
     });
+    mocks.prisma.$queryRaw.mockResolvedValue([
+      { total_minor: 0, profit_minor: 0 },
+    ]);
   });
 
   it('returns an aggregate telemetry trend and top event types', async () => {

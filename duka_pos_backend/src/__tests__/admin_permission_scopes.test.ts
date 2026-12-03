@@ -19,4 +19,12 @@ describe('admin permission scopes', () => {
     expect(adminPermissionFor('GET', '/admin/tenants')).toBe('tenants:read');
     expect(adminPermissionFor('GET', '/admin/observability/sync-health')).toBe('analytics:read');
   });
+
+  it('scopes institution sharing reads and management to commercial permissions', () => {
+    expect(adminPermissionFor('GET', '/admin/data-sharing/institutions')).toBe('commercial:read');
+    expect(adminPermissionFor('GET', '/admin/data-sharing/grants')).toBe('commercial:read');
+    expect(adminPermissionFor('POST', '/admin/data-sharing/institutions')).toBe('commercial:manage');
+    expect(adminPermissionFor('POST', '/admin/data-sharing/institutions/partner-1/credentials')).toBe('commercial:manage');
+    expect(adminPermissionFor('POST', '/admin/data-sharing/institutions/partner-1/revoke')).toBe('commercial:manage');
+  });
 });

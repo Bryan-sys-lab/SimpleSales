@@ -74,6 +74,7 @@ describe('admin live invalidation mapping', () => {
     const operationalPaths = [
       '/api/returns',
       '/api/purchases',
+      '/api/supplier-payments',
       '/api/stock-movements/sync',
       '/api/till-movements/sync',
       '/api/drawer-events/sync',

@@ -9,7 +9,7 @@ import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client';
-import { asyncHandler } from '../lib/http';
+import { asyncHandler, HttpError } from '../lib/http';
 import { adminAuditSchema, adminListQuerySchema, billingProviderSchema, billingProviderSelectionSchema, commercialLedgerQuerySchema, platformAnnouncementSchema, taxRuleSchema, parseBody, subscriptionUpdateSchema, voucherCreateSchema } from '../lib/validation';
 import { getD1DatabaseBinding, prisma } from '../lib/prisma';
 import { prepareAdminAudit } from '../lib/admin_audit_d1';
@@ -238,6 +238,8 @@ const adminOperationalCollections = [
   'shifts',
   'returns',
   'purchases',
+  'supplier-payables',
+  'supplier-payments',
   'till-movements',
   'stock-movements',
   'drawer-events',
@@ -317,6 +319,15 @@ function projectOperationalFields(
     addNumber('inputVatMinor', 'Input VAT', 'kes_minor');
     addArrayCount('items', 'Items');
     addPresent('purchaseOrderUuid', 'Linked purchase order');
+  } else if (collection === 'supplier-payables') {
+    addNumber('amountMinor', 'Invoice amount', 'kes_minor');
+    addNumber('paidMinor', 'Paid', 'kes_minor');
+    addNumber('outstandingMinor', 'Outstanding', 'kes_minor');
+    addString('dueDate', 'Due date', 'datetime');
+  } else if (collection === 'supplier-payments') {
+    addNumber('amountMinor', 'Payment amount', 'kes_minor');
+    addToken('paymentMethod', 'Payment method');
+    addToken('payableUuid', 'Payable ID');
   } else if (collection === 'till-movements') {
     addToken('movementType', 'Movement');
     addNumber('amountMinor', 'Amount', 'kes_minor');
@@ -404,6 +415,237 @@ router.get('/operational-ledger', asyncHandler(async (req: Request, res: Respons
           entryType: record.entryType,
           amountMinor: record.amountMinor,
           paymentMethod: record.paymentMethod,
+        }),
+      })),
+      nextCursor: page.nextCursor,
+    });
+  }
+  if (query.collection === 'financial_evidence') {
+    const db = getD1DatabaseBinding();
+    const cursorRecord = query.cursor
+      ? await db.prepare(`
+          SELECT occurred_at_utc
+          FROM financial_evidence_events
+          WHERE id = ?${query.tenantId ? ' AND tenant_id = ?' : ''}
+        `).bind(
+        query.cursor,
+        ...(query.tenantId ? [query.tenantId] : []),
+      ).first<{ occurred_at_utc: string }>()
+      : null;
+    if (query.cursor && !cursorRecord) {
+      throw new HttpError(400, 'Invalid financial evidence cursor');
+    }
+
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (query.tenantId) {
+      conditions.push('e.tenant_id = ?');
+      values.push(query.tenantId);
+    }
+    if (cursorRecord) {
+      conditions.push('(e.occurred_at_utc < ? OR (e.occurred_at_utc = ? AND e.id < ?))');
+      values.push(cursorRecord.occurred_at_utc, cursorRecord.occurred_at_utc, query.cursor);
+    }
+    const rows = await db.prepare(`
+      SELECT e.id, e.tenant_id, e.event_type, e.source_type, e.occurred_at_utc,
+             e.revenue_minor, e.cash_in_minor, e.cash_out_minor, e.cogs_minor,
+             e.operating_expense_minor, e.tax_collected_minor,
+             e.receivable_delta_minor, e.payable_delta_minor,
+             e.customer_deposit_delta_minor, e.inventory_delta_milliunits,
+             e.server_integrity_hash, e.chain_status, t.shop_name
+      FROM financial_evidence_events e
+      LEFT JOIN tenants t ON t.id = e.tenant_id
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY e.occurred_at_utc DESC, e.id DESC
+      LIMIT ?
+    `).bind(...values, query.limit + 1).all<{
+      id: string;
+      tenant_id: string;
+      event_type: string;
+      source_type: string;
+      occurred_at_utc: string;
+      revenue_minor: number;
+      cash_in_minor: number;
+      cash_out_minor: number;
+      cogs_minor: number;
+      operating_expense_minor: number;
+      tax_collected_minor: number;
+      receivable_delta_minor: number;
+      payable_delta_minor: number;
+      customer_deposit_delta_minor: number;
+      inventory_delta_milliunits: number;
+      server_integrity_hash: string | null;
+      chain_status: string;
+      shop_name: string | null;
+    }>();
+    const page = adminPage(rows.results ?? [], query.limit);
+    return res.json({
+      records: page.records.map((record) => ({
+        id: record.id,
+        tenantId: record.tenant_id,
+        shopName: redactPiiText(record.shop_name) ?? 'Shop',
+        createdAt: record.occurred_at_utc,
+        status: /^[a-zA-Z0-9_-]{1,80}$/.test(record.chain_status)
+          ? record.chain_status
+          : null,
+        fields: projectOperationalFields('financial_evidence', {
+          eventType: record.event_type,
+          sourceType: record.source_type,
+          occurredAtUtc: record.occurred_at_utc,
+          revenueMinor: record.revenue_minor,
+          cashInMinor: record.cash_in_minor,
+          cashOutMinor: record.cash_out_minor,
+          cogsMinor: record.cogs_minor,
+          operatingExpenseMinor: record.operating_expense_minor,
+          taxCollectedMinor: record.tax_collected_minor,
+          receivableDeltaMinor: record.receivable_delta_minor,
+          payableDeltaMinor: record.payable_delta_minor,
+          customerDepositDeltaMinor: record.customer_deposit_delta_minor,
+          inventoryDeltaMilliunits: record.inventory_delta_milliunits,
+          serverIntegrityHash: record.server_integrity_hash,
+        }),
+      })),
+      nextCursor: page.nextCursor,
+    });
+  }
+  if (query.collection === 'supplier-payables') {
+    const db = getD1DatabaseBinding();
+    const cursorRecord = query.cursor
+      ? await db.prepare(`
+          SELECT created_at
+          FROM supplier_payables
+          WHERE id = ?${query.tenantId ? ' AND tenant_id = ?' : ''}
+        `).bind(
+        query.cursor,
+        ...(query.tenantId ? [query.tenantId] : []),
+      ).first<{ created_at: string }>()
+      : null;
+    if (query.cursor && !cursorRecord) {
+      throw new HttpError(400, 'Invalid supplier payable cursor');
+    }
+
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (query.tenantId) {
+      conditions.push('p.tenant_id = ?');
+      values.push(query.tenantId);
+    }
+    if (cursorRecord) {
+      conditions.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
+      values.push(cursorRecord.created_at, cursorRecord.created_at, query.cursor);
+    }
+    const rows = await db.prepare(`
+      SELECT p.id, p.tenant_id, p.amount_minor, p.due_date, p.created_at,
+             COALESCE((
+               SELECT SUM(payment.amount_minor)
+               FROM supplier_payments payment
+               WHERE payment.tenant_id = p.tenant_id AND payment.payable_id = p.id
+             ), 0) AS paid_minor,
+             t.shop_name
+      FROM supplier_payables p
+      LEFT JOIN tenants t ON t.id = p.tenant_id
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY p.created_at DESC, p.id DESC
+      LIMIT ?
+    `).bind(...values, query.limit + 1).all<{
+      id: string;
+      tenant_id: string;
+      amount_minor: number;
+      paid_minor: number;
+      due_date: string | null;
+      created_at: string;
+      shop_name: string | null;
+    }>();
+    const page = adminPage(rows.results ?? [], query.limit);
+    return res.json({
+      records: page.records.map((record) => {
+        const outstandingMinor = record.amount_minor - record.paid_minor;
+        const isOverdue = Boolean(
+          record.due_date &&
+          record.due_date < new Date().toISOString().slice(0, 10),
+        );
+        const status = outstandingMinor < 0
+          ? 'overpaid'
+          : outstandingMinor === 0
+          ? 'settled'
+          : isOverdue
+            ? 'overdue'
+            : record.paid_minor > 0
+              ? 'partially_paid'
+              : 'unpaid';
+        return {
+          id: record.id,
+          tenantId: record.tenant_id,
+          shopName: redactPiiText(record.shop_name) ?? 'Shop',
+          createdAt: record.created_at,
+          status,
+          fields: projectOperationalFields('supplier-payables', {
+            amountMinor: record.amount_minor,
+            paidMinor: record.paid_minor,
+            outstandingMinor,
+            dueDate: record.due_date,
+          }),
+        };
+      }),
+      nextCursor: page.nextCursor,
+    });
+  }
+  if (query.collection === 'supplier-payments') {
+    const db = getD1DatabaseBinding();
+    const cursorRecord = query.cursor
+      ? await db.prepare(`
+          SELECT created_at
+          FROM supplier_payments
+          WHERE id = ?${query.tenantId ? ' AND tenant_id = ?' : ''}
+        `).bind(
+        query.cursor,
+        ...(query.tenantId ? [query.tenantId] : []),
+      ).first<{ created_at: string }>()
+      : null;
+    if (query.cursor && !cursorRecord) {
+      throw new HttpError(400, 'Invalid supplier payment cursor');
+    }
+
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (query.tenantId) {
+      conditions.push('p.tenant_id = ?');
+      values.push(query.tenantId);
+    }
+    if (cursorRecord) {
+      conditions.push('(p.created_at < ? OR (p.created_at = ? AND p.id < ?))');
+      values.push(cursorRecord.created_at, cursorRecord.created_at, query.cursor);
+    }
+    const rows = await db.prepare(`
+      SELECT p.id, p.tenant_id, p.amount_minor, p.payment_method, p.created_at,
+             payable.uuid AS payable_uuid, t.shop_name
+      FROM supplier_payments p
+      INNER JOIN supplier_payables payable ON payable.id = p.payable_id
+      LEFT JOIN tenants t ON t.id = p.tenant_id
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY p.created_at DESC, p.id DESC
+      LIMIT ?
+    `).bind(...values, query.limit + 1).all<{
+      id: string;
+      tenant_id: string;
+      amount_minor: number;
+      payment_method: string;
+      created_at: string;
+      payable_uuid: string;
+      shop_name: string | null;
+    }>();
+    const page = adminPage(rows.results ?? [], query.limit);
+    return res.json({
+      records: page.records.map((record) => ({
+        id: record.id,
+        tenantId: record.tenant_id,
+        shopName: redactPiiText(record.shop_name) ?? 'Shop',
+        createdAt: record.created_at,
+        status: null,
+        fields: projectOperationalFields('supplier-payments', {
+          amountMinor: record.amount_minor,
+          paymentMethod: record.payment_method,
+          payableUuid: record.payable_uuid,
         }),
       })),
       nextCursor: page.nextCursor,
@@ -1283,6 +1525,179 @@ router.post('/commercial/partners/credentials/:credentialId/revoke', asyncHandle
   await recordAuthAuditEvent({ actorType: 'admin', actorId: req.auth?.sub ?? null, action: 'admin.partner_credential.revoke', outcome: 'success', ip: req.ip, userAgent: req.get('user-agent'), metadata: { credentialId, reason: input.reason } });
   log('info', 'partner.credential_revoked', { credentialId, reason: input.reason });
   return res.json({ status: 'revoked' });
+}));
+
+router.get('/data-sharing/institutions', asyncHandler(async (req: Request, res: Response) => {
+  const institutions = await prisma.partner.findMany({
+    select: {
+      id: true,
+      legalName: true,
+      contractRef: true,
+      status: true,
+      dataAccessPurposes: true,
+      credentials: {
+        select: { id: true, status: true, expiresAt: true, revokedAt: true, quotaPerDay: true },
+        orderBy: { createdAt: 'desc' },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  return res.json({
+    liveAccessEnabled: process.env.MERCHANT_DATA_SHARING_ENABLED === 'true',
+    institutions: institutions.filter((institution) =>
+      Array.isArray(institution.dataAccessPurposes) && institution.dataAccessPurposes.length > 0,
+    ),
+  });
+}));
+
+router.post('/data-sharing/institutions', asyncHandler(async (req: Request, res: Response) => {
+  const input = z.object({
+    legalName: z.string().trim().min(2).max(200),
+    contractRef: z.string().trim().min(2).max(200),
+    purpose: z.string().trim().min(10).max(1000),
+    dataAccessPurposes: z.array(z.enum(['lending', 'insurance'])).min(1).max(2)
+      .refine((value) => new Set(value).size === value.length),
+  }).strict().parse(req.body);
+  const partner = await prisma.partner.create({
+    data: {
+      legalName: input.legalName,
+      contractRef: input.contractRef,
+      purpose: input.purpose,
+      dataAccessPurposes: [...input.dataAccessPurposes].sort(),
+      status: 'contracted',
+    },
+    select: { id: true, legalName: true, status: true, dataAccessPurposes: true },
+  });
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'register_data_sharing_institution',
+      targetType: 'partner',
+      targetId: partner.id,
+      tenantId: null,
+    },
+  });
+  return res.status(201).json({ institution: partner });
+}));
+
+router.post('/data-sharing/institutions/:partnerId/credentials', asyncHandler(async (req: Request, res: Response) => {
+  const partnerId = z.string().trim().min(1).max(120).parse(req.params.partnerId);
+  const input = z.object({
+    expiresAt: z.string().datetime({ offset: true }),
+    quotaPerDay: z.number().int().min(1).max(1000).default(100),
+  }).strict().parse(req.body);
+  const expiresAt = new Date(input.expiresAt);
+  if (expiresAt <= new Date() || expiresAt.getTime() > Date.now() + 365 * 24 * 60 * 60 * 1000) {
+    return res.status(400).json({ error: 'Institution credentials must expire within one year' });
+  }
+  const partner = await prisma.partner.findUnique({
+    where: { id: partnerId },
+    select: { id: true, status: true, dataAccessPurposes: true },
+  });
+  if (
+    !partner ||
+    partner.status !== 'contracted' ||
+    !Array.isArray(partner.dataAccessPurposes) ||
+    partner.dataAccessPurposes.length === 0
+  ) {
+    return res.status(404).json({ error: 'Contracted data-sharing institution not found' });
+  }
+  const rawKey = `duka-data-${crypto.randomBytes(32).toString('base64url')}`;
+  const credential = await prisma.partnerCredential.create({
+    data: {
+      partnerId,
+      keyPrefix: rawKey.substring(0, 16),
+      keyHash: crypto.createHash('sha256').update(rawKey).digest('hex'),
+      expiresAt,
+      quotaPerDay: input.quotaPerDay,
+    },
+    select: { id: true, keyPrefix: true, expiresAt: true, quotaPerDay: true },
+  });
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'issue_data_sharing_credential',
+      targetType: 'partner_credential',
+      targetId: credential.id,
+      tenantId: null,
+    },
+  });
+  return res.status(201).json({ credential, oneTimeKey: rawKey });
+}));
+
+router.get('/data-sharing/grants', asyncHandler(async (req: Request, res: Response) => {
+  const query = adminCursorListQuerySchema.parse(req.query);
+  const limit = Math.min(query.limit ?? 50, 100);
+  const grants = await prisma.merchantDataShareGrant.findMany({
+    include: {
+      tenant: { select: { id: true, shopName: true } },
+      partner: { select: { id: true, legalName: true } },
+      evidence: { select: { payload: true, contentHash: true, generatedAt: true } },
+      _count: { select: { accesses: true } },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    take: limit + 1,
+  });
+  const page = adminPage(grants, limit);
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'view_merchant_data_share_grants',
+      targetType: 'merchant_data_share_grant',
+      targetId: null,
+      tenantId: null,
+    },
+  });
+  return res.json({
+    grants: page.records.map((grant) => ({
+      id: grant.id,
+      tenant: grant.tenant,
+      institution: grant.partner,
+      purpose: grant.purpose,
+      scopes: Array.isArray(grant.scopes) ? grant.scopes : [],
+      periodStart: grant.periodStart.toISOString(),
+      periodEnd: grant.periodEnd.toISOString(),
+      createdAt: grant.createdAt.toISOString(),
+      expiresAt: grant.expiresAt.toISOString(),
+      revokedAt: grant.revokedAt?.toISOString() ?? null,
+      status: grant.status === 'active' && grant.expiresAt <= new Date() ? 'expired' : grant.status,
+      evidencePack: grant.evidence ? {
+        payload: grant.evidence.payload,
+        contentHash: grant.evidence.contentHash,
+        generatedAt: grant.evidence.generatedAt.toISOString(),
+      } : null,
+      recipientReadCount: grant._count.accesses,
+    })),
+    nextCursor: page.nextCursor,
+  });
+}));
+
+router.post('/data-sharing/institutions/:partnerId/revoke', asyncHandler(async (req: Request, res: Response) => {
+  const partnerId = z.string().trim().min(1).max(120).parse(req.params.partnerId);
+  const updated = await prisma.partner.updateMany({
+    where: { id: partnerId, status: 'contracted' },
+    data: { status: 'suspended' },
+  });
+  if (updated.count !== 1) return res.status(404).json({ error: 'Active data-sharing institution not found' });
+  await prisma.partnerCredential.updateMany({
+    where: { partnerId, status: 'active' },
+    data: { status: 'revoked', revokedAt: new Date() },
+  });
+  await prisma.merchantDataShareGrant.updateMany({
+    where: { partnerId, status: 'active' },
+    data: { status: 'revoked', revokedAt: new Date() },
+  });
+  await prisma.adminAuditLog.create({
+    data: {
+      adminId: req.auth?.sub ?? 'unknown',
+      action: 'suspend_data_sharing_institution',
+      targetType: 'partner',
+      targetId: partnerId,
+      tenantId: null,
+    },
+  });
+  return res.json({ status: 'suspended' });
 }));
 
 router.get('/commercial/data-intelligence/datasets', asyncHandler(async (req: Request, res: Response) => {

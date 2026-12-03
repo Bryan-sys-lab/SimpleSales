@@ -47,6 +47,10 @@ describe('sale report pool allocations', () => {
       paymentReference: null,
       total: 10,
       profit: 2,
+      discountMinor: 75,
+      paymentVerified: false,
+      amountTenderedMinor: 900,
+      changeGivenMinor: 0,
       poolAllocationsJson: JSON.stringify(poolAllocations),
       buyerName: null,
       buyerTin: null,
@@ -58,5 +62,8 @@ describe('sale report pool allocations', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.poolAllocations).toEqual(poolAllocations);
+    expect(response.body.discountMinor).toBe(75);
+    expect(response.body.paymentVerified).toBe(false);
+    expect(response.body.amountTenderedMinor).toBe(900);
   });
 });

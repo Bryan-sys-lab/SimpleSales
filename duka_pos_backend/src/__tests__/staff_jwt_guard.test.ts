@@ -23,6 +23,7 @@ describe('staff JWT guardrails', () => {
       path.normalize(path.join(root, 'lib', 'jwt.ts')),
       path.normalize(path.join(root, 'lib', 'staff_session.ts')),
       path.normalize(path.join(__dirname, 'staff_jwt_guard.test.ts')),
+      path.normalize(path.join(__dirname, 'jwt_access_ttl.test.ts')),
     ]);
     const offenders: string[] = [];
     for (const file of walk(root)) {

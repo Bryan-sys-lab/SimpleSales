@@ -377,6 +377,7 @@ export function adminPermissionFor(method: string, path: string): string | null 
   if (/\/admin\/dashboard(?:\/|$)/.test(path)) return method === 'GET' ? 'analytics:read' : 'system:read';
   if (/\/commercial\/(?:ledger|aggregate-preview|quality)/.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
   if (/\/commercial\//.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
+  if (/\/data-sharing\//.test(path)) return method === 'GET' ? 'commercial:read' : 'commercial:manage';
   if (/\/audit/.test(path)) return 'audit:read';
   if (/\/analytics|\/churn|\/financials|\/sales|\/products|\/expenses|\/laybys|\/exchanges|\/tax-compliance|\/operational-ledger/.test(path)) return 'analytics:read';
   if (/\/billing\/provider(?:\/|$)/.test(path)) return method === 'GET' ? 'configuration:read' : 'configuration:manage';

@@ -6,6 +6,7 @@ import {
   parseBody,
   operationalSyncSchema,
   purchaseSyncSchema,
+  supplierPaymentSyncSchema,
   shotCupsSyncSchema,
   stockMovementsSyncSchema
 } from '../lib/validation';
@@ -48,6 +49,7 @@ router.get(
       'shot-cups': 'shotCups',
       returns: 'returns',
       purchases: 'purchases',
+      'supplier-payments': 'supplierPayments',
       expenses: 'expenses',
       'till-movements': 'tillMovements',
       'stock-movements': 'stockMovements',
@@ -56,6 +58,52 @@ router.get(
       exchanges: 'exchanges'
     };
     const key = keyByPath[pathKind] ?? pathKind;
+    if (pathKind === 'supplier-payments') {
+      const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+      const offset = Math.max(Number(req.query.offset) || 0, 0);
+      const payables = await prisma.supplierPayable.findMany({
+        where: { tenantId: user.tenantId },
+        include: {
+          payments: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        skip: offset,
+        take: limit,
+      });
+      return res.json({
+        supplierPayables: payables.map((payable) => ({
+          uuid: payable.uuid,
+          deviceId: payable.deviceId,
+          receiptLocalId: payable.receiptLocalId,
+          supplierUuid: payable.supplierUuid,
+          supplierName: payable.supplierName,
+          invoiceRef: payable.invoiceRef,
+          amountMinor: payable.amountMinor,
+          dueDate: payable.dueDate,
+          createdAt: payable.createdAt.toISOString(),
+          paidMinor: payable.payments.reduce(
+            (total, payment) => total + payment.amountMinor,
+            0,
+          ),
+          outstandingMinor: payable.amountMinor - payable.payments.reduce(
+            (total, payment) => total + payment.amountMinor,
+            0,
+          ),
+          payments: payable.payments.map((payment) => ({
+            localId: payment.localId,
+            deviceId: payment.deviceId,
+            amountMinor: payment.amountMinor,
+            paymentMethod: payment.paymentMethod,
+            reference: payment.reference,
+            staffName: payment.staffName,
+            createdAt: payment.createdAt.toISOString(),
+          })),
+        })),
+        nextOffset: payables.length === limit ? offset + payables.length : null,
+      });
+    }
     const rawSince = typeof req.query.since === 'string' ? req.query.since : null;
     const [sinceValue, sinceId] = rawSince?.includes('|') ? rawSince.split('|', 2) : [rawSince, null];
     const since = sinceValue ? new Date(sinceValue) : null;
@@ -114,7 +162,8 @@ router.post(
       'stock-movements': 'stockMovements',
       'drawer-events': 'drawerEvents',
       laybys: 'laybys',
-      exchanges: 'exchanges'
+      exchanges: 'exchanges',
+      'supplier-payments': 'supplierPayments',
     };
     const key = keyByPath[pathKind] ?? pathKind;
     const raw = req.body?.[key] ?? req.body;
@@ -292,6 +341,98 @@ router.post(
       })));
       return res.json({ synced });
     }
+    if (pathKind === 'supplier-payments') {
+      const { supplierPayments } = parseBody(supplierPaymentSyncSchema, {
+        supplierPayments: records,
+      });
+      const db = getD1DatabaseBinding();
+      const syncedPayments: Array<{ localId: number; remoteId: string }> = [];
+      const seen = new Set<string>();
+      for (const payment of supplierPayments) {
+        const key = `${payment.deviceId}:${payment.localId}`;
+        if (seen.has(key)) {
+          throw new HttpError(400, 'Duplicate supplier payment in batch');
+        }
+        seen.add(key);
+
+        const payable = await db.prepare(`
+              SELECT id, supplier_uuid, amount_minor
+              FROM supplier_payables
+              WHERE tenant_id = ? AND uuid = ?
+            `).bind(user.tenantId, payment.payableUuid)
+            .first<{ id: string; supplier_uuid: string; amount_minor: number }>();
+        if (!payable || payable.supplier_uuid !== payment.supplierUuid) {
+          throw new HttpError(409, 'Supplier payment references an unavailable payable');
+        }
+
+        const existing = await db.prepare(`
+          SELECT id, supplier_uuid, payable_id, amount_minor, payment_method,
+                 reference, staff_name, created_at
+          FROM supplier_payments
+          WHERE tenant_id = ? AND device_id = ? AND local_id = ?
+        `).bind(user.tenantId, payment.deviceId, payment.localId)
+          .first<{
+            id: string;
+            supplier_uuid: string;
+            payable_id: string;
+            amount_minor: number;
+            payment_method: string;
+            reference: string | null;
+            staff_name: string;
+            created_at: string;
+          }>();
+        const createdAt = new Date(payment.createdAt).toISOString();
+        if (existing) {
+          const exactRetry = existing.supplier_uuid === payment.supplierUuid
+            && existing.payable_id === payable.id
+            && existing.amount_minor === payment.amountMinor
+            && existing.payment_method === payment.paymentMethod
+            && existing.reference === (payment.reference ?? null)
+            && existing.staff_name === payment.staffName
+            && new Date(existing.created_at).toISOString() === createdAt;
+          if (!exactRetry) {
+            throw new HttpError(409, 'A supplier payment cannot be replaced');
+          }
+          syncedPayments.push({ localId: payment.localId, remoteId: existing.id });
+          continue;
+        }
+
+        const paid = await db.prepare(`
+          SELECT COALESCE(SUM(amount_minor), 0) AS total_minor
+          FROM supplier_payments
+          WHERE tenant_id = ? AND payable_id = ?
+        `).bind(user.tenantId, payable.id).first<{ total_minor: number }>();
+        if ((paid?.total_minor ?? 0) + payment.amountMinor > payable.amount_minor) {
+          throw new HttpError(409, 'Supplier payments exceed the payable amount');
+        }
+        const remoteId = globalThis.crypto.randomUUID();
+        const result = await db.prepare(`
+          INSERT INTO supplier_payments (
+            id, tenant_id, device_id, local_id, supplier_uuid, payable_id,
+            amount_minor, payment_method, reference, staff_name, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (tenant_id, device_id, local_id) DO NOTHING
+        `).bind(
+          remoteId,
+          user.tenantId,
+          payment.deviceId,
+          payment.localId,
+          payment.supplierUuid,
+          payable.id,
+          payment.amountMinor,
+          payment.paymentMethod,
+          payment.reference ?? null,
+          payment.staffName,
+          createdAt,
+        ).run();
+        if (result.meta.changes !== 1) {
+          throw new HttpError(409, 'Supplier payment changed concurrently; retry the sync');
+        }
+        syncedPayments.push({ localId: payment.localId, remoteId });
+      }
+      return res.json({ synced: syncedPayments });
+    }
+
     const { records: valid } = pathKind === 'purchases'
       ? parseBody(purchaseSyncSchema, { records })
       : parseBody(operationalSyncSchema, { records });
@@ -310,6 +451,73 @@ router.post(
         payload: record,
         createdAt: new Date(record.createdAt ?? new Date().toISOString()),
       }))));
+      if (pathKind === 'purchases') {
+        const { records: purchases } = parseBody(purchaseSyncSchema, { records });
+        const db = getD1DatabaseBinding();
+        for (const purchase of purchases) {
+          if (purchase.paidFrom !== 'credit'
+            || !purchase.supplierUuid
+            || !purchase.payableUuid
+            || !purchase.total
+            || purchase.total <= 0) {
+            continue;
+          }
+          const deviceId = purchase.deviceId ?? 'legacy';
+          const createdAt = new Date(
+            purchase.createdAt ?? new Date().toISOString(),
+          ).toISOString();
+          const existing = await db.prepare(`
+            SELECT id, uuid, supplier_uuid, supplier_name, invoice_ref, amount_minor,
+                   due_date, created_at
+            FROM supplier_payables
+            WHERE tenant_id = ? AND device_id = ? AND receipt_local_id = ?
+          `).bind(user.tenantId, deviceId, purchase.localId)
+            .first<{
+              id: string;
+              uuid: string;
+              supplier_uuid: string;
+              supplier_name: string;
+              invoice_ref: string | null;
+              amount_minor: number;
+              due_date: string | null;
+              created_at: string;
+            }>();
+          const exactRetry = existing
+            && existing.supplier_uuid === purchase.supplierUuid
+            && existing.supplier_name === (purchase.supplierName ?? '')
+            && existing.invoice_ref === (purchase.invoiceNumber ?? null)
+            && existing.amount_minor === purchase.total
+            && existing.due_date === (purchase.supplierDueDate ?? null)
+            && new Date(existing.created_at).toISOString() === createdAt;
+          if (existing && !exactRetry) {
+            throw new HttpError(409, 'A supplier payable invoice cannot be replaced');
+          }
+          if (existing) continue;
+
+          const result = await db.prepare(`
+            INSERT INTO supplier_payables (
+              id, tenant_id, device_id, receipt_local_id, uuid, supplier_uuid,
+              supplier_name, invoice_ref, amount_minor, due_date, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (tenant_id, device_id, receipt_local_id) DO NOTHING
+          `).bind(
+            globalThis.crypto.randomUUID(),
+            user.tenantId,
+            deviceId,
+            purchase.localId,
+            purchase.payableUuid,
+            purchase.supplierUuid,
+            purchase.supplierName ?? '',
+            purchase.invoiceNumber ?? null,
+            purchase.total,
+            purchase.supplierDueDate ?? null,
+            createdAt,
+          ).run();
+          if (result.meta.changes !== 1) {
+            throw new HttpError(409, 'Supplier payable changed concurrently; retry the sync');
+          }
+        }
+      }
       if (Array.isArray(raw)) return res.json({ synced });
       return res.json({
         localId: synced[0]?.localId,

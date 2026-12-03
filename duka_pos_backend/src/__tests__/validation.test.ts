@@ -3,6 +3,89 @@ import { costPoolSyncSchema, parseBody, paymentQrSchema, paymentSchema, productV
 import { missingVariantParentIds } from '../routes/product-variants';
 
 describe('request validation', () => {
+  it('enforces signed immutable credit entry types', () => {
+    const payment = parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'payment-1',
+        customerUuid: 'customer-1',
+        entryType: 'payment',
+        amountMinor: -500,
+        paymentMethod: 'cash',
+        staffName: 'Cashier',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    });
+
+    expect(payment.entries[0].amountMinor).toBe(-500);
+
+    expect(() => parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'payment-2',
+        customerUuid: 'customer-1',
+        entryType: 'payment',
+        amountMinor: 500,
+        paymentMethod: 'cash',
+        staffName: 'Cashier',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    })).toThrow();
+    expect(() => parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'charge-1',
+        customerUuid: 'customer-1',
+        entryType: 'charge',
+        amountMinor: -500,
+        staffName: 'Cashier',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    })).toThrow();
+  });
+
+  it('accepts only real contractual due dates on credit charges', () => {
+    const charge = parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'charge-with-due-date',
+        customerUuid: 'customer-1',
+        entryType: 'charge',
+        amountMinor: 500,
+        staffName: 'Cashier',
+        dueDate: '2026-11-30',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    });
+    expect(charge.entries[0].dueDate).toBe('2026-11-30');
+
+    expect(() => parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'charge-invalid-date',
+        customerUuid: 'customer-1',
+        entryType: 'charge',
+        amountMinor: 500,
+        staffName: 'Cashier',
+        dueDate: '2026-02-30',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    })).toThrow();
+    expect(() => parseBody(creditSyncSchema, {
+      customers: [],
+      entries: [{
+        localUuid: 'payment-with-due-date',
+        customerUuid: 'customer-1',
+        entryType: 'payment',
+        amountMinor: -500,
+        paymentMethod: 'cash',
+        staffName: 'Cashier',
+        dueDate: '2026-11-30',
+        createdAt: '2026-10-24T12:00:00.000Z',
+      }],
+    })).toThrow();
+  });
+
   it('allows only explicit VAT return lifecycle states', () => {
     expect(parseBody(vatReturnStatusSchema, {
       periodStart: '2026-10-01T00:00:00.000Z',
@@ -182,7 +265,7 @@ describe('request validation', () => {
     })).toThrow();
   });
 
-  it('accepts optional line tax snapshots for offline sale replay', () => {
+  it('accepts sale-time tax, discount, and payment snapshots for offline replay', () => {
     const input = parseBody(salesSyncSchema, {
       sales: [{
         localId: 11,
@@ -190,6 +273,8 @@ describe('request validation', () => {
         paymentMethod: 'cash',
         total: 1160,
         profit: 560,
+        discountMinor: 75,
+        paymentVerified: false,
         amountTendered: 1160,
         changeGiven: 0,
         createdAt: '2026-10-24T12:00:00.000Z',
@@ -197,6 +282,8 @@ describe('request validation', () => {
           productName: 'VAT soda',
           qty: 1,
           unitPrice: 1160,
+          listUnitPriceMinor: 1235,
+          discountMinor: 75,
           unitCost: 600,
           vatMinor: 160,
           taxableMinor: 1000,
@@ -204,6 +291,10 @@ describe('request validation', () => {
       }],
     });
     expect(input.sales[0].items[0].taxableMinor).toBe(1000);
+    expect(input.sales[0].discountMinor).toBe(75);
+    expect(input.sales[0].paymentVerified).toBe(false);
+    expect(input.sales[0].items[0].listUnitPriceMinor).toBe(1235);
+    expect(input.sales[0].items[0].discountMinor).toBe(75);
   });
 
   it('validates pool sale allocations and cost pool accounting snapshots', () => {

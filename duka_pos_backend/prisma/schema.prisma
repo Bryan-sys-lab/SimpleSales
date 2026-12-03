@@ -27,61 +27,66 @@ model Tenant {
 
   payheroChannelId Int? @map("payhero_channel_id")
 
-  payheroCredentialId String? @map("payhero_credential_id")
-  payheroChannelType String? @map("payhero_channel_type")
-  payheroChannelShortCode String? @map("payhero_channel_short_code")
+  payheroCredentialId         String? @map("payhero_credential_id")
+  payheroChannelType          String? @map("payhero_channel_type")
+  payheroChannelShortCode     String? @map("payhero_channel_short_code")
   payheroChannelAccountNumber String? @map("payhero_channel_account_number")
 
   /// Safaricom Dynamic QR configuration. These are populated from the
   /// registered till/paybill channel; bank channels do not support this QR
   /// contract.
-  mpesaQrCpi      String? @map("mpesa_qr_cpi")
-  mpesaQrTrxCode  String? @map("mpesa_qr_trx_code")
+  mpesaQrCpi     String? @map("mpesa_qr_cpi")
+  mpesaQrTrxCode String? @map("mpesa_qr_trx_code")
 
   tin       String?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime  @default(now()) @map("created_at")
   deletedAt DateTime? @map("deleted_at")
 
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  profiles               Profile[]
-  products               Product[]
-  productVariants        ProductVariant[]
-  sales                  Sale[]
-  saleEvidence           SaleEvidence[]
-  salePayments           SalePayment[]
-  saleItems              SaleItem[]
-  stockAdjustments       StockAdjustment[]
-  payments               Payment[]
+  profiles                    Profile[]
+  products                    Product[]
+  productVariants             ProductVariant[]
+  sales                       Sale[]
+  saleEvidence                SaleEvidence[]
+  salePayments                SalePayment[]
+  saleItems                   SaleItem[]
+  stockAdjustments            StockAdjustment[]
+  payments                    Payment[]
   payHeroChannelRegistrations PayHeroChannelRegistration[]
-  deletionLedgers        DeletionLedger[]
-  verificationChallenges VerificationChallenge[]
-  appSessions            AppSession[]
-  etimsDevices           EtimsDevice[]
-  etimsReceipts          EtimsReceipt[]
-  etimsZReports          EtimsZReport[]
-  mpesaIncoming          MpesaIncoming[]
-  receiptLinks           ReceiptLink[]
-  telemetryEvents        TelemetryEvent[]        @relation("TenantTelemetryEvents")
-  churnSnapshots         ChurnSnapshot[]         @relation("TenantChurnSnapshots")
-  supportTickets         SupportTicket[]
-  cloudBackups           CloudBackup[]
-  customers              Customer[]
-  creditLedger           CreditLedger[]
-  syncRecords            SyncRecord[]
-  saleSyncConflicts      SaleSyncConflict[]
-  taxEntityLinks         ShopTaxEntity[]
-  costPools              CostPool[]
-  deviceDiagnostics      DeviceDiagnostic[]
-  subscription           TenantSubscription?
-  subscriptionPayments   SubscriptionPayment[]
-  accessVouchers         AccessVoucher[]
-  membershipRequests     MembershipRequest[]
-  membershipAgreements   MembershipAgreement[]
-  businessContext        BusinessContext?
-  commercialConsentGrants CommercialConsentGrant[]
+  deletionLedgers             DeletionLedger[]
+  verificationChallenges      VerificationChallenge[]
+  appSessions                 AppSession[]
+  etimsDevices                EtimsDevice[]
+  etimsReceipts               EtimsReceipt[]
+  etimsZReports               EtimsZReport[]
+  mpesaIncoming               MpesaIncoming[]
+  receiptLinks                ReceiptLink[]
+  telemetryEvents             TelemetryEvent[]             @relation("TenantTelemetryEvents")
+  churnSnapshots              ChurnSnapshot[]              @relation("TenantChurnSnapshots")
+  supportTickets              SupportTicket[]
+  cloudBackups                CloudBackup[]
+  customers                   Customer[]
+  creditLedger                CreditLedger[]
+  creditLedgerAllocations     CreditLedgerAllocation[]     @relation("CreditAllocationTenant")
+  supplierPayables            SupplierPayable[]            @relation("SupplierPayableTenant")
+  supplierPayments            SupplierPayment[]            @relation("SupplierPaymentTenant")
+  syncRecords                 SyncRecord[]
+  saleSyncConflicts           SaleSyncConflict[]
+  taxEntityLinks              ShopTaxEntity[]
+  costPools                   CostPool[]
+  deviceDiagnostics           DeviceDiagnostic[]
+  subscription                TenantSubscription?
+  subscriptionPayments        SubscriptionPayment[]
+  accessVouchers              AccessVoucher[]
+  membershipRequests          MembershipRequest[]
+  membershipAgreements        MembershipAgreement[]
+  businessContext             BusinessContext?
+  commercialConsentGrants     CommercialConsentGrant[]
+  merchantDataShareGrants     MerchantDataShareGrant[]
 
-  ownerTransactions      OwnerTransaction[]
+  ownerTransactions       OwnerTransaction[]
+  financialEvidenceEvents FinancialEvidenceEvent[]
 
   @@map("tenants")
 }
@@ -89,23 +94,23 @@ model Tenant {
 /// Operational classification details supplied by a shop owner. This record
 /// is tenant scoped and is never a commercial contribution or consent record.
 model BusinessContext {
-  id                      String   @id @default(cuid())
-  tenantId                String   @unique @map("tenant_id")
-  appProfile              String   @map("app_profile")
-  primaryActivityCode     String?  @map("primary_activity_code")
-  primaryActivityStatus   String   @default("pending") @map("primary_activity_status")
-  activityScheme          String?  @map("activity_scheme")
-  activityVersion         String?  @map("activity_version")
-  secondaryActivityCodes  Json     @default("[]") @map("secondary_activity_codes")
-  operatorRoles           Json     @default("[]") @map("operator_roles")
-  salesChannels           Json     @default("[]") @map("sales_channels")
-  countyCode              String?  @map("county_code")
-  settlementContext       String   @default("unknown") @map("settlement_context")
-  fieldProvenance         Json     @default("{}") @map("field_provenance")
-  confirmedAt             DateTime? @map("confirmed_at")
-  schemaVersion           Int      @default(1) @map("schema_version")
-  createdAt               DateTime @default(now()) @map("created_at")
-  updatedAt               DateTime @updatedAt @map("updated_at")
+  id                     String    @id @default(cuid())
+  tenantId               String    @unique @map("tenant_id")
+  appProfile             String    @map("app_profile")
+  primaryActivityCode    String?   @map("primary_activity_code")
+  primaryActivityStatus  String    @default("pending") @map("primary_activity_status")
+  activityScheme         String?   @map("activity_scheme")
+  activityVersion        String?   @map("activity_version")
+  secondaryActivityCodes Json      @default("[]") @map("secondary_activity_codes")
+  operatorRoles          Json      @default("[]") @map("operator_roles")
+  salesChannels          Json      @default("[]") @map("sales_channels")
+  countyCode             String?   @map("county_code")
+  settlementContext      String    @default("unknown") @map("settlement_context")
+  fieldProvenance        Json      @default("{}") @map("field_provenance")
+  confirmedAt            DateTime? @map("confirmed_at")
+  schemaVersion          Int       @default(1) @map("schema_version")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -288,40 +293,43 @@ model CloudBackup {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@index([tenantId, workspaceKey, kind, createdAt])
   @@unique([tenantId, workspaceKey, kind, snapshotHash])
+  @@index([tenantId, workspaceKey, kind, createdAt])
   @@map("cloud_backups")
 }
 
 model Partner {
-  id             String   @id @default(cuid())
-  legalName      String   @map("legal_name")
-  status         String   @default("pending_contract")
-  contractRef    String?  @map("contract_ref")
-  purpose        String?
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id          String   @id @default(cuid())
+  legalName   String   @map("legal_name")
+  status      String   @default("pending_contract")
+  contractRef String?  @map("contract_ref")
+  purpose     String?
+  dataAccessPurposes Json @default("[]") @map("data_access_purposes")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   grants      PartnerGrant[]
   credentials PartnerCredential[]
   deliveries  PartnerDelivery[]
+  merchantDataShareGrants MerchantDataShareGrant[]
+  merchantDataShareAccesses MerchantDataShareAccess[]
 
   @@map("partners")
 }
 
 model PartnerGrant {
-  id             String   @id @default(cuid())
-  partnerId      String   @map("partner_id")
-  productId      String   @map("product_id")
-  snapshotId     String   @map("snapshot_id")
-  permittedScope String   @map("permitted_scope")
-  status         String   @default("active")
-  expiresAt      DateTime @map("expires_at")
-  quotaPerDay    Int      @default(100) @map("quota_per_day")
-  createdAt      DateTime @default(now()) @map("created_at")
+  id             String    @id @default(cuid())
+  partnerId      String    @map("partner_id")
+  productId      String    @map("product_id")
+  snapshotId     String    @map("snapshot_id")
+  permittedScope String    @map("permitted_scope")
+  status         String    @default("active")
+  expiresAt      DateTime  @map("expires_at")
+  quotaPerDay    Int       @default(100) @map("quota_per_day")
+  createdAt      DateTime  @default(now()) @map("created_at")
   revokedAt      DateTime? @map("revoked_at")
 
-  partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  partner    Partner           @relation(fields: [partnerId], references: [id], onDelete: Cascade)
   deliveries PartnerDelivery[]
 
   @@index([partnerId, status, expiresAt])
@@ -329,15 +337,15 @@ model PartnerGrant {
 }
 
 model PartnerCredential {
-  id          String   @id @default(cuid())
-  partnerId   String   @map("partner_id")
-  keyPrefix   String   @map("key_prefix")
-  keyHash     String   @unique @map("key_hash")
-  status      String   @default("active")
-  expiresAt   DateTime @map("expires_at")
-  quotaPerDay Int      @default(100) @map("quota_per_day")
+  id          String    @id @default(cuid())
+  partnerId   String    @map("partner_id")
+  keyPrefix   String    @map("key_prefix")
+  keyHash     String    @unique @map("key_hash")
+  status      String    @default("active")
+  expiresAt   DateTime  @map("expires_at")
+  quotaPerDay Int       @default(100) @map("quota_per_day")
   revokedAt   DateTime? @map("revoked_at")
-  createdAt   DateTime @default(now()) @map("created_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
 
   partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
 
@@ -346,17 +354,17 @@ model PartnerCredential {
 }
 
 model PartnerDelivery {
-  id        String   @id @default(cuid())
-  partnerId String   @map("partner_id")
-  grantId   String   @map("grant_id")
-  snapshotId String  @map("snapshot_id")
-  productId String   @map("product_id")
-  status    String
-  responseHash String? @map("response_hash")
-  createdAt DateTime @default(now()) @map("created_at")
+  id           String   @id @default(cuid())
+  partnerId    String   @map("partner_id")
+  grantId      String   @map("grant_id")
+  snapshotId   String   @map("snapshot_id")
+  productId    String   @map("product_id")
+  status       String
+  responseHash String?  @map("response_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
-  grant PartnerGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  partner Partner      @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  grant   PartnerGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
 
   @@index([partnerId, createdAt])
   @@map("partner_deliveries")
@@ -391,45 +399,107 @@ model CommercialConsentGrant {
   @@map("commercial_consent_grants")
 }
 
+/// A merchant-authorized, recipient-specific grant for a bounded business
+/// evidence pack. This is separate from commercial aggregate consent.
+model MerchantDataShareGrant {
+  id                 String    @id @default(cuid())
+  requestId          String    @map("request_id")
+  requestHash        String    @map("request_hash")
+  tenantId           String    @map("tenant_id")
+  partnerId          String    @map("partner_id")
+  actorId            String    @map("actor_id")
+  purpose            String
+  scopes             Json
+  periodStart        DateTime  @map("period_start")
+  periodEnd          DateTime  @map("period_end")
+  noticeVersion      String    @map("notice_version")
+  noticeDigest       String    @map("notice_digest")
+  verificationToken  String    @unique @map("verification_token")
+  status             String    @default("active")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  expiresAt          DateTime  @map("expires_at")
+  revokedAt          DateTime? @map("revoked_at")
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  partner   Partner              @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  evidence  MerchantEvidencePack?
+  accesses  MerchantDataShareAccess[]
+
+  @@unique([tenantId, requestId])
+  @@index([tenantId, status, expiresAt])
+  @@index([partnerId, status, expiresAt])
+  @@map("merchant_data_share_grants")
+}
+
+/// Immutable, minimized snapshot created when an owner grants access.
+model MerchantEvidencePack {
+  id          String   @id @default(cuid())
+  grantId     String   @unique @map("grant_id")
+  payload     Json
+  contentHash String   @map("content_hash")
+  generatedAt DateTime @default(now()) @map("generated_at")
+
+  grant MerchantDataShareGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@map("merchant_evidence_packs")
+}
+
+/// Append-only access evidence for recipient reads of a merchant evidence pack.
+model MerchantDataShareAccess {
+  id            String   @id @default(cuid())
+  grantId       String   @map("grant_id")
+  partnerId     String   @map("partner_id")
+  credentialId  String   @map("credential_id")
+  responseHash  String   @map("response_hash")
+  accessedAt    DateTime @default(now()) @map("accessed_at")
+
+  grant      MerchantDataShareGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  partner    Partner                @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId, accessedAt])
+  @@index([grantId, accessedAt])
+  @@map("merchant_data_share_accesses")
+}
+
 /// Restricted, minimized commercial contribution ledger. It deliberately has
 /// no tenant/shop/customer/source-transaction foreign key: lineage is held as
 /// controlled metadata and is visible only to the existing system-admin
 /// surface while the commercial policy is approved.
 model CommercialContribution {
-  id                      String   @id @default(cuid())
-  tenantId                String?  @map("tenant_id")
-  batchId                 String   @map("batch_id")
-  recordId                String   @unique @map("record_id")
-  policyVersion           String   @map("policy_version")
-  schemaVersion           String   @map("schema_version")
-  businessProfile         String   @map("business_profile")
-  periodStart             DateTime @map("period_start")
-  periodEnd               DateTime @map("period_end")
-  currency                String
-  categoryFamily          String   @map("category_family")
-  unitKind                String   @map("unit_kind")
-  transactionCount        Int      @map("transaction_count")
-  grossRevenueMinor       Int      @map("gross_revenue_minor")
-  discountMinor           Int      @map("discount_minor")
-  refundMinor             Int      @map("refund_minor")
-  cogsMinor               Int      @map("cogs_minor")
-  stockoutCount           Int      @map("stockout_count")
-  scopeMetrics            Json     @default("{}") @map("scope_metrics")
-  paymentMethodMix        Json     @map("payment_method_mix")
-  coverageLevel           String   @map("coverage_level")
-  normalizedVersion       String   @map("normalized_version")
-  status                  String   @default("accepted")
-  consentPurposeVersion   String   @map("consent_purpose_version")
-  qualityFlags            Json     @default("[]") @map("quality_flags")
-  payloadChecksum         String   @map("payload_checksum")
-  aggregationJobVersion   String?  @map("aggregation_job_version")
-  datasetSnapshotId       String?  @map("dataset_snapshot_id")
-  partnerExportRefs       Json     @default("[]") @map("partner_export_refs")
-  supersedesRecordId      String?  @map("supersedes_record_id")
-  retentionState          String   @default("active") @map("retention_state")
-  deletedAt               DateTime? @map("deleted_at")
-  acceptedAt              DateTime @default(now()) @map("accepted_at")
-  createdAt               DateTime @default(now()) @map("created_at")
+  id                    String    @id @default(cuid())
+  tenantId              String?   @map("tenant_id")
+  batchId               String    @map("batch_id")
+  recordId              String    @unique @map("record_id")
+  policyVersion         String    @map("policy_version")
+  schemaVersion         String    @map("schema_version")
+  businessProfile       String    @map("business_profile")
+  periodStart           DateTime  @map("period_start")
+  periodEnd             DateTime  @map("period_end")
+  currency              String
+  categoryFamily        String    @map("category_family")
+  unitKind              String    @map("unit_kind")
+  transactionCount      Int       @map("transaction_count")
+  grossRevenueMinor     Int       @map("gross_revenue_minor")
+  discountMinor         Int       @map("discount_minor")
+  refundMinor           Int       @map("refund_minor")
+  cogsMinor             Int       @map("cogs_minor")
+  stockoutCount         Int       @map("stockout_count")
+  scopeMetrics          Json      @default("{}") @map("scope_metrics")
+  paymentMethodMix      Json      @map("payment_method_mix")
+  coverageLevel         String    @map("coverage_level")
+  normalizedVersion     String    @map("normalized_version")
+  status                String    @default("accepted")
+  consentPurposeVersion String    @map("consent_purpose_version")
+  qualityFlags          Json      @default("[]") @map("quality_flags")
+  payloadChecksum       String    @map("payload_checksum")
+  aggregationJobVersion String?   @map("aggregation_job_version")
+  datasetSnapshotId     String?   @map("dataset_snapshot_id")
+  partnerExportRefs     Json      @default("[]") @map("partner_export_refs")
+  supersedesRecordId    String?   @map("supersedes_record_id")
+  retentionState        String    @default("active") @map("retention_state")
+  deletedAt             DateTime? @map("deleted_at")
+  acceptedAt            DateTime  @default(now()) @map("accepted_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
 
   @@index([businessProfile, periodStart, periodEnd])
   @@index([batchId, acceptedAt])
@@ -474,14 +544,79 @@ model CreditLedger {
   reference     String?
   staffName     String   @map("staff_name")
   note          String?
+  dueDate       String?  @map("due_date")
   createdAt     DateTime @map("created_at")
 
-  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer           Customer                 @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  paymentAllocations CreditLedgerAllocation[] @relation("CreditAllocationPayment")
+  chargeAllocations  CreditLedgerAllocation[] @relation("CreditAllocationCharge")
 
   @@unique([tenantId, localUuid])
   @@index([tenantId, customerId, createdAt])
   @@map("credit_ledger")
+}
+
+model CreditLedgerAllocation {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  paymentEntryId String   @map("payment_entry_id")
+  chargeEntryId  String   @map("charge_entry_id")
+  amountMinor    Int      @map("amount_minor")
+  createdAt      DateTime @map("created_at")
+
+  tenant       Tenant       @relation("CreditAllocationTenant", fields: [tenantId], references: [id], onDelete: Cascade)
+  paymentEntry CreditLedger @relation("CreditAllocationPayment", fields: [paymentEntryId], references: [id], onDelete: Cascade)
+  chargeEntry  CreditLedger @relation("CreditAllocationCharge", fields: [chargeEntryId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, paymentEntryId, chargeEntryId])
+  @@index([tenantId, paymentEntryId])
+  @@index([tenantId, chargeEntryId])
+  @@map("credit_ledger_allocations")
+}
+
+model SupplierPayable {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  deviceId       String   @map("device_id")
+  receiptLocalId Int      @map("receipt_local_id")
+  uuid           String   @map("uuid")
+  supplierUuid   String   @map("supplier_uuid")
+  supplierName   String   @map("supplier_name")
+  invoiceRef     String?  @map("invoice_ref")
+  amountMinor    Int      @map("amount_minor")
+  dueDate        String?  @map("due_date")
+  createdAt      DateTime @map("created_at")
+
+  tenant   Tenant            @relation("SupplierPayableTenant", fields: [tenantId], references: [id], onDelete: Cascade)
+  payments SupplierPayment[]
+
+  @@unique([tenantId, deviceId, receiptLocalId])
+  @@unique([tenantId, uuid])
+  @@index([tenantId, supplierUuid, dueDate])
+  @@map("supplier_payables")
+}
+
+model SupplierPayment {
+  id            String   @id @default(cuid())
+  tenantId      String   @map("tenant_id")
+  deviceId      String   @map("device_id")
+  localId       Int      @map("local_id")
+  supplierUuid  String   @map("supplier_uuid")
+  payableId     String   @map("payable_id")
+  amountMinor   Int      @map("amount_minor")
+  paymentMethod String   @map("payment_method")
+  reference     String?
+  staffName     String   @map("staff_name")
+  createdAt     DateTime @map("created_at")
+
+  tenant  Tenant          @relation("SupplierPaymentTenant", fields: [tenantId], references: [id], onDelete: Cascade)
+  payable SupplierPayable @relation(fields: [payableId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, deviceId, localId])
+  @@index([tenantId, supplierUuid, createdAt])
+  @@index([tenantId, payableId])
+  @@map("supplier_payments")
 }
 
 /// Idempotent mirror for offline operational records whose detailed source of
@@ -503,6 +638,44 @@ model SyncRecord {
   @@unique([tenantId, kind, deviceId, localId])
   @@index([tenantId, kind, createdAt])
   @@map("sync_records")
+}
+
+/// Sanitized financial evidence with an independent server-owned hash chain.
+/// Client hash links are retained but are not claimed as verified because
+/// private local metadata is intentionally excluded from the upload.
+model FinancialEvidenceEvent {
+  id                        String   @id
+  tenantId                  String   @map("tenant_id")
+  deviceId                  String   @map("device_id")
+  localId                   Int      @map("local_id")
+  uuid                      String
+  eventType                 String   @map("event_type")
+  sourceType                String   @map("source_type")
+  sourceId                  Int?     @map("source_id")
+  occurredAtUtc             String   @map("occurred_at_utc")
+  revenueMinor              Int      @map("revenue_minor")
+  cashInMinor               Int      @map("cash_in_minor")
+  cashOutMinor              Int      @map("cash_out_minor")
+  cogsMinor                 Int      @map("cogs_minor")
+  operatingExpenseMinor     Int      @map("operating_expense_minor")
+  taxCollectedMinor         Int      @map("tax_collected_minor")
+  receivableDeltaMinor      Int      @map("receivable_delta_minor")
+  payableDeltaMinor         Int      @map("payable_delta_minor")
+  customerDepositDeltaMinor Int      @map("customer_deposit_delta_minor")
+  inventoryDeltaMilliunits  Int      @map("inventory_delta_milliunits")
+  clientPreviousHash        String?  @map("client_previous_hash")
+  clientIntegrityHash       String   @map("client_integrity_hash")
+  serverPreviousHash        String?  @map("server_previous_hash")
+  serverIntegrityHash       String   @map("server_integrity_hash")
+  chainStatus               String   @map("chain_status")
+  receivedAt                DateTime @map("received_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, deviceId, localId])
+  @@unique([tenantId, uuid])
+  @@index([tenantId, occurredAtUtc])
+  @@map("financial_evidence_events")
 }
 
 /// A sale that lost a concurrent stock race stays auditable until a manager
@@ -529,14 +702,14 @@ model SaleSyncConflict {
 }
 
 model User {
-  id                 String    @id @default(uuid())
-  email              String    @unique
-  passwordHash       String    @map("password_hash")
-  emailVerifiedAt    DateTime? @map("email_verified_at")
-  failedLoginAttempts Int      @default(0) @map("failed_login_attempts")
-  lockedUntil        DateTime? @map("locked_until")
+  id                    String    @id @default(uuid())
+  email                 String    @unique
+  passwordHash          String    @map("password_hash")
+  emailVerifiedAt       DateTime? @map("email_verified_at")
+  failedLoginAttempts   Int       @default(0) @map("failed_login_attempts")
+  lockedUntil           DateTime? @map("locked_until")
   refreshTokenRotatedAt DateTime? @map("refresh_token_rotated_at")
-  createdAt          DateTime  @default(now()) @map("created_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
 
   profiles Profile[]
 
@@ -544,25 +717,25 @@ model User {
 }
 
 model Profile {
-  id          String  @id @default(cuid())
-  userId      String? @map("user_id")
+  id     String  @id @default(cuid())
+  userId String? @map("user_id")
 
   tenantId String @map("tenant_id")
 
   localId Int? @map("local_id")
 
-  name     String
-  username String?
-  email    String?
-  photoUrl String? @map("photo_url")
+  name                 String
+  username             String?
+  email                String?
+  photoUrl             String?   @map("photo_url")
   // PBKDF2 verifier supplied by an authenticated till. Plain PINs never
   // cross the API or enter the database.
-  pinHash             String?   @map("pin_hash")
-  pinFormat           String?   @map("pin_format") // legacy-pbkdf2 | v2-pbkdf2-sha256
-  pinCredentialVersion Int      @default(0) @map("pin_credential_version")
-  pinUpdatedAt        DateTime? @map("pin_updated_at")
-  pinFailedAttempts   Int       @default(0) @map("pin_failed_attempts")
-  pinLockedUntil      DateTime? @map("pin_locked_until")
+  pinHash              String?   @map("pin_hash")
+  pinFormat            String?   @map("pin_format") // legacy-pbkdf2 | v2-pbkdf2-sha256
+  pinCredentialVersion Int       @default(0) @map("pin_credential_version")
+  pinUpdatedAt         DateTime? @map("pin_updated_at")
+  pinFailedAttempts    Int       @default(0) @map("pin_failed_attempts")
+  pinLockedUntil       DateTime? @map("pin_locked_until")
 
   role      String    @default("cashier")
   active    Boolean   @default(true)
@@ -594,52 +767,52 @@ model Profile {
 }
 
 model TenantSubscription {
-  id                String   @id @default(cuid())
-  tenantId          String   @unique @map("tenant_id")
-  status            String   @default("pending")
-  priceMinor        Int?     @map("price_minor")
-  discountPercent   Int      @default(0) @map("discount_percent")
-  currency          String   @default("KES")
-  billingInterval   String   @default("monthly") @map("billing_interval")
-  currentPeriodEnd  DateTime? @map("current_period_end")
-  graceUntil        DateTime? @map("grace_until")
-  voucherId         String?  @unique @map("voucher_id")
-  agreementId       String?  @unique @map("agreement_id")
-  updatedBy         String?  @map("updated_by")
-  createdAt         DateTime @default(now()) @map("created_at")
-  updatedAt         DateTime @updatedAt @map("updated_at")
+  id               String    @id @default(cuid())
+  tenantId         String    @unique @map("tenant_id")
+  status           String    @default("pending")
+  priceMinor       Int?      @map("price_minor")
+  discountPercent  Int       @default(0) @map("discount_percent")
+  currency         String    @default("KES")
+  billingInterval  String    @default("monthly") @map("billing_interval")
+  currentPeriodEnd DateTime? @map("current_period_end")
+  graceUntil       DateTime? @map("grace_until")
+  voucherId        String?   @unique @map("voucher_id")
+  agreementId      String?   @unique @map("agreement_id")
+  updatedBy        String?   @map("updated_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  voucher           AccessVoucher? @relation(fields: [voucherId], references: [id], onDelete: SetNull)
-  agreement         MembershipAgreement? @relation(fields: [agreementId], references: [id], onDelete: SetNull)
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  voucher   AccessVoucher?       @relation(fields: [voucherId], references: [id], onDelete: SetNull)
+  agreement MembershipAgreement? @relation(fields: [agreementId], references: [id], onDelete: SetNull)
 
   @@index([status, currentPeriodEnd])
   @@map("tenant_subscriptions")
 }
 
 model AccessVoucher {
-  id                String   @id @default(cuid())
-  codeHash          String   @unique @map("code_hash")
-  codePrefix        String   @map("code_prefix")
-  tenantId          String?  @map("tenant_id")
-  issuedToProfileId String?  @map("issued_to_profile_id")
-  issuedToEmail     String?  @map("issued_to_email")
-  expiresAt         DateTime? @map("expires_at")
-  voucherType       String   @default("access") @map("voucher_type")
-  durationMonths    Int      @default(1) @map("duration_months")
-  discountPercent   Int      @default(0) @map("discount_percent")
-  redeemedAt        DateTime? @map("redeemed_at")
-  redeemedByProfileId String? @map("redeemed_by_profile_id")
-  revokedAt         DateTime? @map("revoked_at")
-  pausedAt          DateTime? @map("paused_at")
-  deletedAt         DateTime? @map("deleted_at")
-  autoIssued        Boolean  @default(false) @map("auto_issued")
-  createdBy         String   @map("created_by")
-  createdAt         DateTime @default(now()) @map("created_at")
+  id                  String    @id @default(cuid())
+  codeHash            String    @unique @map("code_hash")
+  codePrefix          String    @map("code_prefix")
+  tenantId            String?   @map("tenant_id")
+  issuedToProfileId   String?   @map("issued_to_profile_id")
+  issuedToEmail       String?   @map("issued_to_email")
+  expiresAt           DateTime? @map("expires_at")
+  voucherType         String    @default("access") @map("voucher_type")
+  durationMonths      Int       @default(1) @map("duration_months")
+  discountPercent     Int       @default(0) @map("discount_percent")
+  redeemedAt          DateTime? @map("redeemed_at")
+  redeemedByProfileId String?   @map("redeemed_by_profile_id")
+  revokedAt           DateTime? @map("revoked_at")
+  pausedAt            DateTime? @map("paused_at")
+  deletedAt           DateTime? @map("deleted_at")
+  autoIssued          Boolean   @default(false) @map("auto_issued")
+  createdBy           String    @map("created_by")
+  createdAt           DateTime  @default(now()) @map("created_at")
 
-  tenant            Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  issuedToProfile   Profile? @relation("VoucherIssuedTo", fields: [issuedToProfileId], references: [id], onDelete: SetNull)
-  redeemedByProfile Profile? @relation("VoucherRedeemedBy", fields: [redeemedByProfileId], references: [id], onDelete: SetNull)
+  tenant            Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  issuedToProfile   Profile?            @relation("VoucherIssuedTo", fields: [issuedToProfileId], references: [id], onDelete: SetNull)
+  redeemedByProfile Profile?            @relation("VoucherRedeemedBy", fields: [redeemedByProfileId], references: [id], onDelete: SetNull)
   subscription      TenantSubscription?
 
   @@index([tenantId, expiresAt])
@@ -665,27 +838,28 @@ model SubscriptionPayment {
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
 
-  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  agreement         MembershipAgreement? @relation(fields: [agreementId], references: [id], onDelete: SetNull)
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agreement MembershipAgreement? @relation(fields: [agreementId], references: [id], onDelete: SetNull)
+
   @@index([tenantId, status])
   @@index([agreementId])
   @@map("subscription_payments")
 }
 
 model MembershipRequest {
-  id              String   @id @default(cuid())
-  tenantId        String   @map("tenant_id")
-  requestedBy     String   @map("requested_by")
-  features        Json     @default("[]")
-  requirements    String   @default("")
-  status          String   @default("pending")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(cuid())
+  tenantId     String   @map("tenant_id")
+  requestedBy  String   @map("requested_by")
+  features     Json     @default("[]")
+  requirements String   @default("")
+  status       String   @default("pending")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  offers          MembershipOffer[]
-  messages        MembershipMessage[]
-  agreement       MembershipAgreement?
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  offers    MembershipOffer[]
+  messages  MembershipMessage[]
+  agreement MembershipAgreement?
 
   @@index([tenantId, createdAt])
   @@index([status, updatedAt])
@@ -693,23 +867,23 @@ model MembershipRequest {
 }
 
 model MembershipOffer {
-  id                    String   @id @default(cuid())
-  requestId             String   @map("request_id")
-  revision              Int
-  status                String   @default("offered")
-  amountMinor           Int      @map("amount_minor")
-  currency              String   @default("KES")
-  termMonths            Int?     @map("term_months")
-  paymentArrangement    String   @map("payment_arrangement")
-  renewalTerms          String   @map("renewal_terms")
-  includedFeatures      Json     @default("[]") @map("included_features")
-  additionalConditions  String?  @map("additional_conditions")
-  expiresAt             DateTime? @map("expires_at")
-  createdBy             String   @map("created_by")
-  createdAt             DateTime @default(now()) @map("created_at")
+  id                   String    @id @default(cuid())
+  requestId            String    @map("request_id")
+  revision             Int
+  status               String    @default("offered")
+  amountMinor          Int       @map("amount_minor")
+  currency             String    @default("KES")
+  termMonths           Int?      @map("term_months")
+  paymentArrangement   String    @map("payment_arrangement")
+  renewalTerms         String    @map("renewal_terms")
+  includedFeatures     Json      @default("[]") @map("included_features")
+  additionalConditions String?   @map("additional_conditions")
+  expiresAt            DateTime? @map("expires_at")
+  createdBy            String    @map("created_by")
+  createdAt            DateTime  @default(now()) @map("created_at")
 
-  request               MembershipRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  agreement             MembershipAgreement?
+  request   MembershipRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  agreement MembershipAgreement?
 
   @@unique([requestId, revision])
   @@index([requestId, createdAt])
@@ -718,33 +892,33 @@ model MembershipOffer {
 }
 
 model MembershipMessage {
-  id          String   @id @default(cuid())
-  requestId   String   @map("request_id")
-  senderType  String   @map("sender_type")
-  senderId    String   @map("sender_id")
-  body        String
-  createdAt   DateTime @default(now()) @map("created_at")
+  id         String   @id @default(cuid())
+  requestId  String   @map("request_id")
+  senderType String   @map("sender_type")
+  senderId   String   @map("sender_id")
+  body       String
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  request     MembershipRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  request MembershipRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
   @@index([requestId, createdAt])
   @@map("membership_messages")
 }
 
 model MembershipAgreement {
-  id          String   @id @default(cuid())
-  tenantId    String   @map("tenant_id")
-  requestId   String   @unique @map("request_id")
-  offerId     String   @unique @map("offer_id")
-  reference   String   @unique
-  snapshot    Json
-  acceptedAt  DateTime @default(now()) @map("accepted_at")
+  id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id")
+  requestId  String   @unique @map("request_id")
+  offerId    String   @unique @map("offer_id")
+  reference  String   @unique
+  snapshot   Json
+  acceptedAt DateTime @default(now()) @map("accepted_at")
 
-  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  request     MembershipRequest  @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  offer       MembershipOffer    @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  request      MembershipRequest     @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  offer        MembershipOffer       @relation(fields: [offerId], references: [id], onDelete: Restrict)
   subscription TenantSubscription?
-  payments    SubscriptionPayment[]
+  payments     SubscriptionPayment[]
 
   @@index([tenantId, acceptedAt])
   @@map("membership_agreements")
@@ -838,16 +1012,20 @@ model Sale {
 
   paymentReference String? @map("payment_reference")
 
-  total     Decimal  @default(0)
-  profit    Decimal  @default(0)
-  poolAllocationsJson String @default("[]") @map("pool_allocations_json")
-  createdAt DateTime @default(now()) @map("created_at")
+  total               Decimal  @default(0)
+  profit              Decimal  @default(0)
+  discountMinor       Int?     @map("discount_minor")
+  paymentVerified     Boolean? @map("payment_verified")
+  amountTenderedMinor Int?     @map("amount_tendered_minor")
+  changeGivenMinor    Int?     @map("change_given_minor")
+  poolAllocationsJson String   @default("[]") @map("pool_allocations_json")
+  createdAt           DateTime @default(now()) @map("created_at")
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  profile      Profile?      @relation("ProfileSales", fields: [staffId], references: [id])
+  tenant       Tenant         @relation(fields: [tenantId], references: [id])
+  profile      Profile?       @relation("ProfileSales", fields: [staffId], references: [id])
   items        SaleItem[]
   salePayments SalePayment[]
-  evidence    SaleEvidence[]
+  evidence     SaleEvidence[]
 
   @@unique([tenantId, deviceId, localId])
   @@index([tenantId])
@@ -912,8 +1090,10 @@ model SaleItem {
 
   productName String @map("product_name")
 
-  qty       Decimal
-  unitPrice Decimal @map("unit_price")
+  qty                Decimal
+  unitPrice          Decimal @map("unit_price")
+  listUnitPriceMinor Int?    @map("list_unit_price_minor")
+  discountMinor      Int?    @map("discount_minor")
 
   unitCost Decimal @map("unit_cost")
 
@@ -974,14 +1154,14 @@ model Payment {
   amount       Decimal
   cartSnapshot Json    @map("cart_snapshot")
 
-  status            String  @default("QUEUED")
-  checkoutRequestId String? @map("checkout_request_id")
-  paymentMode      String  @default("stk") @map("payment_mode")
-  qrCodeData       String? @map("qr_code_data")
-  providerStatus    String? @map("provider_status")
-  providerReference String? @map("provider_reference")
+  status            String    @default("QUEUED")
+  checkoutRequestId String?   @map("checkout_request_id")
+  paymentMode       String    @default("stk") @map("payment_mode")
+  qrCodeData        String?   @map("qr_code_data")
+  providerStatus    String?   @map("provider_status")
+  providerReference String?   @map("provider_reference")
   providerCheckedAt DateTime? @map("provider_checked_at")
-  operationId       String?  @unique @map("operation_id")
+  operationId       String?   @unique @map("operation_id")
 
   saleId String? @map("sale_id")
 
@@ -1200,11 +1380,11 @@ model EtimsZReport {
 /// Raw telemetry event pushed from a till phone. Never contains secrets/PII
 /// (rule 3 of TelemetryService: route names, feature names, timestamps only).
 model TelemetryEvent {
-  id       String @id @default(cuid())
+  id            String  @id @default(cuid())
   clientEventId String? @unique @map("client_event_id")
-  tenantId String @map("tenant_id")
+  tenantId      String  @map("tenant_id")
 
-  deviceId String? @map("device_id") // phone device identifier
+  deviceId   String? @map("device_id") // phone device identifier
   sessionJti String? @map("session_jti")
 
   name      String // app_open | app_close | screen_view | feature_use | sale_recorded | idle_start | idle_end
@@ -1274,30 +1454,30 @@ model AdminAuditLog {
 /// see what broke, on what phone, under what conditions. One row per device
 /// that has reported; crashes are nested under it.
 model DeviceDiagnostic {
-  id        String @id @default(cuid()) @map("id")
-  tenantId  String? @map("tenant_id")
+  id       String  @id @default(cuid()) @map("id")
+  tenantId String? @map("tenant_id")
 
   /// Stable device identifier, generated on first report and persisted on the
   /// phone so re-reports merge into the same device row.
-  deviceId  String @map("device_id")
-  platform  String // android | ios | ...
-  osVersion String @map("os_version")
-  appVersion String @map("app_version")
-  buildNumber String @map("build_number")
-  locale    String
+  deviceId     String  @map("device_id")
+  platform     String // android | ios | ...
+  osVersion    String  @map("os_version")
+  appVersion   String  @map("app_version")
+  buildNumber  String  @map("build_number")
+  locale       String
   manufacturer String?
-  model     String?
+  model        String?
 
-  crashCount Int @default(0) @map("crash_count")
-  errorCount Int @default(0) @map("error_count")
+  crashCount   Int @default(0) @map("crash_count")
+  errorCount   Int @default(0) @map("error_count")
   warningCount Int @default(0) @map("warning_count")
 
-  firstSeen  DateTime @default(now()) @map("first_seen")
-  lastSeen   DateTime @updatedAt @map("last_seen")
+  firstSeen DateTime @default(now()) @map("first_seen")
+  lastSeen  DateTime @updatedAt @map("last_seen")
 
-  crashes    DeviceCrashEntry[] @relation("DeviceCrashes")
+  crashes DeviceCrashEntry[] @relation("DeviceCrashes")
 
-  tenant     Tenant? @relation(fields: [tenantId], references: [id])
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
 
   @@unique([deviceId])
   @@index([tenantId])
@@ -1307,7 +1487,7 @@ model DeviceDiagnostic {
 
 /// One failure entry inside a device diagnostic report.
 model DeviceCrashEntry {
-  id          String @id @default(cuid()) @map("id")
+  id           String @id @default(cuid()) @map("id")
   diagnosticId String @map("diagnostic_id")
 
   kind        String // crash | error | warning
@@ -1318,16 +1498,16 @@ model DeviceCrashEntry {
   action      String?
   breadcrumbs String? // newline-joined
 
-  createdAt   DateTime @default(now()) @map("created_at")
-  sessionJti String? @map("session_jti")
-  clientEventId String? @map("client_event_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  sessionJti    String?  @map("session_jti")
+  clientEventId String?  @map("client_event_id")
 
-  diagnostic  DeviceDiagnostic @relation("DeviceCrashes", fields: [diagnosticId], references: [id])
+  diagnostic DeviceDiagnostic @relation("DeviceCrashes", fields: [diagnosticId], references: [id])
 
+  @@unique([diagnosticId, clientEventId])
   @@index([diagnosticId])
   @@index([createdAt])
   @@index([sessionJti])
-  @@unique([diagnosticId, clientEventId])
   @@map("device_crash_entries")
 }
 
@@ -1388,29 +1568,29 @@ model ProductVariant {
   localId Int? @map("local_id")
 
   /// Stable client key makes a retried offline variant create idempotent.
-  syncKey  String? @map("sync_key")
+  syncKey String? @map("sync_key")
 
   /// Backend-assigned opaque id; the till stores this to reference the variant
   /// in later syncs (e.g. stock movements, sale items).
   remoteId String? @map("remote_id")
 
-  productId   String   @map("product_id")
-  name        String   @map("variant_name")
-  sku         String   @map("sku")
-  unit        String   @default("each") @map("unit")
-  sizeMl      Int      @default(0) @map("size_ml")
-  sellPrice   Decimal  @default(0) @map("sell_price")
-  costPrice   Decimal  @default(0) @map("cost_price")
-  stockQty    Decimal  @default(0) @map("stock_qty")
-  reservedQty Decimal  @default(0) @map("reserved_qty")
+  productId    String   @map("product_id")
+  name         String   @map("variant_name")
+  sku          String   @map("sku")
+  unit         String   @default("each") @map("unit")
+  sizeMl       Int      @default(0) @map("size_ml")
+  sellPrice    Decimal  @default(0) @map("sell_price")
+  costPrice    Decimal  @default(0) @map("cost_price")
+  stockQty     Decimal  @default(0) @map("stock_qty")
+  reservedQty  Decimal  @default(0) @map("reserved_qty")
   reorderLevel Int      @default(0) @map("reorder_level")
-  position    Int      @default(0)
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  position     Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id])
-  product   Product  @relation(fields: [productId], references: [id])
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
 
   @@unique([tenantId, syncKey])
   @@unique([tenantId, productId, localId])
@@ -1421,29 +1601,29 @@ model ProductVariant {
 
 /// Open profile cost pool for shared cost recovery across job sales.
 model CostPool {
-  id          String @id @default(cuid())
-  tenantId    String @map("tenant_id")
+  id       String @id @default(cuid())
+  tenantId String @map("tenant_id")
 
   /// The till's local cost pool id is the idempotency key for offline retries.
   localId Int? @map("local_id")
 
   /// Stable client key makes a retried offline cost pool create idempotent.
-  syncKey  String? @map("sync_key")
+  syncKey String? @map("sync_key")
 
   /// Backend-assigned opaque id.
   remoteId String? @map("remote_id")
 
-  uuid           String   @map("uuid")
-  name           String
-  poolType       String   @default("lot") @map("pool_type") // lot | bale | rolling_stock
-  investedMinor  Int      @default(0) @map("invested_minor")
-  recoveredMinor Int      @default(0) @map("recovered_minor")
-  profitMinor    Int      @default(0) @map("profit_minor")
-  writtenOffMinor Int     @default(0) @map("written_off_minor")
-  remainingQuantityMicrounits Int? @map("remaining_quantity_microunits")
-  status         String   @default("open") @map("status") // open | closed | cancelled
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  uuid                        String   @map("uuid")
+  name                        String
+  poolType                    String   @default("lot") @map("pool_type") // lot | bale | rolling_stock
+  investedMinor               Int      @default(0) @map("invested_minor")
+  recoveredMinor              Int      @default(0) @map("recovered_minor")
+  profitMinor                 Int      @default(0) @map("profit_minor")
+  writtenOffMinor             Int      @default(0) @map("written_off_minor")
+  remainingQuantityMicrounits Int?     @map("remaining_quantity_microunits")
+  status                      String   @default("open") @map("status") // open | closed | cancelled
+  createdAt                   DateTime @default(now()) @map("created_at")
+  updatedAt                   DateTime @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -1456,26 +1636,26 @@ model CostPool {
 
 /// Open profile owner finance transaction (capital / drawing / loan / repayment).
 model OwnerTransaction {
-  id             String @id @default(cuid())
-  tenantId       String @map("tenant_id")
+  id       String @id @default(cuid())
+  tenantId String @map("tenant_id")
 
   /// The till's local transaction id is the idempotency key for offline retries.
   localId Int? @map("local_id")
 
   /// Stable client key makes a retried offline owner transaction create idempotent.
-  syncKey  String? @map("sync_key")
+  syncKey String? @map("sync_key")
 
   /// Backend-assigned opaque id.
   remoteId String? @map("remote_id")
 
-  uuid              String   @map("uuid")
-  transactionType   String   @map("transaction_type") // capital_in | drawing | loan_received | loan_repayment
-  amountMinor       Int      @map("amount_minor")
-  shiftId           Int? @map("shift_id")
-  staffId           String? @map("staff_id")
-  staffName         String   @map("staff_name")
-  note              String? @map("note")
-  createdAt         DateTime @default(now()) @map("created_at")
+  uuid            String   @map("uuid")
+  transactionType String   @map("transaction_type") // capital_in | drawing | loan_received | loan_repayment
+  amountMinor     Int      @map("amount_minor")
+  shiftId         Int?     @map("shift_id")
+  staffId         String?  @map("staff_id")
+  staffName       String   @map("staff_name")
+  note            String?  @map("note")
+  createdAt       DateTime @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -1562,26 +1742,26 @@ model ReceiptLink {
 /// Administrator access records. Department admins authenticate with an
 /// email and PIN; the system administrator uses the break-glass token.
 model AdminKey {
-  id        String    @id @default(cuid())
-  email     String
-  phone     String
-  passwordHash String? @map("password_hash")
-  createdBy String    @map("created_by")
-  createdAt DateTime  @default(now()) @map("created_at")
-  usedAt    DateTime? @map("used_at")
-  expiresAt DateTime  @map("expires_at")
-  revokedAt DateTime? @map("revoked_at")
-  department String @default("operations")
-  role String @default("worker")
-  packages Json @default("[]")
-  permissions Json @default("[]")
-  canRecruit Boolean @default(false) @map("can_recruit")
-  canMintKeys Boolean @default(false) @map("can_mint_keys")
-  canAssignTasks Boolean @default(false) @map("can_assign_tasks")
-  parentKeyId String? @map("parent_key_id")
-  parent AdminKey? @relation("AdminKeyHierarchy", fields: [parentKeyId], references: [id])
-  children AdminKey[] @relation("AdminKeyHierarchy")
-  assignedTasks AdminTask[] @relation("AdminTaskAssignee")
+  id             String      @id @default(cuid())
+  email          String
+  phone          String
+  passwordHash   String?     @map("password_hash")
+  createdBy      String      @map("created_by")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  usedAt         DateTime?   @map("used_at")
+  expiresAt      DateTime    @map("expires_at")
+  revokedAt      DateTime?   @map("revoked_at")
+  department     String      @default("operations")
+  role           String      @default("worker")
+  packages       Json        @default("[]")
+  permissions    Json        @default("[]")
+  canRecruit     Boolean     @default(false) @map("can_recruit")
+  canMintKeys    Boolean     @default(false) @map("can_mint_keys")
+  canAssignTasks Boolean     @default(false) @map("can_assign_tasks")
+  parentKeyId    String?     @map("parent_key_id")
+  parent         AdminKey?   @relation("AdminKeyHierarchy", fields: [parentKeyId], references: [id])
+  children       AdminKey[]  @relation("AdminKeyHierarchy")
+  assignedTasks  AdminTask[] @relation("AdminTaskAssignee")
 
   @@index([email, phone])
   @@index([email])
@@ -1590,17 +1770,17 @@ model AdminKey {
 }
 
 model AdminTask {
-  id String @id @default(cuid())
-  title String
-  description String?
-  department String
-  status String @default("assigned")
-  createdBy String @map("created_by")
-  assigneeKeyId String @map("assignee_key_id")
-  dueAt DateTime? @map("due_at")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  assignee AdminKey @relation("AdminTaskAssignee", fields: [assigneeKeyId], references: [id])
+  id            String    @id @default(cuid())
+  title         String
+  description   String?
+  department    String
+  status        String    @default("assigned")
+  createdBy     String    @map("created_by")
+  assigneeKeyId String    @map("assignee_key_id")
+  dueAt         DateTime? @map("due_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  assignee      AdminKey  @relation("AdminTaskAssignee", fields: [assigneeKeyId], references: [id])
 
   @@index([assigneeKeyId, status])
   @@index([department, createdAt])
@@ -1650,23 +1830,23 @@ model DeviceAuthorization {
 }
 
 model AuthSession {
-  id                 String    @id @default(cuid())
-  tenantId           String?   @map("tenant_id")
-  userId             String?   @map("user_id")
-  profileId          String?   @map("profile_id")
-  actorType          String    @map("actor_type")
-  deviceId           String?   @map("device_id")
-  refreshTokenHash   String?   @map("refresh_token_hash")
-  previousTokenHash  String?   @map("previous_token_hash")
-  issuedAt           DateTime  @default(now()) @map("issued_at")
-  expiresAt          DateTime? @map("expires_at")
-  lastSeenAt         DateTime? @map("last_seen_at")
-  revokedAt          DateTime? @map("revoked_at")
-  revokedReason      String?   @map("revoked_reason")
-  ip                 String?
-  userAgent          String?   @map("user_agent")
-  createdAt          DateTime  @default(now()) @map("created_at")
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  id                String    @id @default(cuid())
+  tenantId          String?   @map("tenant_id")
+  userId            String?   @map("user_id")
+  profileId         String?   @map("profile_id")
+  actorType         String    @map("actor_type")
+  deviceId          String?   @map("device_id")
+  refreshTokenHash  String?   @map("refresh_token_hash")
+  previousTokenHash String?   @map("previous_token_hash")
+  issuedAt          DateTime  @default(now()) @map("issued_at")
+  expiresAt         DateTime? @map("expires_at")
+  lastSeenAt        DateTime? @map("last_seen_at")
+  revokedAt         DateTime? @map("revoked_at")
+  revokedReason     String?   @map("revoked_reason")
+  ip                String?
+  userAgent         String?   @map("user_agent")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   @@index([userId, revokedAt])
   @@index([profileId, revokedAt])

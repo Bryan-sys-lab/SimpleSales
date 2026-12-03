@@ -178,8 +178,8 @@ describe('offline sale conflict boundary', () => {
     const saleInsert = mocks.d1.statements.find((statement) =>
       statement.sql.includes('INSERT INTO sales'));
     expect(saleInsert?.sql).toContain('pool_allocations_json');
-    expect(JSON.parse(String(saleInsert?.values[12]))).toEqual(
-      withPoolAllocation.poolAllocations,
+    expect(saleInsert?.values).toContain(
+      JSON.stringify(withPoolAllocation.poolAllocations),
     );
   });
 

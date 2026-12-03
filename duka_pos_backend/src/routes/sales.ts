@@ -140,10 +140,11 @@ async function applySale(
   statements.push(db.prepare(`
     INSERT INTO sales (
       id, tenant_id, local_id, device_id, staff_id, staff_name, buyer_name,
-      buyer_tin, payment_method, payment_reference, total, profit,
+      buyer_tin, payment_method, payment_reference, total, profit, discount_minor,
+      payment_verified, amount_tendered_minor, change_given_minor,
       pool_allocations_json, created_at
     )
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ${saleGate}
   `).bind(
     saleId,
@@ -158,6 +159,10 @@ async function applySale(
     input.paymentReference ?? null,
     major(input.total),
     major(input.profit),
+    input.discountMinor ?? null,
+    input.paymentVerified == null ? null : (input.paymentVerified ? 1 : 0),
+    input.amountTendered,
+    input.changeGiven,
     JSON.stringify(input.poolAllocations ?? []),
     new Date(input.createdAt).toISOString(),
   ));
@@ -166,10 +171,10 @@ async function applySale(
     statements.push(db.prepare(`
       INSERT INTO sale_items (
         id, tenant_id, sale_id, product_id, product_name, qty, unit_price,
-        unit_cost, vat_amount, taxable_amount, tax_class, vat_rate_bps,
-        tax_rule_id, tax_rule_version, portion, portion_ml
+        list_unit_price_minor, discount_minor, unit_cost, vat_amount, taxable_amount,
+        tax_class, vat_rate_bps, tax_rule_id, tax_rule_version, portion, portion_ml
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE EXISTS (SELECT 1 FROM sales WHERE id = ? AND tenant_id = ?)
     `).bind(
       globalThis.crypto.randomUUID(),
@@ -179,6 +184,8 @@ async function applySale(
       item.productName,
       item.qty,
       major(item.unitPrice),
+      item.listUnitPriceMinor ?? null,
+      item.discountMinor ?? null,
       major(item.unitCost),
       item.vatMinor == null ? null : major(item.vatMinor),
       item.taxableMinor == null ? null : major(item.taxableMinor),

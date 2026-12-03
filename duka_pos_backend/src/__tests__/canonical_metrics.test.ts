@@ -1,7 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { calculateCanonicalMetricFixture, CANONICAL_QUALITY_STATES } from '../lib/canonical_metrics';
+import { buildCanonicalMetricCoverage, calculateCanonicalFinancialStatement, calculateCanonicalMetricFixture, CANONICAL_QUALITY_STATES } from '../lib/canonical_metrics';
 
 describe('canonical Patch 18 metric fixtures', () => {
+  it('uses the same signed financial-event formulas for the online statement', () => {
+    const result = calculateCanonicalFinancialStatement({
+      revenueMinor: 12000,
+      cashInMinor: 8000,
+      cashOutMinor: 2500,
+      cogsMinor: 4000,
+      operatingExpenseMinor: 1500,
+      taxCollectedMinor: 900,
+      receivableDeltaMinor: 4000,
+      payableDeltaMinor: 1200,
+      customerDepositDeltaMinor: 300,
+      inventoryDeltaMilliunits: -750,
+    });
+
+    expect(result.totals).toMatchObject({
+      grossProfitMinor: 8000,
+      netProfitMinor: 6500,
+      netCashFlowMinor: 5500,
+    });
+  });
+
+  it('rejects fractional values in canonical minor-unit totals', () => {
+    expect(() =>
+      calculateCanonicalFinancialStatement({
+        revenueMinor: 1.5,
+        cashInMinor: 0,
+        cashOutMinor: 0,
+        cogsMinor: 0,
+        operatingExpenseMinor: 0,
+        taxCollectedMinor: 0,
+        receivableDeltaMinor: 0,
+        payableDeltaMinor: 0,
+        customerDepositDeltaMinor: 0,
+        inventoryDeltaMilliunits: 0,
+      }),
+    ).toThrow('safe integers');
+  });
+
   it('reconciles gross, discounts, refunds, tax and net sales without assumptions', () => {
     const result = calculateCanonicalMetricFixture({
       periodStartUtc: '2026-10-01T00:00:00.000Z',
@@ -68,16 +106,19 @@ describe('canonical Patch 18 metric fixtures', () => {
   });
 
   it('exports all required quality states without conflating missing and zero', () => {
-    expect(CANONICAL_QUALITY_STATES).toEqual([
-      'valid',
-      'mapped',
-      'unmapped',
-      'missing',
-      'unknown',
-      'not_applicable',
+    expect(CANONICAL_QUALITY_STATES).toEqual(['valid', 'mapped', 'unmapped', 'missing', 'unknown', 'not_applicable', 'unverified', 'stale', 'rejected']);
+  });
+
+  it('marks dictionary metrics without live persisted sources as unknown', () => {
+    const coverage = buildCanonicalMetricCoverage(
+      { financial_revenue_minor: 12000 },
       'unverified',
-      'stale',
-      'rejected',
-    ]);
+    );
+    expect(coverage.find((metric) => metric.key === 'financial_revenue_minor'))
+      .toMatchObject({ value: 12000, qualityState: 'unverified' });
+    expect(coverage.find((metric) => metric.key === 'gross_sales_minor'))
+      .toMatchObject({ value: null, qualityState: 'unknown' });
+    expect(coverage.find((metric) => metric.key === 'stockout_rate'))
+      .toMatchObject({ value: null, qualityState: 'unknown' });
   });
 });

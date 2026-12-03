@@ -41,7 +41,7 @@ const ROUTES: Array<{ pattern: RegExp; resources: string[] }> = [
   { pattern: /^\/admin\/tenants(?:\/|$)|^\/system\/tenants(?:\/|$)/, resources: ['tenants', 'business-context', 'dashboard'] },
   { pattern: /^\/admin\/users(?:\/|$)|^\/system\/users(?:\/|$)/, resources: ['users', 'tenants', 'dashboard'] },
   { pattern: /^\/admin\/sales(?:\/|$)|^\/sales(?:\/|$)|^\/reports(?:\/|$)/, resources: ['sales', 'financials', 'dashboard'] },
-  { pattern: /^\/admin\/products(?:\/|$)|^\/products(?:\/|$)|^\/product-variants(?:\/|$)|^\/stock-movements(?:\/|$)|^\/reorder(?:\/|$)|^\/purchases(?:\/|$)|^\/shot-cups(?:\/|$)/, resources: ['products', 'sales', 'dashboard', 'operational-ledger'] },
+  { pattern: /^\/admin\/products(?:\/|$)|^\/products(?:\/|$)|^\/product-variants(?:\/|$)|^\/stock-movements(?:\/|$)|^\/reorder(?:\/|$)|^\/purchases(?:\/|$)|^\/supplier-payments(?:\/|$)|^\/shot-cups(?:\/|$)/, resources: ['products', 'sales', 'dashboard', 'operational-ledger'] },
   { pattern: /^\/admin\/laybys(?:\/|$)|^\/laybys(?:\/|$)/, resources: ['laybys', 'sales', 'dashboard'] },
   { pattern: /^\/admin\/exchanges(?:\/|$)|^\/exchanges(?:\/|$)|^\/returns(?:\/|$)/, resources: ['exchanges', 'sales', 'dashboard', 'operational-ledger'] },
   { pattern: /^\/admin\/expenses(?:\/|$)|^\/expenses(?:\/|$)|^\/cost-pools(?:\/|$)|^\/owner-transactions(?:\/|$)/, resources: ['expenses', 'financials', 'dashboard', 'operational-ledger'] },

@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
     payHeroChannelRegistration: { findMany: vi.fn() },
   },
   database: { prepare: vi.fn(), batch: vi.fn() },
+  statement: { bind: vi.fn(), all: vi.fn(), first: vi.fn() },
 }));
 
 vi.mock('../lib/prisma', () => ({
@@ -1001,37 +1002,53 @@ describe('admin expense listing', () => {
     const records = [
       {
         id: 'evidence-1',
-        tenantId: 'shop-1',
-        payload: {
-          eventType: 'sale',
-          sourceType: 'sale',
-          sourceId: 'private-customer@example.com',
-          revenueMinor: 12300,
-          cashInMinor: 12300,
-          cashOutMinor: 0,
-          cogsMinor: 4500,
-          operatingExpenseMinor: 0,
-          taxCollectedMinor: 0,
-          receivableDeltaMinor: 0,
-          payableDeltaMinor: 0,
-          customerDepositDeltaMinor: 0,
-          inventoryDeltaMilliunits: -1000,
-          serverIntegrityHash: 'a'.repeat(64),
-          staffName: 'Private Staff',
-          note: 'private customer note',
-        },
-        createdAt: new Date('2026-11-28T12:00:00.000Z'),
-        tenant: { shopName: 'Main shop' },
+        tenant_id: 'shop-1',
+        event_type: 'sale',
+        source_type: 'sale',
+        occurred_at_utc: '2026-11-28T12:00:00.000Z',
+        revenue_minor: 12300,
+        cash_in_minor: 12300,
+        cash_out_minor: 0,
+        cogs_minor: 4500,
+        operating_expense_minor: 0,
+        tax_collected_minor: 0,
+        receivable_delta_minor: 0,
+        payable_delta_minor: 0,
+        customer_deposit_delta_minor: 0,
+        inventory_delta_milliunits: -1000,
+        server_integrity_hash: 'a'.repeat(64),
+        chain_status: 'sanitized_v1_verified',
+        shop_name: 'Main shop',
       },
       {
         id: 'evidence-2',
-        tenantId: 'shop-1',
-        payload: { eventType: 'refund' },
-        createdAt: new Date('2026-11-27T12:00:00.000Z'),
-        tenant: { shopName: 'Main shop' },
+        tenant_id: 'shop-1',
+        event_type: 'refund',
+        source_type: 'return',
+        occurred_at_utc: '2026-11-27T12:00:00.000Z',
+        revenue_minor: -500,
+        cash_in_minor: 0,
+        cash_out_minor: 500,
+        cogs_minor: 0,
+        operating_expense_minor: 0,
+        tax_collected_minor: 0,
+        receivable_delta_minor: 0,
+        payable_delta_minor: 0,
+        customer_deposit_delta_minor: 0,
+        inventory_delta_milliunits: 0,
+        server_integrity_hash: null,
+        chain_status: 'partial_chain_anchor',
+        shop_name: 'Main shop',
       },
     ];
-    mocks.prisma.syncRecord.findMany.mockResolvedValueOnce(records).mockResolvedValueOnce([records[1]]);
+    mocks.database.prepare.mockReturnValue(mocks.statement);
+    mocks.statement.bind.mockReturnThis();
+    mocks.statement.all
+      .mockResolvedValueOnce({ results: records })
+      .mockResolvedValueOnce({ results: [records[1]] });
+    mocks.statement.first.mockResolvedValueOnce({
+      occurred_at_utc: records[0].occurred_at_utc,
+    });
 
     const response = await supertest(app)
       .get('/admin/operational-ledger?collection=financial_evidence&limit=1');
@@ -1051,21 +1068,84 @@ describe('admin expense listing', () => {
     expect(JSON.stringify(response.body)).not.toContain('private-customer@example.com');
     expect(JSON.stringify(response.body)).not.toContain('Private Staff');
     expect(JSON.stringify(response.body)).not.toContain('private customer note');
-    expect(mocks.prisma.syncRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { kind: 'financial_evidence' },
-      take: 2,
-    }));
+    expect(mocks.database.prepare.mock.calls[0][0]).toContain('FROM financial_evidence_events');
     const nextPage = await supertest(app)
       .get('/admin/operational-ledger?collection=financial_evidence&limit=1&cursor=evidence-1');
     expect(nextPage.status).toBe(200);
     expect(nextPage.body.records.map((record: { id: string }) => record.id)).toEqual(['evidence-2']);
     expect(nextPage.body.nextCursor).toBeNull();
-    expect(mocks.prisma.syncRecord.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      where: { kind: 'financial_evidence' },
-      cursor: { id: 'evidence-1' },
-      skip: 1,
-      take: 2,
-    }));
+    expect(mocks.statement.first).toHaveBeenCalledWith();
+    expect(mocks.database.prepare.mock.calls[2][0]).toContain('e.occurred_at_utc < ?');
+    expect(mocks.prisma.syncRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('exposes supplier payable balances without supplier identifiers or invoice references', async () => {
+    mocks.database.prepare.mockReturnValue(mocks.statement);
+    mocks.statement.bind.mockReturnThis();
+    mocks.statement.all.mockResolvedValueOnce({
+      results: [{
+        id: 'payable-1',
+        tenant_id: 'shop-1',
+        amount_minor: 12000,
+        paid_minor: 3000,
+        due_date: '2026-12-10',
+        created_at: '2026-11-28T12:00:00.000Z',
+        shop_name: 'Main shop',
+        supplier_name: 'Private supplier',
+        invoice_ref: 'private-invoice',
+      }],
+    });
+
+    const response = await supertest(app)
+      .get('/admin/operational-ledger?collection=supplier-payables&tenantId=shop-1');
+
+    expect(response.status).toBe(200);
+    expect(response.body.records[0]).toMatchObject({
+      tenantId: 'shop-1',
+      shopName: 'Main shop',
+      status: 'partially_paid',
+      fields: expect.arrayContaining([
+        { label: 'Invoice amount', value: 12000, format: 'kes_minor' },
+        { label: 'Paid', value: 3000, format: 'kes_minor' },
+        { label: 'Outstanding', value: 9000, format: 'kes_minor' },
+      ]),
+    });
+    expect(JSON.stringify(response.body)).not.toContain('Private supplier');
+    expect(JSON.stringify(response.body)).not.toContain('private-invoice');
+    expect(mocks.database.prepare.mock.calls[0][0]).toContain('FROM supplier_payables');
+    expect(mocks.database.prepare.mock.calls[0][0]).toContain('p.tenant_id = ?');
+  });
+
+  it('exposes supplier payment amount and method without staff or reference details', async () => {
+    mocks.database.prepare.mockReturnValue(mocks.statement);
+    mocks.statement.bind.mockReturnThis();
+    mocks.statement.all.mockResolvedValueOnce({
+      results: [{
+        id: 'payment-1',
+        tenant_id: 'shop-1',
+        amount_minor: 3000,
+        payment_method: 'cash',
+        created_at: '2026-11-28T12:00:00.000Z',
+        payable_uuid: '20000000-0000-4000-8000-000000000001',
+        shop_name: 'Main shop',
+        staff_name: 'Private staff',
+        reference: 'private-reference',
+      }],
+    });
+
+    const response = await supertest(app)
+      .get('/admin/operational-ledger?collection=supplier-payments');
+
+    expect(response.status).toBe(200);
+    expect(response.body.records[0].fields).toEqual([
+      { label: 'Payment amount', value: 3000, format: 'kes_minor' },
+      { label: 'Payment method', value: 'cash' },
+      { label: 'Payable ID', value: '20000000-0000-4000-8000-000000000001' },
+    ]);
+    expect(JSON.stringify(response.body)).not.toContain('Private staff');
+    expect(JSON.stringify(response.body)).not.toContain('private-reference');
+    expect(mocks.database.prepare.mock.calls[0][0]).toContain('FROM supplier_payments');
+    expect(mocks.database.prepare.mock.calls[0][0]).toContain('INNER JOIN supplier_payables');
   });
 
   it('exposes credit ledger amounts without customer or staff identity', async () => {
