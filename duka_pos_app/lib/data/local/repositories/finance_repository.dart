@@ -9,6 +9,7 @@ import '../../../models/financial_event.dart';
 import '../../../models/models.dart';
 import '../../../models/stock_movement.dart';
 import 'customer_repository.dart';
+import '../synchronization/outbox_repository.dart';
 import '../../../utils/money.dart';
 
 class PoolSaleAllocationLine {
@@ -151,6 +152,8 @@ class FinanceRepository {
       metadata_json TEXT NOT NULL DEFAULT '{}',
       previous_hash TEXT,
       integrity_hash TEXT NOT NULL,
+      sync_previous_hash TEXT,
+      sync_integrity_hash TEXT,
       synced_to_backend INTEGER NOT NULL DEFAULT 0
     )''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_financial_events_occurred '
@@ -501,10 +504,75 @@ class FinanceRepository {
     );
     final integrityHash =
         sha256.convert(utf8.encode(jsonEncode(canonical))).toString();
-    return txn.insert('financial_events', {
+    final previousSyncRows = await txn.query(
+      'financial_events',
+      columns: <String>['sync_integrity_hash'],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    final syncPreviousHash = previousSyncRows.isEmpty
+        ? null
+        : previousSyncRows.first['sync_integrity_hash'] as String?;
+    final syncCanonical = <String, Object?>{
+      'uuid': uuid,
+      'eventType': eventType,
+      'sourceType': sourceType,
+      'sourceId': sourceId,
+      'occurredAtUtc': occurredAtUtc,
+      'revenueMinor': revenueMinor,
+      'cashInMinor': cashInMinor,
+      'cashOutMinor': cashOutMinor,
+      'cogsMinor': cogsMinor,
+      'operatingExpenseMinor': operatingExpenseMinor,
+      'taxCollectedMinor': taxCollectedMinor,
+      'receivableDeltaMinor': receivableDeltaMinor,
+      'payableDeltaMinor': payableDeltaMinor,
+      'customerDepositDeltaMinor': customerDepositDeltaMinor,
+      'inventoryDeltaMilliunits': inventoryDeltaMilliunits,
+      'previousHash': syncPreviousHash,
+    };
+    final syncIntegrityHash =
+        sha256.convert(utf8.encode(jsonEncode(syncCanonical))).toString();
+    final eventId = await txn.insert('financial_events', {
       ...canonical,
       'integrity_hash': integrityHash,
+      'sync_previous_hash': syncPreviousHash,
+      'sync_integrity_hash': syncIntegrityHash,
     });
+    final workspaceUuid =
+        await OutboxRepository.instance.workspaceUuidResolver?.call();
+    if (workspaceUuid != null && workspaceUuid.isNotEmpty) {
+      await OutboxRepository.instance.insertOutboxEventInTransaction(
+        txn,
+        operationUuid: uuid,
+        workspaceUuid: workspaceUuid,
+        aggregateType: 'financial_evidence_event',
+        aggregateUuid: uuid,
+        operationType: 'append',
+        payload: jsonEncode(<String, Object?>{
+          'localId': eventId,
+          'uuid': uuid,
+          'eventType': eventType,
+          'sourceType': sourceType,
+          'sourceId': sourceId,
+          'occurredAtUtc': occurredAtUtc,
+          'revenueMinor': revenueMinor,
+          'cashInMinor': cashInMinor,
+          'cashOutMinor': cashOutMinor,
+          'cogsMinor': cogsMinor,
+          'operatingExpenseMinor': operatingExpenseMinor,
+          'taxCollectedMinor': taxCollectedMinor,
+          'receivableDeltaMinor': receivableDeltaMinor,
+          'payableDeltaMinor': payableDeltaMinor,
+          'customerDepositDeltaMinor': customerDepositDeltaMinor,
+          'inventoryDeltaMilliunits': inventoryDeltaMilliunits,
+          'hashVersion': 'sanitized-v1',
+          'previousHash': syncPreviousHash,
+          'integrityHash': syncIntegrityHash,
+        }),
+      );
+    }
+    return eventId;
   }
 
   /// Records a pool-backed sale's COGS, proceeds, investment recovery and
@@ -775,8 +843,7 @@ class FinanceRepository {
         priorRestockedQuantity + restockedQuantityMicrounits,
         originalQuantity,
       );
-      final int targetAmount =
-          cumulativeRestockedQuantity == originalQuantity
+      final int targetAmount = cumulativeRestockedQuantity == originalQuantity
           ? originalAmount
           : DatabaseHelper.roundHalfUp(
               originalAmount * cumulativeRestockedQuantity / originalQuantity,
@@ -802,12 +869,12 @@ class FinanceRepository {
       final int reversedProfit = math.max(0, targetProfit - priorProfit);
       final int targetPoolQuantity =
           cumulativeRestockedQuantity == originalQuantity
-          ? originalPoolQuantity
-          : DatabaseHelper.roundHalfUp(
-              originalPoolQuantity *
-                  cumulativeRestockedQuantity /
-                  originalQuantity,
-            );
+              ? originalPoolQuantity
+              : DatabaseHelper.roundHalfUp(
+                  originalPoolQuantity *
+                      cumulativeRestockedQuantity /
+                      originalQuantity,
+                );
       final int restoredPoolQuantity = targetPoolQuantity - priorPoolQuantity;
       final int poolId = (line['pool_id'] as num).toInt();
       final now = DateTime.now().toIso8601String();
@@ -1688,6 +1755,7 @@ class FinanceRepository {
     String costingMode = 'weighted_average',
     int? purchaseOrderId,
     String paidFrom = 'till_cash',
+    String? supplierDueDate,
   }) async {
     if (costingMode != 'weighted_average' && costingMode != 'last_cost') {
       throw ArgumentError.value(
@@ -1719,6 +1787,7 @@ class FinanceRepository {
       'staff_name': staffName,
       'total_cost_minor': 0,
       'paid_from': paidFrom,
+      'supplier_due_date': supplierDueDate,
       'status': 'posted',
       'note': note,
       'purchase_order_id': purchaseOrderId,
@@ -1834,6 +1903,16 @@ class FinanceRepository {
 
     await txn.update('stock_receipts', {'total_cost_minor': totalCost},
         where: 'id = ?', whereArgs: [receiptId]);
+    if (paidFrom == 'credit' && supplierId != null && totalCost > 0) {
+      await txn.insert('supplier_payables', <String, Object?>{
+        'uuid': DatabaseHelper.newUuid(),
+        'supplier_id': supplierId,
+        'receipt_id': receiptId,
+        'amount_minor': totalCost,
+        'due_date': supplierDueDate,
+        'created_at': now,
+      });
+    }
 
     for (final ({
       StockReceiptLine line,
@@ -1956,6 +2035,7 @@ class FinanceRepository {
     String costingMode = 'weighted_average',
     int? purchaseOrderId,
     String paidFrom = 'till_cash',
+    String? supplierDueDate,
   }) async {
     final db = await DatabaseHelper.instance.database;
     return db.transaction<int>((txn) => postStockReceiptInTransaction(
@@ -1974,6 +2054,104 @@ class FinanceRepository {
           costingMode: costingMode,
           purchaseOrderId: purchaseOrderId,
           paidFrom: paidFrom,
+          supplierDueDate: supplierDueDate,
         ));
+  }
+
+  Future<int> recordSupplierPayment({
+    required int payableId,
+    required Money amount,
+    required String paymentMethod,
+    required String staffName,
+    int? staffId,
+    int? shiftId,
+    String? reference,
+  }) async {
+    if (amount.minorUnits <= 0) {
+      throw StateError('A supplier payment must be more than zero');
+    }
+    if (!<String>{'cash', 'mpesa', 'bank_transfer'}.contains(paymentMethod)) {
+      throw StateError('Unsupported supplier payment method');
+    }
+    final db = await DatabaseHelper.instance.database;
+    return db.transaction<int>((txn) async {
+      final rows = await txn.rawQuery('''
+        SELECT p.id, p.uuid, p.supplier_id, p.amount_minor, r.status,
+               COALESCE(SUM(a.amount_minor), 0) AS paid_minor
+        FROM supplier_payables p
+        JOIN stock_receipts r ON r.id = p.receipt_id
+        LEFT JOIN supplier_payment_allocations a ON a.payable_id = p.id
+        WHERE p.id = ?
+        GROUP BY p.id
+      ''', <Object?>[payableId]);
+      if (rows.isEmpty || rows.first['status'] != 'posted') {
+        throw StateError('That supplier payable is not open');
+      }
+      final payable = rows.first;
+      final amountMinor = (payable['amount_minor'] as num).toInt();
+      final paidMinor = (payable['paid_minor'] as num?)?.toInt() ?? 0;
+      if (paidMinor + amount.minorUnits > amountMinor) {
+        throw StateError('That payment exceeds the supplier payable');
+      }
+
+      int? resolvedShiftId = shiftId;
+      if (paymentMethod == 'cash') {
+        if (resolvedShiftId == null) {
+          final shifts = await txn.query(
+            'shifts',
+            where: 'status = ?',
+            whereArgs: <Object?>['open'],
+            orderBy: 'start_time DESC',
+            limit: 1,
+          );
+          if (shifts.isEmpty) {
+            throw StateError('Open a shift before paying cash');
+          }
+          resolvedShiftId = (shifts.first['id'] as num).toInt();
+        } else {
+          final shifts = await txn.query(
+            'shifts',
+            where: 'id = ? AND status = ?',
+            whereArgs: <Object?>[resolvedShiftId, 'open'],
+          );
+          if (shifts.isEmpty) throw StateError('Shift is not open');
+        }
+      }
+
+      final now = DateTime.now().toIso8601String();
+      final paymentId = await txn.insert('supplier_payments', {
+        'uuid': DatabaseHelper.newUuid(),
+        'supplier_id': payable['supplier_id'],
+        'amount_minor': amount.minorUnits,
+        'payment_method': paymentMethod,
+        'reference': reference,
+        'shift_id': resolvedShiftId,
+        'staff_id': staffId,
+        'staff_name': staffName,
+        'created_at': now,
+        'synced_to_backend': 0,
+      });
+      await txn.insert('supplier_payment_allocations', {
+        'payment_id': paymentId,
+        'payable_id': payableId,
+        'amount_minor': amount.minorUnits,
+      });
+      await appendFinancialEventInTransaction(
+        txn: txn,
+        eventType: 'supplier_payment',
+        sourceType: 'supplier_payment',
+        sourceId: paymentId,
+        occurredAtUtc: DateTime.parse(now).toUtc().toIso8601String(),
+        cashOutMinor: amount.minorUnits,
+        payableDeltaMinor: -amount.minorUnits,
+        metadata: <String, Object?>{
+          'supplier_id': payable['supplier_id'],
+          'payable_id': payableId,
+          'payment_method': paymentMethod,
+          'shift_id': resolvedShiftId,
+        },
+      );
+      return paymentId;
+    });
   }
 }

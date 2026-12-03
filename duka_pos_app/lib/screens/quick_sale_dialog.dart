@@ -48,6 +48,7 @@ Future<int?> showQuickSaleDialog({
   final referenceController = TextEditingController();
   Product? selectedProduct;
   Customer? selectedCustomer;
+  DateTime? selectedDueDate;
   int? selectedPoolId;
   String method = 'cash';
 
@@ -188,6 +189,39 @@ Future<int?> showQuickSaleDialog({
                           ? 'Choose or create customer'
                           : 'Change customer'),
                     ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.event_outlined),
+                      title: Text(AppLocalizations.of(ctx).creditDueDateLabel),
+                      subtitle: Text(
+                        selectedDueDate == null
+                            ? AppLocalizations.of(ctx).creditDueDateNotRecorded
+                            : MaterialLocalizations.of(ctx)
+                                .formatMediumDate(selectedDueDate!),
+                      ),
+                      trailing: selectedDueDate == null
+                          ? const Icon(Icons.chevron_right)
+                          : IconButton(
+                              tooltip:
+                                  AppLocalizations.of(ctx).creditDueDateClear,
+                              onPressed: () =>
+                                  setState(() => selectedDueDate = null),
+                              icon: const Icon(Icons.close),
+                            ),
+                      onTap: () async {
+                        final now = DateTime.now();
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: selectedDueDate ??
+                              now.add(const Duration(days: 30)),
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime(2100),
+                        );
+                        if (picked != null) {
+                          setState(() => selectedDueDate = picked);
+                        }
+                      },
+                    ),
                   ],
                 ),
               SizedBox(height: AppSpacing.of(ctx).md),
@@ -219,6 +253,9 @@ Future<int?> showQuickSaleDialog({
                   'itemName': itemNameController.text.trim(),
                   'customerId': selectedCustomer?.id,
                   'customer': selectedCustomer,
+                  'creditDueDate': selectedDueDate == null
+                      ? null
+                      : creditDueDateValue(selectedDueDate!),
                   'poolId': selectedPoolId,
                 }),
                 label: Text(AppLocalizations.of(context).sell),
@@ -341,6 +378,7 @@ Future<int?> showQuickSaleDialog({
         customerId: method == 'credit' ? customerId : null,
         customerDraft: method == 'credit' ? customerDraft : null,
         creditApprovedBy: creditApprovedBy,
+        creditDueDate: result['creditDueDate'] as String?,
       );
       BackendService.syncSalesToBackendInBackground();
       telemetry.recordSaleRecorded();
@@ -378,6 +416,7 @@ Future<int?> showQuickSaleDialog({
       customerId: method == 'credit' ? customerId : null,
       customerDraft: method == 'credit' ? customerDraft : null,
       creditApprovedBy: creditApprovedBy,
+      creditDueDate: result['creditDueDate'] as String?,
       costPoolId: costPoolId,
       requireUnitCost: profile.requiresItemCostForSale,
     );

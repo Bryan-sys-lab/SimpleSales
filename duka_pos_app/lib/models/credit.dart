@@ -18,7 +18,6 @@ import '../utils/money.dart';
 // phone helpers they display with.
 export '../utils/kenya_phone.dart' show normaliseKenyanPhone, phoneDisplayForm;
 
-
 /// One customer of the shop.
 class Customer {
   final int? id;
@@ -114,8 +113,7 @@ class Customer {
 
   /// What is left before this customer reaches [limit]. Negative when they are
   /// already past it (a write-off or an approved over-limit sale can do that).
-  Money headroomUnder(int limit) =>
-      Money.fromMinor(limit - balanceMinor);
+  Money headroomUnder(int limit) => Money.fromMinor(limit - balanceMinor);
 
   bool get owes => balanceMinor > 0;
 }
@@ -141,9 +139,8 @@ enum CreditEntryType {
   const CreditEntryType(this.wire);
   final String wire;
 
-  static CreditEntryType fromWire(String value) =>
-      values.firstWhere((t) => t.wire == value,
-          orElse: () => CreditEntryType.charge);
+  static CreditEntryType fromWire(String value) => values
+      .firstWhere((t) => t.wire == value, orElse: () => CreditEntryType.charge);
 }
 
 /// One append-only row of the credit ledger.
@@ -177,6 +174,7 @@ class CreditLedgerEntry {
   /// (adjustments, write-offs, over-limit sales).
   final int? approvedBy;
   final String? note;
+  final String? dueDate;
   final String createdAt;
 
   CreditLedgerEntry({
@@ -194,6 +192,7 @@ class CreditLedgerEntry {
     required this.staffName,
     this.approvedBy,
     this.note,
+    this.dueDate,
     required this.createdAt,
   });
 
@@ -212,6 +211,7 @@ class CreditLedgerEntry {
         'staff_name': staffName,
         'approved_by': approvedBy,
         'note': note,
+        'due_date': dueDate,
         'created_at': createdAt,
       };
 
@@ -231,9 +231,15 @@ class CreditLedgerEntry {
         staffName: (m['staff_name'] as String?) ?? '',
         approvedBy: (m['approved_by'] as num?)?.toInt(),
         note: m['note'] as String?,
+        dueDate: m['due_date'] as String?,
         createdAt: m['created_at'] as String? ?? '',
       );
 }
+
+String creditDueDateValue(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
 
 /// One link between a payment and a charge it settles, for aging.
 class CreditAllocation {
@@ -272,6 +278,20 @@ enum DebtAgeBucket {
     if (days <= 30) return DebtAgeBucket.upTo30Days;
     if (days <= 60) return DebtAgeBucket.upTo60Days;
     return DebtAgeBucket.over60Days;
+  }
+}
+
+enum CreditDueBucket {
+  current,
+  overdueUpTo7Days,
+  overdueUpTo30Days,
+  overdueOver30Days;
+
+  static CreditDueBucket forDaysPastDue(int days) {
+    if (days <= 0) return CreditDueBucket.current;
+    if (days <= 7) return CreditDueBucket.overdueUpTo7Days;
+    if (days <= 30) return CreditDueBucket.overdueUpTo30Days;
+    return CreditDueBucket.overdueOver30Days;
   }
 }
 

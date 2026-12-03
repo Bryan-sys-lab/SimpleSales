@@ -1,5 +1,4 @@
 import '../db/database_helper.dart';
-import '../models/credit.dart';
 import '../models/notification.dart';
 import '../routing/routes.dart';
 import 'backend_service.dart';
@@ -59,7 +58,8 @@ class NotificationService {
   /// Computes the local, offline-safe attention conditions from the same
   /// database queries used by the dashboard and Sync Center. Counts are the
   /// only values that leave this method.
-  Future<List<NotificationCandidate>> localCandidates({DateTime? now, String role = 'admin'}) async {
+  Future<List<NotificationCandidate>> localCandidates(
+      {DateTime? now, String role = 'admin'}) async {
     final at = now ?? _clock();
     final candidates = <NotificationCandidate>[];
 
@@ -103,13 +103,13 @@ class NotificationService {
       ));
     }
 
-    final aging = await _database.creditAging(now: at);
-    final overdue = aging[DebtAgeBucket.over60Days]?.customers ?? 0;
-    if (overdue > 0) {
+    final dueAging = await _database.creditDueAging(now: at);
+    final overdueAccounts = dueAging.overdueDueDateCustomers;
+    if (overdueAccounts > 0) {
       candidates.add(NotificationCandidate(
         type: ShopNotificationType.overdueCredit,
-        dedupeKey: 'overdue-credit:$overdue',
-        count: overdue,
+        dedupeKey: 'overdue-credit:$overdueAccounts',
+        count: overdueAccounts,
       ));
     }
 
@@ -155,7 +155,8 @@ class NotificationService {
         if (requests.isNotEmpty) {
           candidates.add(NotificationCandidate(
             type: ShopNotificationType.staffPinResetRequest,
-            dedupeKey: 'staff-pin-reset:${requests.map((row) => row['id']).join(',')}',
+            dedupeKey:
+                'staff-pin-reset:${requests.map((row) => row['id']).join(',')}',
             count: requests.length,
             minimumInterval: const Duration(minutes: 15),
           ));
@@ -250,16 +251,16 @@ class NotificationService {
       ShopNotificationType.mpesaUnverified =>
         'payment${count == 1 ? '' : 's'} to match',
       ShopNotificationType.overdueCredit =>
-        'overdue account${count == 1 ? '' : 's'}',
+        'account${count == 1 ? '' : 's'} with overdue contractual payment${count == 1 ? '' : 's'}',
       ShopNotificationType.stockExpiring =>
         'expiring item${count == 1 ? '' : 's'}',
       ShopNotificationType.shiftOpen => 'open shift',
       ShopNotificationType.incomingMpesa =>
         'incoming payment${count == 1 ? '' : 's'}',
       ShopNotificationType.staffPinResetRequest =>
-          'staff PIN reset request${count == 1 ? '' : 's'}',
+        'staff PIN reset request${count == 1 ? '' : 's'}',
     };
-    return '$count $noun need attention';
+    return '$count $noun ${count == 1 ? 'needs' : 'need'} attention';
   }
 
   bool _isQuiet(DateTime now, NotificationPreference preference) {

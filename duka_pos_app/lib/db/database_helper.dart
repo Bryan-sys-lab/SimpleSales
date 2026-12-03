@@ -415,13 +415,21 @@ class DatabaseHelper {
         metadata: metadata,
       );
 
-  /// Enables foreign-key enforcement on [db].
-  ///
-  /// Disabled by default for production. Callers must verify compatibility
-  /// with historical migrations before enabling — see
-  /// [DatabaseConfig.foreignKeysEnabled].
+  /// Enables foreign-key enforcement on [db] only when existing references
+  /// pass a full check.
   static Future<void> enableForeignKeys(Database db) async {
+    final violations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (violations.isNotEmpty) {
+      throw StateError(
+        'Cannot enable foreign-key enforcement with '
+        '${violations.length} existing violations',
+      );
+    }
     await db.execute('PRAGMA foreign_keys = ON');
+    final state = await db.rawQuery('PRAGMA foreign_keys');
+    if (state.isEmpty || (state.first['foreign_keys'] as num?)?.toInt() != 1) {
+      throw StateError('SQLite foreign-key enforcement could not be enabled');
+    }
   }
 
   /// v1 -> v2: adds remote_id, used only once the backend/M-Pesa integration
@@ -1108,6 +1116,114 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       );
       await _rebuildCostPoolAllocationReversals(db);
     }
+    if (oldVersion < 96) {
+      await _addColumnIfMissing(db, 'credit_ledger', 'due_date', 'TEXT');
+    }
+    if (oldVersion < 97) {
+      await _migrateSupplierPayables(db);
+    }
+    if (oldVersion < 98) {
+      await _addColumnIfMissing(
+          db, 'financial_events', 'sync_previous_hash', 'TEXT');
+      await _addColumnIfMissing(
+          db, 'financial_events', 'sync_integrity_hash', 'TEXT');
+    }
+    if (oldVersion < 99) {
+      await _createRemoteSupplierPayablesTable(db);
+    }
+  }
+
+  Future<void> _createRemoteSupplierPayablesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS remote_supplier_payables (
+        uuid TEXT PRIMARY KEY NOT NULL,
+        origin_device_id TEXT NOT NULL,
+        receipt_local_id INTEGER NOT NULL,
+        supplier_uuid TEXT NOT NULL,
+        supplier_name TEXT NOT NULL,
+        invoice_ref TEXT,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        paid_minor INTEGER NOT NULL CHECK (paid_minor >= 0),
+        outstanding_minor INTEGER NOT NULL CHECK (outstanding_minor >= 0),
+        due_date TEXT,
+        created_at TEXT NOT NULL,
+        CHECK (paid_minor + outstanding_minor = amount_minor)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_remote_supplier_payables_supplier_due '
+      'ON remote_supplier_payables (supplier_uuid, due_date)',
+    );
+  }
+
+  Future<void> _migrateSupplierPayables(Database db) async {
+    await _createSuppliersTable(db);
+    await _addColumnIfMissing(db, 'suppliers', 'uuid', 'TEXT');
+    final supplierRows = await db.query(
+      'suppliers',
+      columns: <String>['id'],
+      where: "uuid IS NULL OR uuid = ''",
+    );
+    for (final supplier in supplierRows) {
+      await db.update(
+        'suppliers',
+        <String, Object?>{'uuid': _newUuid()},
+        where: 'id = ?',
+        whereArgs: <Object?>[supplier['id']],
+      );
+    }
+    await db.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_suppliers_uuid ON suppliers (uuid)');
+    await _addColumnIfMissing(
+        db, 'stock_receipts', 'supplier_due_date', 'TEXT');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL,
+        receipt_id INTEGER NOT NULL UNIQUE,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        due_date TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (receipt_id) REFERENCES stock_receipts (id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        payment_method TEXT NOT NULL,
+        reference TEXT,
+        shift_id INTEGER,
+        staff_id INTEGER,
+        staff_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        synced_to_backend INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payment_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_id INTEGER NOT NULL,
+        payable_id INTEGER NOT NULL,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        UNIQUE (payment_id, payable_id),
+        FOREIGN KEY (payment_id) REFERENCES supplier_payments (id),
+        FOREIGN KEY (payable_id) REFERENCES supplier_payables (id)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_supplier_payables_supplier_date ON supplier_payables (supplier_id, created_at, id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_supplier_payment_allocations_payable ON supplier_payment_allocations (payable_id)');
+    await _addColumnIfMissing(
+      db,
+      'supplier_payments',
+      'synced_to_backend',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
   }
 
   Future<void> _migrateCostPoolRecoveryReversals(Database db) async {
@@ -2125,6 +2241,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         staff_name TEXT NOT NULL,
         approved_by INTEGER,
         note TEXT,
+        due_date TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (customer_id) REFERENCES customers (id)
       )
@@ -2233,20 +2350,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   /// moved last Tuesday, and the profit on the stock bought in between is a
   /// guess.
   Future<void> _createReceiptTables(Database db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS suppliers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        phone TEXT,
-        contact_person TEXT,
-        notes TEXT,
-        active INTEGER NOT NULL DEFAULT 1,
-        synced_to_backend INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
-      )
-    ''');
-    await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_suppliers_name ON suppliers (name)');
+    await _createSuppliersTable(db);
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS stock_receipts (
@@ -2295,6 +2399,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         'CREATE INDEX IF NOT EXISTS idx_stock_receipts_purchase_order ON stock_receipts (purchase_order_id)');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_receipt_items_purchase_order_line ON stock_receipt_items (purchase_order_line_id)');
+    await _migrateSupplierPayables(db);
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS product_cost_history (
@@ -2311,6 +2416,27 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     await db
         .execute('CREATE INDEX IF NOT EXISTS idx_product_cost_history_product '
             'ON product_cost_history (product_id, effective_at)');
+  }
+
+  Future<void> _createSuppliersTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        phone TEXT,
+        contact_person TEXT,
+        notes TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        synced_to_backend INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        lead_time_days TEXT,
+        payment_terms TEXT,
+        order_channel TEXT
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_suppliers_name ON suppliers (name)');
   }
 
   Future<void> _ensurePurchaseTaxEvidenceColumns(Database db) async {
@@ -3427,6 +3553,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       metadata_json TEXT NOT NULL DEFAULT '{}',
       previous_hash TEXT,
       integrity_hash TEXT NOT NULL,
+      sync_previous_hash TEXT,
+      sync_integrity_hash TEXT,
       synced_to_backend INTEGER NOT NULL DEFAULT 0
     )''');
     await _addColumnIfMissing(db, 'financial_events', 'synced_to_backend',
@@ -3736,6 +3864,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     return true;
   }
 
+  static bool verifyFinancialEventRows(
+    Iterable<Map<String, Object?>> rows,
+  ) =>
+      instance._verifyFinancialEventRows(rows);
+
   ///
   /// Oldest first by default, because the sync and the ledger checks walk it in
   /// order. A screen that shows the LATEST activity under a [limit] must pass
@@ -3822,11 +3955,27 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
 
   Future<void> markFinancialEventsSynced(List<int> ids) async {
     if (ids.isEmpty) return;
-    await (await database).rawUpdate(
-      'UPDATE financial_events SET synced_to_backend = 1 '
-      'WHERE id IN (${List.filled(ids.length, '?').join(',')})',
-      ids,
-    );
+    final db = await database;
+    final placeholders = List.filled(ids.length, '?').join(',');
+    final acknowledgedAt = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        'UPDATE financial_events SET synced_to_backend = 1 '
+        'WHERE id IN ($placeholders)',
+        ids,
+      );
+      await txn.rawUpdate(
+        'UPDATE outbox SET acknowledged_at_utc = ? '
+        'WHERE aggregate_type = ? AND aggregate_uuid IN '
+        '(SELECT uuid FROM financial_events WHERE id IN ($placeholders)) '
+        'AND acknowledged_at_utc IS NULL',
+        <Object?>[
+          acknowledgedAt,
+          'financial_evidence_event',
+          ...ids,
+        ],
+      );
+    });
   }
 
   /// Returns one reconciled total from the append-only event stream.
@@ -4246,6 +4395,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   Future<void> _onCreate(Database db, int version) async {
     await _createReturnTables(db);
     await _createReceiptTables(db);
+    await _createRemoteSupplierPayablesTable(db);
     await db.execute('''
       CREATE TABLE IF NOT EXISTS outbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -6591,6 +6741,9 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         'exchanges',
         'stock_receipts',
         'stock_receipt_items',
+        'supplier_payables',
+        'supplier_payments',
+        'supplier_payment_allocations',
         'purchase_orders',
         'purchase_order_lines',
         'shifts',
@@ -8843,6 +8996,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     /// has approved it. Their presence is what permits the sale to exceed the
     /// limit; without it the sale is refused.
     int? creditApprovedBy,
+    String? creditDueDate,
     int? discountApprovedBy,
     int? orderDiscountReasonId,
     int? laybyId,
@@ -8878,6 +9032,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         customerId: customerId,
         customerDraft: customerDraft,
         creditApprovedBy: creditApprovedBy,
+        creditDueDate: creditDueDate,
         discountApprovedBy: discountApprovedBy,
         orderDiscountReasonId: orderDiscountReasonId,
         laybyId: laybyId,
@@ -8906,6 +9061,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       customerId: customerId,
       customerDraft: customerDraft,
       creditApprovedBy: creditApprovedBy,
+      creditDueDate: creditDueDate,
       discountApprovedBy: discountApprovedBy,
       orderDiscountReasonId: orderDiscountReasonId,
       laybyId: laybyId,
@@ -9083,6 +9239,21 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     return rows.map(CreditLedgerEntry.fromMap).toList();
   }
 
+  Future<List<Map<String, dynamic>>> getAllCreditAllocationsForSync() async {
+    final rows = await (await database).rawQuery('''
+      SELECT payment.uuid AS paymentLocalUuid,
+             charge.uuid AS chargeLocalUuid,
+             allocation.amount_minor AS amountMinor
+      FROM credit_allocations allocation
+      JOIN credit_ledger payment ON payment.id = allocation.payment_entry_id
+      JOIN credit_ledger charge ON charge.id = allocation.charge_entry_id
+      ORDER BY allocation.id ASC
+    ''');
+    return rows
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+  }
+
   /// Merges a server credit snapshot after local uploads have completed.
   /// Customer UUIDs, not device row ids, are the cross-device identity; ledger
   /// UUIDs are inserted with ignore semantics so the append-only history is
@@ -9090,9 +9261,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   Future<void> mergeRemoteCreditSnapshot({
     required List<Map<String, dynamic>> customers,
     required List<Map<String, dynamic>> entries,
+    List<Map<String, dynamic>> allocations = const <Map<String, dynamic>>[],
   }) async {
     final db = await database;
     await db.transaction((txn) async {
+      final customerIdsByUuid = <String, int>{};
       for (final customer in customers) {
         final uuid = customer['localUuid'] as String?;
         if (uuid == null || uuid.isEmpty) continue;
@@ -9105,33 +9278,46 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
           'tin': customer['tin'],
           'notes': customer['notes'],
           'credit_limit_minor': customer['creditLimitMinor'],
-          'balance_minor': (customer['balanceMinor'] as num?)?.toInt() ?? 0,
           'active': customer['active'] == true ? 1 : 0,
           'created_at': customer['createdAt'] as String? ??
               DateTime.now().toIso8601String(),
         };
+        final int localId;
         if (existing.isEmpty) {
-          await txn.insert('customers', values);
+          localId = await txn.insert('customers', {
+            ...values,
+            'balance_minor': 0,
+          });
         } else {
+          localId = (existing.first['id'] as num).toInt();
           await txn.update('customers', values,
-              where: 'id = ?', whereArgs: [existing.first['id']]);
+              where: 'id = ?', whereArgs: [localId]);
         }
+        customerIdsByUuid[uuid] = localId;
       }
+      final entryIdsByUuid = <String, int>{};
       for (final entry in entries) {
         final uuid = entry['localUuid'] as String?;
         final customerUuid = entry['customerUuid'] as String?;
         if (uuid == null || uuid.isEmpty || customerUuid == null) continue;
-        final customer = await txn.query('customers',
+        var localCustomerId = customerIdsByUuid[customerUuid];
+        if (localCustomerId == null) {
+          final customerRows = await txn.query(
+            'customers',
             columns: ['id'],
             where: 'uuid = ?',
             whereArgs: [customerUuid],
-            limit: 1);
-        if (customer.isEmpty) continue;
+            limit: 1,
+          );
+          if (customerRows.isEmpty) continue;
+          localCustomerId = (customerRows.first['id'] as num).toInt();
+        }
+        customerIdsByUuid[customerUuid] = localCustomerId;
         await txn.insert(
             'credit_ledger',
             {
               'uuid': uuid,
-              'customer_id': customer.first['id'],
+              'customer_id': localCustomerId,
               'entry_type': entry['entryType'] as String? ?? 'charge',
               'amount_minor': (entry['amountMinor'] as num?)?.toInt() ?? 0,
               'sale_id': entry['saleLocalId'],
@@ -9140,10 +9326,68 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
               'reference': entry['reference'],
               'staff_name': entry['staffName'] as String? ?? '',
               'note': entry['note'],
+              'due_date': entry['dueDate'],
               'created_at': entry['createdAt'] as String? ??
                   DateTime.now().toIso8601String(),
             },
             conflictAlgorithm: ConflictAlgorithm.ignore);
+        final localEntries = await txn.query(
+          'credit_ledger',
+          columns: <String>['id'],
+          where: 'uuid = ?',
+          whereArgs: <Object?>[uuid],
+          limit: 1,
+        );
+        if (localEntries.isEmpty) {
+          throw StateError('A synced credit entry was not stored locally');
+        }
+        entryIdsByUuid[uuid] = (localEntries.first['id'] as num).toInt();
+      }
+      for (final allocation in allocations) {
+        final paymentUuid = allocation['paymentLocalUuid'] as String?;
+        final chargeUuid = allocation['chargeLocalUuid'] as String?;
+        final amountMinor = (allocation['amountMinor'] as num?)?.toInt();
+        if (paymentUuid == null ||
+            chargeUuid == null ||
+            amountMinor == null ||
+            amountMinor <= 0) {
+          throw StateError('A synced credit allocation is invalid');
+        }
+        final paymentId = entryIdsByUuid[paymentUuid];
+        final chargeId = entryIdsByUuid[chargeUuid];
+        if (paymentId == null || chargeId == null) {
+          throw StateError('A synced credit allocation has a missing entry');
+        }
+        final existing = await txn.query(
+          'credit_allocations',
+          columns: <String>['amount_minor'],
+          where: 'payment_entry_id = ? AND charge_entry_id = ?',
+          whereArgs: <Object?>[paymentId, chargeId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          if ((existing.first['amount_minor'] as num).toInt() != amountMinor) {
+            throw StateError('A synced credit allocation cannot be replaced');
+          }
+          continue;
+        }
+        await txn.insert('credit_allocations', <String, Object?>{
+          'payment_entry_id': paymentId,
+          'charge_entry_id': chargeId,
+          'amount_minor': amountMinor,
+        });
+      }
+      if (customerIdsByUuid.isNotEmpty) {
+        final ids = customerIdsByUuid.values.toSet().toList();
+        await txn.rawUpdate('''
+          UPDATE customers
+             SET balance_minor = COALESCE((
+               SELECT SUM(amount_minor)
+                 FROM credit_ledger
+                WHERE credit_ledger.customer_id = customers.id
+             ), 0)
+           WHERE id IN (${List.filled(ids.length, '?').join(',')})
+        ''', ids);
       }
     });
   }
@@ -9156,14 +9400,15 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
             int chargeEntryId,
             int customerId,
             int outstandingMinor,
-            String createdAt
+            String createdAt,
+            String? dueDate
           })>> openCreditCharges({required int? customerId}) async {
     final db = await database;
     final rows = await db.rawQuery('''
       SELECT l.id AS entry_id, l.customer_id, l.amount_minor AS charged,
              COALESCE((SELECT SUM(a.amount_minor) FROM credit_allocations a
                        WHERE a.charge_entry_id = l.id), 0) AS allocated,
-             l.created_at
+             l.created_at, l.due_date
       FROM credit_ledger l
       WHERE l.entry_type = 'charge'
         AND (${customerId == null ? '1' : 'l.customer_id = ?'})
@@ -9180,14 +9425,84 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
             outstandingMinor: (row['charged'] as num).toInt() -
                 (row['allocated'] as num).toInt(),
             createdAt: row['created_at'] as String,
+            dueDate: row['due_date'] as String?,
           ),
     ];
+  }
+
+  /// Ages outstanding charge remainders against merchant-recorded due dates.
+  ///
+  /// Historical charges without a due date are returned separately as unknown;
+  /// their age is never treated as proof that a contractual date was missed.
+  Future<
+      ({
+        Map<CreditDueBucket, ({int amountMinor, int customers})> buckets,
+        int unknownDueDateMinor,
+        int unknownDueDateCustomers,
+        int overdueDueDateMinor,
+        int overdueDueDateCustomers
+      })> creditDueAging({DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    final today = DateTime.utc(at.year, at.month, at.day);
+    final openCharges = await openCreditCharges(customerId: null);
+    final amounts = <CreditDueBucket, int>{
+      for (final bucket in CreditDueBucket.values) bucket: 0,
+    };
+    final customersByBucket = <CreditDueBucket, Set<int>>{
+      for (final bucket in CreditDueBucket.values) bucket: <int>{},
+    };
+    final unknownCustomers = <int>{};
+    final overdueCustomers = <int>{};
+    var unknownDueDateMinor = 0;
+    var overdueDueDateMinor = 0;
+
+    for (final charge in openCharges) {
+      final dueDate = charge.dueDate;
+      if (dueDate == null) {
+        unknownDueDateMinor += charge.outstandingMinor;
+        unknownCustomers.add(charge.customerId);
+        continue;
+      }
+      final parsed = DateTime.tryParse('${dueDate}T00:00:00Z');
+      if (parsed == null ||
+          '${parsed.year.toString().padLeft(4, '0')}-'
+                  '${parsed.month.toString().padLeft(2, '0')}-'
+                  '${parsed.day.toString().padLeft(2, '0')}' !=
+              dueDate) {
+        throw StateError('Invalid credit due date stored in the ledger');
+      }
+      final daysPastDue = today
+          .difference(DateTime.utc(parsed.year, parsed.month, parsed.day))
+          .inDays;
+      final bucket = CreditDueBucket.forDaysPastDue(daysPastDue);
+      amounts[bucket] = amounts[bucket]! + charge.outstandingMinor;
+      customersByBucket[bucket]!.add(charge.customerId);
+      if (daysPastDue > 0) {
+        overdueDueDateMinor += charge.outstandingMinor;
+        overdueCustomers.add(charge.customerId);
+      }
+    }
+
+    return (
+      buckets: <CreditDueBucket, ({int amountMinor, int customers})>{
+        for (final bucket in CreditDueBucket.values)
+          bucket: (
+            amountMinor: amounts[bucket]!,
+            customers: customersByBucket[bucket]!.length,
+          ),
+      },
+      unknownDueDateMinor: unknownDueDateMinor,
+      unknownDueDateCustomers: unknownCustomers.length,
+      overdueDueDateMinor: overdueDueDateMinor,
+      overdueDueDateCustomers: overdueCustomers.length,
+    );
   }
 
   /// Records a manual charge to a customer's account.
   Future<int> recordCreditCharge({
     required int customerId,
     required Money amount,
+    String? dueDate,
     String? reference,
     int? staffId,
     String? staffName,
@@ -9196,6 +9511,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     return CustomerRepository.instance.recordCreditCharge(
       customerId: customerId,
       amount: amount,
+      dueDate: dueDate,
       reference: reference,
       staffId: staffId,
       staffName: staffName,
@@ -9645,9 +9961,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       buyerTin: sale.buyerTin,
       total: sale.total,
       profit: sale.profit,
+      discount: sale.discount,
       createdAt: sale.createdAt,
       paymentMethod: sale.paymentMethod,
       paymentReference: sale.paymentReference,
+      paymentVerified: sale.paymentVerified,
       amountTendered: sale.amountTendered,
       changeGiven: sale.changeGiven,
       items: items.map(SaleItem.fromMap).toList(),
@@ -9944,9 +10262,11 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
         buyerTin: sale.buyerTin,
         total: sale.total,
         profit: sale.profit,
+        discount: sale.discount,
         createdAt: sale.createdAt,
         paymentMethod: sale.paymentMethod,
         paymentReference: sale.paymentReference,
+        paymentVerified: sale.paymentVerified,
         amountTendered: sale.amountTendered,
         changeGiven: sale.changeGiven,
         items: (itemsBySale[r['id']] ?? const <Map<String, dynamic>>[])
@@ -10268,6 +10588,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     String costingMode = 'weighted_average',
     int? purchaseOrderId,
     String paidFrom = 'till_cash',
+    String? supplierDueDate,
   }) async {
     return FinanceRepository.instance.postStockReceipt(
       lines: lines,
@@ -10284,6 +10605,27 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       costingMode: costingMode,
       purchaseOrderId: purchaseOrderId,
       paidFrom: paidFrom,
+      supplierDueDate: supplierDueDate,
+    );
+  }
+
+  Future<int> recordSupplierPayment({
+    required int payableId,
+    required Money amount,
+    required String paymentMethod,
+    required String staffName,
+    int? staffId,
+    int? shiftId,
+    String? reference,
+  }) {
+    return FinanceRepository.instance.recordSupplierPayment(
+      payableId: payableId,
+      amount: amount,
+      paymentMethod: paymentMethod,
+      staffName: staffName,
+      staffId: staffId,
+      shiftId: shiftId,
+      reference: reference,
     );
   }
 
@@ -10391,6 +10733,16 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       }
       if ((receipts.first['status'] as String?) == 'voided') {
         throw StateError('That delivery is already voided');
+      }
+      final paidPayable = await txn.rawQuery('''
+        SELECT COALESCE(SUM(a.amount_minor), 0) AS paid_minor
+        FROM supplier_payables p
+        LEFT JOIN supplier_payment_allocations a ON a.payable_id = p.id
+        WHERE p.receipt_id = ?
+      ''', <Object?>[receiptId]);
+      if (((paidPayable.first['paid_minor'] as num?)?.toInt() ?? 0) > 0) {
+        throw StateError(
+            'A delivery with supplier payments cannot be voided; reconcile the payment first');
       }
       final String receivedAt = receipts.first['received_at'] as String? ??
           DateTime.now().toIso8601String();
@@ -10510,8 +10862,10 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   Future<List<StockReceipt>> getStockReceipts({int limit = 100}) async {
     final db = await database;
     final rows = await db.rawQuery('''
-      SELECT r.*, po.uuid AS purchase_order_uuid
+      SELECT r.*, po.uuid AS purchase_order_uuid,
+             s.uuid AS supplier_uuid, s.name AS supplier_name
       FROM stock_receipts r LEFT JOIN purchase_orders po ON po.id = r.purchase_order_id
+      LEFT JOIN suppliers s ON s.id = r.supplier_id
       ORDER BY r.received_at DESC, r.id DESC LIMIT ?
     ''', [limit]);
     final receipts = <StockReceipt>[];
@@ -10526,6 +10880,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
           (r) => StockReceipt(
             id: r.id,
             supplierId: r.supplierId,
+            supplierUuid: r.supplierUuid,
+            supplierName: r.supplierName,
             supplierRef: r.supplierRef,
             supplierPin: r.supplierPin,
             etimsInvoiceRef: r.etimsInvoiceRef,
@@ -10536,6 +10892,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
             staffName: r.staffName,
             totalCost: r.totalCost,
             paidFrom: r.paidFrom,
+            supplierDueDate: r.supplierDueDate,
             status: r.status,
             note: r.note,
             purchaseOrderId: r.purchaseOrderId,
@@ -10546,6 +10903,212 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       );
     }
     return receipts;
+  }
+
+  Future<List<Map<String, dynamic>>> getOpenSupplierPayables({
+    int? supplierId,
+  }) async {
+    final filters = <String>["r.status = 'posted'"];
+    final args = <Object?>[];
+    if (supplierId != null) {
+      filters.add('p.supplier_id = ?');
+      args.add(supplierId);
+    }
+    final db = await database;
+    final local = await db.rawQuery('''
+      SELECT p.id AS payable_id, p.uuid, p.supplier_id, s.name AS supplier_name,
+             p.receipt_id, r.supplier_ref, p.amount_minor, p.due_date,
+             p.created_at,
+             COALESCE(SUM(a.amount_minor), 0) AS paid_minor,
+             p.amount_minor - COALESCE(SUM(a.amount_minor), 0)
+               AS outstanding_minor
+      FROM supplier_payables p
+      JOIN suppliers s ON s.id = p.supplier_id
+      JOIN stock_receipts r ON r.id = p.receipt_id
+      LEFT JOIN supplier_payment_allocations a ON a.payable_id = p.id
+      WHERE ${filters.join(' AND ')}
+      GROUP BY p.id
+      HAVING p.amount_minor > COALESCE(SUM(a.amount_minor), 0)
+      ORDER BY CASE WHEN p.due_date IS NULL THEN 1 ELSE 0 END,
+               p.due_date ASC, p.created_at ASC, p.id ASC
+    ''', args);
+    final remoteFilters = <String>[
+      'remote.outstanding_minor > 0',
+      'NOT EXISTS (SELECT 1 FROM supplier_payables local WHERE local.uuid = remote.uuid)',
+    ];
+    final remoteArgs = <Object?>[];
+    if (supplierId != null) {
+      remoteFilters.add(
+        'remote.supplier_uuid = (SELECT uuid FROM suppliers WHERE id = ?)',
+      );
+      remoteArgs.add(supplierId);
+    }
+    final remote = await db.rawQuery('''
+    SELECT NULL AS payable_id, remote.uuid, suppliers.id AS supplier_id,
+           remote.supplier_uuid, remote.supplier_name,
+           NULL AS receipt_id, remote.invoice_ref AS supplier_ref,
+           remote.amount_minor, remote.due_date, remote.created_at,
+           remote.paid_minor, remote.outstanding_minor,
+           remote.origin_device_id, 1 AS is_remote
+    FROM remote_supplier_payables remote
+    LEFT JOIN suppliers ON suppliers.uuid = remote.supplier_uuid
+    WHERE ${remoteFilters.join(' AND ')}
+    ORDER BY CASE WHEN remote.due_date IS NULL THEN 1 ELSE 0 END,
+             remote.due_date ASC, remote.created_at ASC, remote.uuid ASC
+    ''', remoteArgs);
+    return <Map<String, dynamic>>[...local, ...remote];
+  }
+
+  Future<void> mergeRemoteSupplierPayables(
+    List<Map<String, dynamic>> payables, {
+    String? localDeviceId,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final payable in payables) {
+        final uuid = payable['uuid'];
+        final deviceId = payable['deviceId'];
+        final receiptLocalId = payable['receiptLocalId'];
+        final supplierUuid = payable['supplierUuid'];
+        final supplierName = payable['supplierName'];
+        final amountMinor = payable['amountMinor'];
+        final paidMinor = payable['paidMinor'];
+        final outstandingMinor = payable['outstandingMinor'];
+        final createdAt = payable['createdAt'];
+        final dueDate = payable['dueDate'];
+        final invoiceRef = payable['invoiceRef'];
+        if (uuid is! String ||
+            uuid.isEmpty ||
+            deviceId is! String ||
+            deviceId.isEmpty ||
+            receiptLocalId is! num ||
+            supplierUuid is! String ||
+            supplierUuid.isEmpty ||
+            supplierName is! String ||
+            amountMinor is! num ||
+            paidMinor is! num ||
+            outstandingMinor is! num ||
+            createdAt is! String ||
+            (dueDate != null && dueDate is! String) ||
+            (invoiceRef != null && invoiceRef is! String)) {
+          throw const FormatException('Invalid remote supplier payable');
+        }
+        final amount = amountMinor.toInt();
+        final paid = paidMinor.toInt();
+        final outstanding = outstandingMinor.toInt();
+        if (amount <= 0 ||
+            paid < 0 ||
+            outstanding < 0 ||
+            paid + outstanding != amount) {
+          throw const FormatException('Inconsistent remote supplier balance');
+        }
+        final localMatch = await txn.query(
+          'supplier_payables',
+          columns: <String>['uuid'],
+          where: 'uuid = ?',
+          whereArgs: <Object?>[uuid],
+          limit: 1,
+        );
+        if (localMatch.isNotEmpty) continue;
+        if (localDeviceId != null && deviceId == localDeviceId) {
+          final localOriginMatch = await txn.query(
+            'supplier_payables',
+            columns: <String>['uuid'],
+            where: 'receipt_id = ?',
+            whereArgs: <Object?>[receiptLocalId.toInt()],
+            limit: 1,
+          );
+          if (localOriginMatch.isNotEmpty) {
+            await txn.delete(
+              'remote_supplier_payables',
+              where: 'uuid = ?',
+              whereArgs: <Object?>[uuid],
+            );
+            continue;
+          }
+        }
+
+        final existing = await txn.query(
+          'remote_supplier_payables',
+          where: 'uuid = ?',
+          whereArgs: <Object?>[uuid],
+          limit: 1,
+        );
+        final values = <String, Object?>{
+          'origin_device_id': deviceId,
+          'receipt_local_id': receiptLocalId.toInt(),
+          'supplier_uuid': supplierUuid,
+          'supplier_name': supplierName,
+          'invoice_ref': invoiceRef,
+          'amount_minor': amount,
+          'paid_minor': paid,
+          'outstanding_minor': outstanding,
+          'due_date': dueDate,
+          'created_at': createdAt,
+        };
+        if (existing.isNotEmpty) {
+          final current = existing.single;
+          const immutableFields = <String>[
+            'origin_device_id',
+            'receipt_local_id',
+            'supplier_uuid',
+            'supplier_name',
+            'invoice_ref',
+            'amount_minor',
+            'due_date',
+            'created_at',
+          ];
+          for (final field in immutableFields) {
+            if (current[field] != values[field]) {
+              throw StateError('Remote payable identity changed: $field');
+            }
+          }
+          if (paid < (current['paid_minor'] as num).toInt()) continue;
+          await txn.update(
+            'remote_supplier_payables',
+            <String, Object?>{
+              'paid_minor': paid,
+              'outstanding_minor': outstanding,
+            },
+            where: 'uuid = ?',
+            whereArgs: <Object?>[uuid],
+          );
+        } else {
+          await txn.insert('remote_supplier_payables', <String, Object?>{
+            'uuid': uuid,
+            ...values,
+          });
+        }
+      }
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getUnsyncedSupplierPayments({
+    int limit = 100,
+  }) async {
+    return (await database).rawQuery('''
+      SELECT payment.id AS local_id, payment.uuid, payment.amount_minor,
+             payment.payment_method, payment.reference, payment.staff_name,
+             payment.created_at, supplier.uuid AS supplier_uuid,
+             payable.uuid AS payable_uuid
+      FROM supplier_payments payment
+      JOIN suppliers supplier ON supplier.id = payment.supplier_id
+      JOIN supplier_payment_allocations allocation
+        ON allocation.payment_id = payment.id
+      JOIN supplier_payables payable ON payable.id = allocation.payable_id
+      WHERE payment.synced_to_backend = 0
+      ORDER BY payment.id ASC
+      LIMIT ?
+    ''', <Object?>[limit]);
+  }
+
+  Future<void> markSupplierPaymentsSynced(List<int> localIds) async {
+    if (localIds.isEmpty) return;
+    await (await database).rawUpdate(
+      'UPDATE supplier_payments SET synced_to_backend = 1 WHERE id IN '
+      '(${List<String>.filled(localIds.length, '?').join(',')})',
+      localIds,
+    );
   }
 
   /// The cost a product last arrived at, so the next delivery can be
@@ -10634,6 +11197,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
       throw StateError('That supplier is already on the list');
     }
     return db.insert('suppliers', <String, Object?>{
+      'uuid': _newUuid(),
       'name': trimmed,
       'phone': canonical,
       'contact_person': contactPerson,
@@ -10830,10 +11394,15 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
     if (kind == 'supplier') {
       final name = payload['name']?.toString().trim() ?? '';
       if (name.isEmpty) return;
+      final remoteUuid = payload['uuid'];
+      final supplierUuid = remoteUuid is String && remoteUuid.trim().isNotEmpty
+          ? remoteUuid.trim()
+          : _newUuid();
       final existing = await db.query('suppliers',
           where: 'LOWER(name) = ?', whereArgs: [name.toLowerCase()], limit: 1);
       if (existing.isEmpty) {
         await db.insert('suppliers', {
+          'uuid': supplierUuid,
           'name': name,
           'phone': payload['phone'],
           'contact_person': payload['contact_person'],
@@ -10930,8 +11499,12 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
   Future<List<StockReceipt>> getUnsyncedReceipts({int limit = 100}) async {
     final db = await database;
     final rows = await db.rawQuery('''
-      SELECT r.*, po.uuid AS purchase_order_uuid
+      SELECT r.*, po.uuid AS purchase_order_uuid,
+             payable.uuid AS supplier_payable_uuid,
+             s.uuid AS supplier_uuid, s.name AS supplier_name
       FROM stock_receipts r LEFT JOIN purchase_orders po ON po.id = r.purchase_order_id
+      LEFT JOIN suppliers s ON s.id = r.supplier_id
+      LEFT JOIN supplier_payables payable ON payable.receipt_id = r.id
       WHERE r.synced_to_backend = 0
       ORDER BY r.received_at ASC, r.id ASC LIMIT ?
     ''', [limit]);
@@ -10947,6 +11520,7 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
           (r) => StockReceipt(
             id: r.id,
             supplierId: r.supplierId,
+            supplierUuid: r.supplierUuid,
             supplierRef: r.supplierRef,
             supplierPin: r.supplierPin,
             etimsInvoiceRef: r.etimsInvoiceRef,
@@ -10957,6 +11531,8 @@ SELECT name FROM staff GROUP BY name HAVING COUNT(*) = 1
             staffName: r.staffName,
             totalCost: r.totalCost,
             paidFrom: r.paidFrom,
+            supplierDueDate: r.supplierDueDate,
+            supplierPayableUuid: r.supplierPayableUuid,
             status: r.status,
             note: r.note,
             purchaseOrderId: r.purchaseOrderId,
@@ -12896,6 +13472,14 @@ $untilClause
       [shift.id],
     );
     final paidOut = (expenses.first['total_minor'] as num?)?.toInt() ?? 0;
+    final supplierPayments = await (await database).rawQuery(
+      '''SELECT COALESCE(SUM(amount_minor), 0) AS total_minor
+         FROM supplier_payments
+         WHERE shift_id = ? AND payment_method = 'cash' ''',
+      [shift.id],
+    );
+    final supplierPaidOut =
+        (supplierPayments.first['total_minor'] as num?)?.toInt() ?? 0;
 
     final movements = await (await database).rawQuery(
       '''SELECT COALESCE(SUM(amount_minor), 0) AS total_minor
@@ -12907,7 +13491,7 @@ $untilClause
     final moved = (movements.first['total_minor'] as num?)?.toInt() ?? 0;
 
     return Money.fromMinor(
-        totalCashMinor - refunded + repaid - paidOut + moved);
+        totalCashMinor - refunded + repaid - paidOut - supplierPaidOut + moved);
   }
 
   /// Active expense categories, in the order shown to the person paying out.
@@ -12996,6 +13580,10 @@ $untilClause
         "SELECT COALESCE(SUM(amount_minor), 0) AS total_minor FROM expenses WHERE shift_id = ? AND paid_from = 'till_cash' AND status = 'posted'",
         [shift.id],
       ),
+      'supplier_payments': await one(
+        "SELECT COALESCE(SUM(amount_minor), 0) AS total_minor FROM supplier_payments WHERE shift_id = ? AND payment_method = 'cash'",
+        [shift.id],
+      ),
       'till_movements': await one(
         "SELECT COALESCE(SUM(amount_minor), 0) AS total_minor FROM till_movements WHERE shift_id = ? AND status = 'posted'",
         [shift.id],
@@ -13063,6 +13651,7 @@ $untilClause
       'sales',
       'shifts',
       'stock_receipts',
+      'supplier_payments',
       'sale_returns',
       'stock_movements',
       'shot_cups',
@@ -13459,6 +14048,7 @@ $untilClause
     int? customerId,
     Customer? customerDraft,
     int? creditApprovedBy,
+    String? creditDueDate,
   }) async {
     return SalesRepository.instance.recordOpenQuickSale(
       amount: amount,
@@ -13473,6 +14063,7 @@ $untilClause
       customerId: customerId,
       customerDraft: customerDraft,
       creditApprovedBy: creditApprovedBy,
+      creditDueDate: creditDueDate,
     );
   }
 

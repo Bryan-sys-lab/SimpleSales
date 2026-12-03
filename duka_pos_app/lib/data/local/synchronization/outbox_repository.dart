@@ -2,25 +2,19 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../../db/database_helper.dart';
 
-/// Transactional outbox for reliable synchronization.
-///
-/// Every business operation that needs to be synced inserts an outbox event
-/// in the same SQLite transaction as the business record. The synchronizer
-/// then reads unacknowledged events, sends them using the same idempotency
-/// key, waits for server acknowledgement, and marks the event acknowledged.
-///
-/// This guarantees exactly-once processing: retrying a sync never generates
-/// another business operation because the same operation UUID is reused.
+/// Transactional queue for financial evidence sync.
 class OutboxRepository {
   OutboxRepository._();
   static final OutboxRepository instance = OutboxRepository._();
 
+  Future<String?> Function()? workspaceUuidResolver;
+
   // ── Write (within a transaction) ───────────────────────────────────
 
-  /// Inserts an outbox event within [txn]. The business record and its
-  /// outbox event must be inserted in the same SQLite transaction.
+  /// Inserts an event within [txn]. A future business writer must call this
+  /// in the same transaction as its record.
   Future<void> insertOutboxEventInTransaction(
-    Transaction txn, {
+    DatabaseExecutor txn, {
     required String operationUuid,
     required String workspaceUuid,
     required String aggregateType,
@@ -48,12 +42,25 @@ class OutboxRepository {
 
   /// Reads unacknowledged outbox events, ordered by creation time.
   Future<List<Map<String, dynamic>>> getUnacknowledgedEvents({
+    String? workspaceUuid,
+    String? aggregateType,
     int limit = 100,
   }) async {
     final db = await DatabaseHelper.instance.database;
+    final filters = <String>['acknowledged_at_utc IS NULL'];
+    final args = <Object?>[];
+    if (workspaceUuid != null) {
+      filters.add('workspace_uuid = ?');
+      args.add(workspaceUuid);
+    }
+    if (aggregateType != null) {
+      filters.add('aggregate_type = ?');
+      args.add(aggregateType);
+    }
     return db.query(
       'outbox',
-      where: 'acknowledged_at_utc IS NULL',
+      where: filters.join(' AND '),
+      whereArgs: args,
       orderBy: 'created_at_utc ASC',
       limit: limit,
     );
@@ -73,15 +80,10 @@ class OutboxRepository {
   /// Records a failed attempt on an outbox event.
   Future<void> recordAttempt(String operationUuid, String? error) async {
     final db = await DatabaseHelper.instance.database;
-    await db.update(
-      'outbox',
-      {
-        'attempt_count': 1, // incremented by caller reading current value
-        'last_attempt_at_utc': DateTime.now().toUtc().toIso8601String(),
-        'last_error': error,
-      },
-      where: 'operation_uuid = ?',
-      whereArgs: [operationUuid],
+    await db.rawUpdate(
+      'UPDATE outbox SET attempt_count = attempt_count + 1, '
+      'last_attempt_at_utc = ?, last_error = ? WHERE operation_uuid = ?',
+      [DateTime.now().toUtc().toIso8601String(), error, operationUuid],
     );
   }
 }

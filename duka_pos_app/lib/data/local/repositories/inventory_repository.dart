@@ -56,10 +56,14 @@ class InventoryRepository {
       pack_unit_code TEXT,
       identity_provenance TEXT NOT NULL DEFAULT 'system_derived'
     )''');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_products_active ON products (active)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_products_item_kind ON products (item_kind)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_products_gpc_status ON products (gpc_mapping_status)');
-    await db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_products_product_uuid ON products (product_uuid)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_products_active ON products (active)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_products_item_kind ON products (item_kind)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_products_gpc_status ON products (gpc_mapping_status)');
+    await db.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_products_product_uuid ON products (product_uuid)');
 
     await db.execute('''CREATE TABLE IF NOT EXISTS stock_adjustments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,6 +103,7 @@ class InventoryRepository {
 
     await db.execute('''CREATE TABLE IF NOT EXISTS suppliers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       phone TEXT,
       contact_person TEXT,
@@ -126,6 +131,7 @@ class InventoryRepository {
       staff_name TEXT NOT NULL,
       total_cost_minor INTEGER NOT NULL DEFAULT 0,
       paid_from TEXT NOT NULL DEFAULT 'till_cash',
+      supplier_due_date TEXT,
       status TEXT NOT NULL DEFAULT 'posted',
       note TEXT,
       purchase_order_id INTEGER,
@@ -148,11 +154,76 @@ class InventoryRepository {
       purchase_order_line_id INTEGER,
       FOREIGN KEY (receipt_id) REFERENCES stock_receipts (id) ON DELETE CASCADE
     )''');
+    await db
+        .execute('CREATE INDEX IF NOT EXISTS idx_stock_receipt_items_receipt '
+            'ON stock_receipt_items (receipt_id)');
     await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_stock_receipt_items_receipt '
-        'ON stock_receipt_items (receipt_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_stock_receipts_purchase_order ON stock_receipts (purchase_order_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_receipt_items_purchase_order_line ON stock_receipt_items (purchase_order_line_id)');
+        'CREATE INDEX IF NOT EXISTS idx_stock_receipts_purchase_order ON stock_receipts (purchase_order_id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_receipt_items_purchase_order_line ON stock_receipt_items (purchase_order_line_id)');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payables (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL UNIQUE,
+    supplier_id INTEGER NOT NULL,
+    receipt_id INTEGER NOT NULL UNIQUE,
+    amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+    due_date TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (receipt_id) REFERENCES stock_receipts (id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL UNIQUE,
+    supplier_id INTEGER NOT NULL,
+    amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+    payment_method TEXT NOT NULL,
+    reference TEXT,
+    shift_id INTEGER,
+    staff_id INTEGER,
+    staff_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    synced_to_backend INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS supplier_payment_allocations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payment_id INTEGER NOT NULL,
+    payable_id INTEGER NOT NULL,
+    amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+    UNIQUE (payment_id, payable_id),
+    FOREIGN KEY (payment_id) REFERENCES supplier_payments (id),
+    FOREIGN KEY (payable_id) REFERENCES supplier_payables (id)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_supplier_payables_supplier_date ON supplier_payables (supplier_id, created_at, id)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_supplier_payment_allocations_payable ON supplier_payment_allocations (payable_id)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS remote_supplier_payables (
+        uuid TEXT PRIMARY KEY NOT NULL,
+        origin_device_id TEXT NOT NULL,
+        receipt_local_id INTEGER NOT NULL,
+        supplier_uuid TEXT NOT NULL,
+        supplier_name TEXT NOT NULL,
+        invoice_ref TEXT,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        paid_minor INTEGER NOT NULL CHECK (paid_minor >= 0),
+        outstanding_minor INTEGER NOT NULL CHECK (outstanding_minor >= 0),
+        due_date TEXT,
+        created_at TEXT NOT NULL,
+        CHECK (paid_minor + outstanding_minor = amount_minor)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_remote_supplier_payables_supplier_due '
+      'ON remote_supplier_payables (supplier_uuid, due_date)',
+    );
 
     await db.execute('''CREATE TABLE IF NOT EXISTS product_cost_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,9 +235,9 @@ class InventoryRepository {
       reason TEXT NOT NULL DEFAULT 'receipt',
       receipt_id INTEGER
     )''');
-    await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_product_cost_history_product '
-        'ON product_cost_history (product_id, effective_at)');
+    await db
+        .execute('CREATE INDEX IF NOT EXISTS idx_product_cost_history_product '
+            'ON product_cost_history (product_id, effective_at)');
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS product_barcodes (
@@ -176,8 +247,7 @@ class InventoryRepository {
         FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
       )
     ''');
-    await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_product_barcodes_product '
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_product_barcodes_product '
         'ON product_barcodes (product_id)');
 
     await db.execute('''CREATE TABLE IF NOT EXISTS product_price_history (
@@ -231,9 +301,9 @@ class InventoryRepository {
         FOREIGN KEY (batch_id) REFERENCES stock_batches (id) ON DELETE RESTRICT
       )
     ''');
-    await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_stock_batches_product_expiry '
-        'ON stock_batches (product_id, expires_at, id)');
+    await db
+        .execute('CREATE INDEX IF NOT EXISTS idx_stock_batches_product_expiry '
+            'ON stock_batches (product_id, expires_at, id)');
 
     await db.execute('''CREATE TABLE IF NOT EXISTS categories (
       name TEXT PRIMARY KEY NOT NULL,
@@ -317,8 +387,8 @@ class InventoryRepository {
 
   Future<Product?> getProductById(int id) async {
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.query('products',
-        where: 'id = ?', whereArgs: [id], limit: 1);
+    final rows =
+        await db.query('products', where: 'id = ?', whereArgs: [id], limit: 1);
     return rows.isEmpty ? null : Product.fromMap(rows.first);
   }
 
@@ -334,8 +404,7 @@ class InventoryRepository {
     final rows = await db.query(
       'stock_movements',
       columns: ['balance_after'],
-      where:
-          'product_id = ? AND variant_id IS NULL AND movement_type = ?',
+      where: 'product_id = ? AND variant_id IS NULL AND movement_type = ?',
       whereArgs: [productId, StockMovementType.opening.wire],
       orderBy: 'id ASC',
       limit: 1,

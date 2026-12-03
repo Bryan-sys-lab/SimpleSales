@@ -5510,6 +5510,192 @@ abstract class AppLocalizations {
   /// **'Money-first records'**
   String get settingsBusinessProfileMoneyFirst;
 
+  /// No description provided for @settingsInstitutionDataSharing.
+  ///
+  /// In en, this message translates to:
+  /// **'Institution data sharing'**
+  String get settingsInstitutionDataSharing;
+
+  /// No description provided for @merchantDataSharingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Business evidence sharing'**
+  String get merchantDataSharingTitle;
+
+  /// No description provided for @merchantDataSharingDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a contracted lender or insurer, the exact data scopes, a reporting period, and an expiry. You can revoke access at any time.'**
+  String get merchantDataSharingDescription;
+
+  /// No description provided for @merchantDataSharingPurpose.
+  ///
+  /// In en, this message translates to:
+  /// **'Purpose'**
+  String get merchantDataSharingPurpose;
+
+  /// No description provided for @merchantDataSharingLending.
+  ///
+  /// In en, this message translates to:
+  /// **'Lending assessment'**
+  String get merchantDataSharingLending;
+
+  /// No description provided for @merchantDataSharingInsurance.
+  ///
+  /// In en, this message translates to:
+  /// **'Insurance assessment'**
+  String get merchantDataSharingInsurance;
+
+  /// No description provided for @merchantDataSharingInstitution.
+  ///
+  /// In en, this message translates to:
+  /// **'Approved institution'**
+  String get merchantDataSharingInstitution;
+
+  /// No description provided for @merchantDataSharingNoInstitutions.
+  ///
+  /// In en, this message translates to:
+  /// **'No contracted institution is currently approved for this purpose.'**
+  String get merchantDataSharingNoInstitutions;
+
+  /// No description provided for @merchantDataSharingDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Live institution access is disabled by the service. No new sharing grant can be created right now.'**
+  String get merchantDataSharingDisabled;
+
+  /// No description provided for @merchantDataSharingScopeHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what this institution may read'**
+  String get merchantDataSharingScopeHeading;
+
+  /// No description provided for @merchantDataSharingScopeBusinessProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Business classification'**
+  String get merchantDataSharingScopeBusinessProfile;
+
+  /// No description provided for @merchantDataSharingScopeFinancialActivity.
+  ///
+  /// In en, this message translates to:
+  /// **'Financial activity totals'**
+  String get merchantDataSharingScopeFinancialActivity;
+
+  /// No description provided for @merchantDataSharingScopeFinancingHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Recorded loan flows'**
+  String get merchantDataSharingScopeFinancingHistory;
+
+  /// No description provided for @merchantDataSharingScopeLiabilities.
+  ///
+  /// In en, this message translates to:
+  /// **'Credit and supplier-ledger activity'**
+  String get merchantDataSharingScopeLiabilities;
+
+  /// No description provided for @merchantDataSharingScopeOperational.
+  ///
+  /// In en, this message translates to:
+  /// **'Operational and inventory activity'**
+  String get merchantDataSharingScopeOperational;
+
+  /// No description provided for @merchantDataSharingPeriodStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Period starts'**
+  String get merchantDataSharingPeriodStart;
+
+  /// No description provided for @merchantDataSharingPeriodEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'Period ends (inclusive)'**
+  String get merchantDataSharingPeriodEnd;
+
+  /// No description provided for @merchantDataSharingExpiry.
+  ///
+  /// In en, this message translates to:
+  /// **'Access expires'**
+  String get merchantDataSharingExpiry;
+
+  /// No description provided for @merchantDataSharingAgree.
+  ///
+  /// In en, this message translates to:
+  /// **'I authorize this institution to read only the selected evidence for the stated purpose and period. I understand this is not a credit score or an approval decision.'**
+  String get merchantDataSharingAgree;
+
+  /// No description provided for @merchantDataSharingRevokeConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoking stops this institution from reading this pack through SimpleSales. Copies already downloaded by the institution may not be recoverable.'**
+  String get merchantDataSharingRevokeConfirm;
+
+  /// No description provided for @merchantDataSharingRequiredFields.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an institution, at least one data scope, and confirm the sharing notice.'**
+  String get merchantDataSharingRequiredFields;
+
+  /// No description provided for @merchantDataSharingGrant.
+  ///
+  /// In en, this message translates to:
+  /// **'Create sharing grant'**
+  String get merchantDataSharingGrant;
+
+  /// No description provided for @merchantDataSharingActiveGrants.
+  ///
+  /// In en, this message translates to:
+  /// **'Institution grants'**
+  String get merchantDataSharingActiveGrants;
+
+  /// No description provided for @merchantDataSharingEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No institution data-sharing grants yet.'**
+  String get merchantDataSharingEmpty;
+
+  /// No description provided for @merchantDataSharingRevoke.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke access'**
+  String get merchantDataSharingRevoke;
+
+  /// No description provided for @merchantDataSharingRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Access revoked.'**
+  String get merchantDataSharingRevoked;
+
+  /// No description provided for @merchantDataSharingCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Evidence pack created for {institution}.'**
+  String merchantDataSharingCreated(Object institution);
+
+  /// No description provided for @merchantDataSharingHash.
+  ///
+  /// In en, this message translates to:
+  /// **'Evidence pack hash'**
+  String get merchantDataSharingHash;
+
+  /// No description provided for @merchantDataSharingLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load institution sharing details: {error}'**
+  String merchantDataSharingLoadError(Object error);
+
+  /// No description provided for @merchantDataSharingNoticeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Consent notice (English)'**
+  String get merchantDataSharingNoticeLabel;
+
+  /// No description provided for @merchantDataSharingPeriodHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Only records already synced to SimpleSales are included. Historical or offline gaps may exist; no customer, staff, supplier, receipt, phone, or free-text details are shared.'**
+  String get merchantDataSharingPeriodHelp;
+
   /// No description provided for @activityProfileChanged.
   ///
   /// In en, this message translates to:
@@ -6932,6 +7118,66 @@ abstract class AppLocalizations {
   /// **'60+ days'**
   String get creditAgingOver;
 
+  /// No description provided for @creditDueDateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Contractual due date (optional)'**
+  String get creditDueDateLabel;
+
+  /// No description provided for @creditDueDateNotRecorded.
+  ///
+  /// In en, this message translates to:
+  /// **'Not recorded'**
+  String get creditDueDateNotRecorded;
+
+  /// No description provided for @creditDueDateClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear due date'**
+  String get creditDueDateClear;
+
+  /// No description provided for @creditDueDateEntry.
+  ///
+  /// In en, this message translates to:
+  /// **'Due {date}'**
+  String creditDueDateEntry(String date);
+
+  /// No description provided for @creditDueAgingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Age by contractual due date'**
+  String get creditDueAgingTitle;
+
+  /// No description provided for @creditDueCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not past due'**
+  String get creditDueCurrent;
+
+  /// No description provided for @creditDueUpTo7.
+  ///
+  /// In en, this message translates to:
+  /// **'1–7 days overdue'**
+  String get creditDueUpTo7;
+
+  /// No description provided for @creditDueUpTo30.
+  ///
+  /// In en, this message translates to:
+  /// **'8–30 days overdue'**
+  String get creditDueUpTo30;
+
+  /// No description provided for @creditDueOver30.
+  ///
+  /// In en, this message translates to:
+  /// **'31+ days overdue'**
+  String get creditDueOver30;
+
+  /// No description provided for @creditDueUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'No due date'**
+  String get creditDueUnknown;
+
   /// No description provided for @customersFilterOwes.
   ///
   /// In en, this message translates to:
@@ -7273,6 +7519,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No supplier'**
   String get receiveNoSupplier;
+
+  /// No description provided for @receivePaymentSourceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'How the delivery is funded'**
+  String get receivePaymentSourceLabel;
+
+  /// No description provided for @receivePaidNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid now'**
+  String get receivePaidNow;
+
+  /// No description provided for @receiveSupplierCredit.
+  ///
+  /// In en, this message translates to:
+  /// **'Owe the supplier'**
+  String get receiveSupplierCredit;
+
+  /// No description provided for @receiveOtherFunding.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid from another source'**
+  String get receiveOtherFunding;
+
+  /// No description provided for @supplierDueDateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Supplier invoice due date'**
+  String get supplierDueDateLabel;
+
+  /// No description provided for @supplierDueDateNotRecorded.
+  ///
+  /// In en, this message translates to:
+  /// **'Not recorded'**
+  String get supplierDueDateNotRecorded;
+
+  /// No description provided for @supplierDueDateClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear supplier due date'**
+  String get supplierDueDateClear;
+
+  /// No description provided for @supplierCreditRequiresSupplier.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a supplier before recording this delivery on credit.'**
+  String get supplierCreditRequiresSupplier;
+
+  /// No description provided for @supplierOutstanding.
+  ///
+  /// In en, this message translates to:
+  /// **'Outstanding: {amount}'**
+  String supplierOutstanding(Object amount);
+
+  /// No description provided for @supplierInvoiceDueDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Due date: {date}'**
+  String supplierInvoiceDueDate(Object date);
+
+  /// No description provided for @supplierInvoiceDueDateUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Due date not recorded'**
+  String get supplierInvoiceDueDateUnknown;
+
+  /// No description provided for @supplierPayAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Record payment'**
+  String get supplierPayAction;
+
+  /// No description provided for @supplierPaymentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pay supplier'**
+  String get supplierPaymentTitle;
+
+  /// No description provided for @supplierPaymentAmount.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment amount (KSh)'**
+  String get supplierPaymentAmount;
+
+  /// No description provided for @supplierPaymentMethod.
+  ///
+  /// In en, this message translates to:
+  /// **'Payment method'**
+  String get supplierPaymentMethod;
+
+  /// No description provided for @supplierPaymentCash.
+  ///
+  /// In en, this message translates to:
+  /// **'Cash'**
+  String get supplierPaymentCash;
+
+  /// No description provided for @supplierPaymentMpesa.
+  ///
+  /// In en, this message translates to:
+  /// **'M-Pesa'**
+  String get supplierPaymentMpesa;
+
+  /// No description provided for @supplierPaymentBankTransfer.
+  ///
+  /// In en, this message translates to:
+  /// **'Bank transfer'**
+  String get supplierPaymentBankTransfer;
+
+  /// No description provided for @supplierPaymentReference.
+  ///
+  /// In en, this message translates to:
+  /// **'Reference (optional)'**
+  String get supplierPaymentReference;
+
+  /// No description provided for @supplierPaymentSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save payment'**
+  String get supplierPaymentSave;
+
+  /// No description provided for @supplierPaymentSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Supplier payment recorded.'**
+  String get supplierPaymentSaved;
+
+  /// No description provided for @supplierPaymentFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'The supplier payment could not be recorded.'**
+  String get supplierPaymentFailure;
+
+  /// No description provided for @supplierPayablesFromOtherDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Supplier payables from other devices'**
+  String get supplierPayablesFromOtherDevices;
+
+  /// No description provided for @supplierPayableSyncedFromAnotherDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced from another device. Record payments on the originating till.'**
+  String get supplierPayableSyncedFromAnotherDevice;
 
   /// No description provided for @receiveSupplierRefLabel.
   ///

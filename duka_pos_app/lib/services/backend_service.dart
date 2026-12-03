@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/local/synchronization/outbox_repository.dart';
 import '../db/database_helper.dart';
 import '../models/models.dart';
 import '../models/stock_movement.dart';
@@ -24,6 +25,7 @@ import 'portfolio_kpis.dart';
 import 'cross_shop_activity.dart';
 import 'analytics.dart';
 import '../models/incoming_payment.dart';
+import '../models/merchant_data_share.dart';
 import '../models/tax_entity.dart';
 import '../utils/money.dart';
 import '../utils/crypto_utils.dart';
@@ -2708,6 +2710,91 @@ class BackendService {
         .markCommercialConsentGrantSynced(grant.grantUuid);
   }
 
+  static Future<
+      ({
+        bool liveAccessEnabled,
+        List<MerchantDataShareInstitution> institutions
+      })> fetchMerchantDataShareInstitutions() async {
+    await ensureInitialized();
+    if (await tenantId == null) {
+      throw StateError('Shop is not linked to backend');
+    }
+    final response =
+        await _dio.get('$backendUrl/tenant/data-sharing/institutions');
+    final data = response.data;
+    if (data is! Map<String, dynamic> || data['institutions'] is! List) {
+      throw const FormatException('Institution list response is invalid');
+    }
+    return (
+      liveAccessEnabled: data['liveAccessEnabled'] == true,
+      institutions: (data['institutions'] as List)
+          .whereType<Map<String, dynamic>>()
+          .map(MerchantDataShareInstitution.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  static Future<List<MerchantDataShareGrant>>
+      fetchMerchantDataShareGrants() async {
+    await ensureInitialized();
+    if (await tenantId == null) {
+      throw StateError('Shop is not linked to backend');
+    }
+    final response = await _dio.get('$backendUrl/tenant/data-sharing/grants');
+    final data = response.data;
+    if (data is! Map<String, dynamic> || data['grants'] is! List) {
+      throw const FormatException('Institution grant response is invalid');
+    }
+    return (data['grants'] as List)
+        .whereType<Map<String, dynamic>>()
+        .map(MerchantDataShareGrant.fromJson)
+        .toList(growable: false);
+  }
+
+  static Future<Map<String, dynamic>> createMerchantDataShareGrant({
+    required String requestId,
+    required String partnerId,
+    required String purpose,
+    required List<String> scopes,
+    required DateTime periodStart,
+    required DateTime periodEnd,
+    required DateTime expiresAt,
+    required bool confirmConsent,
+  }) async {
+    await ensureInitialized();
+    if (await tenantId == null) {
+      throw StateError('Shop is not linked to backend');
+    }
+    final noticeDigest =
+        'sha256:${sha256.convert(utf8.encode(MerchantDataShareNotice.text))}';
+    final response =
+        await _dio.post('$backendUrl/tenant/data-sharing/grants', data: {
+      'requestId': requestId,
+      'partnerId': partnerId,
+      'purpose': purpose,
+      'scopes': scopes,
+      'periodStart': periodStart.toUtc().toIso8601String(),
+      'periodEnd': periodEnd.toUtc().toIso8601String(),
+      'expiresAt': expiresAt.toUtc().toIso8601String(),
+      'noticeVersion': MerchantDataShareNotice.version,
+      'noticeDigest': noticeDigest,
+      'confirmConsent': confirmConsent,
+    });
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw const FormatException('Institution grant response is invalid');
+    }
+    return data;
+  }
+
+  static Future<void> revokeMerchantDataShareGrant(String grantId) async {
+    await ensureInitialized();
+    if (await tenantId == null) {
+      throw StateError('Shop is not linked to backend');
+    }
+    await _dio.post('$backendUrl/tenant/data-sharing/grants/$grantId/revoke');
+  }
+
   static Future<bool> retryPendingCommercialConsentGrant() async {
     await ensureInitialized();
     if (await tenantId == null) return false;
@@ -3616,39 +3703,93 @@ class BackendService {
   /// free-form fields remain in the owner operational copy or locally.
   static Future<void> syncFinancialEvidenceToBackend() async {
     await ensureInitialized();
-    if (await tenantId == null) return;
+    final workspaceUuid = await tenantId;
+    if (workspaceUuid == null) return;
+    final outbox = OutboxRepository.instance;
+    final queuedEvents = await outbox.getUnacknowledgedEvents(
+      workspaceUuid: workspaceUuid,
+      aggregateType: 'financial_evidence_event',
+      limit: 500,
+    );
+    final queuedPayloads = <Map<String, dynamic>>[];
+    final queuedUuids = <String>{};
+    for (final row in queuedEvents) {
+      final decoded = jsonDecode(row['payload'] as String);
+      if (decoded is! Map) {
+        throw const FormatException(
+            'Financial evidence outbox payload is invalid');
+      }
+      final payload = Map<String, dynamic>.from(decoded);
+      if (payload['localId'] is! int || payload['uuid'] is! String) {
+        throw const FormatException(
+            'Financial evidence outbox identity is invalid');
+      }
+      queuedPayloads.add(payload);
+      queuedUuids.add(payload['uuid'] as String);
+    }
     final events =
         await DatabaseHelper.instance.getUnsyncedFinancialEvents(limit: 500);
-    if (events.isEmpty) return;
+    final legacyPayloads = events
+        .where((event) => !queuedUuids.contains(event.uuid))
+        .where((event) => event.id != null)
+        .map((event) => <String, dynamic>{
+              'localId': event.id,
+              'uuid': event.uuid,
+              'eventType': event.eventType,
+              'sourceType': event.sourceType,
+              'sourceId': event.sourceId,
+              'occurredAtUtc': event.occurredAtUtc,
+              'revenueMinor': event.revenueMinor,
+              'cashInMinor': event.cashInMinor,
+              'cashOutMinor': event.cashOutMinor,
+              'cogsMinor': event.cogsMinor,
+              'operatingExpenseMinor': event.operatingExpenseMinor,
+              'taxCollectedMinor': event.taxCollectedMinor,
+              'receivableDeltaMinor': event.receivableDeltaMinor,
+              'payableDeltaMinor': event.payableDeltaMinor,
+              'customerDepositDeltaMinor': event.customerDepositDeltaMinor,
+              'inventoryDeltaMilliunits': event.inventoryDeltaMilliunits,
+              if (event.syncIntegrityHash != null)
+                'hashVersion': 'sanitized-v1',
+              'previousHash': event.syncIntegrityHash == null
+                  ? event.previousHash
+                  : event.syncPreviousHash,
+              'integrityHash': event.syncIntegrityHash ?? event.integrityHash,
+            });
+    final eventsToSync = <Map<String, dynamic>>[
+      ...queuedPayloads,
+      ...legacyPayloads,
+    ]..sort((left, right) =>
+        (left['localId'] as int).compareTo(right['localId'] as int));
+    if (eventsToSync.length > 500) {
+      eventsToSync.removeRange(500, eventsToSync.length);
+    }
+    if (eventsToSync.isEmpty) return;
+    final submittedUuids =
+        eventsToSync.map((event) => event['uuid'] as String).toSet();
     final deviceId = await _syncDeviceId();
-    final response = await _dio.post('$backendUrl/evidence/sync', data: {
-      'deviceId': deviceId,
-      'events': events
-          .where((event) => event.id != null)
-          .map((event) => {
-                'localId': event.id,
-                'uuid': event.uuid,
-                'eventType': event.eventType,
-                'sourceType': event.sourceType,
-                'sourceId': event.sourceId,
-                'occurredAtUtc': event.occurredAtUtc,
-                'revenueMinor': event.revenueMinor,
-                'cashInMinor': event.cashInMinor,
-                'cashOutMinor': event.cashOutMinor,
-                'cogsMinor': event.cogsMinor,
-                'operatingExpenseMinor': event.operatingExpenseMinor,
-                'taxCollectedMinor': event.taxCollectedMinor,
-                'receivableDeltaMinor': event.receivableDeltaMinor,
-                'payableDeltaMinor': event.payableDeltaMinor,
-                'customerDepositDeltaMinor': event.customerDepositDeltaMinor,
-                'inventoryDeltaMilliunits': event.inventoryDeltaMilliunits,
-                'previousHash': event.previousHash,
-                'integrityHash': event.integrityHash,
-              })
-          .toList(),
-    });
+    late final Response<dynamic> response;
+    try {
+      response = await _dio.post('$backendUrl/evidence/sync', data: {
+        'deviceId': deviceId,
+        'events': eventsToSync,
+      });
+    } on DioException catch (error) {
+      for (final row in queuedEvents) {
+        final payload = jsonDecode(row['payload'] as String) as Map;
+        if (!submittedUuids.contains(payload['uuid'])) continue;
+        await outbox.recordAttempt(
+          row['operation_uuid'] as String,
+          error.message ?? error.type.name,
+        );
+      }
+      rethrow;
+    }
     final synced = response.data is Map ? response.data['synced'] : null;
-    if (synced is! List) return;
+    if (synced is! List) {
+      throw const FormatException(
+          'Financial evidence sync response is invalid');
+    }
     final ids = synced
         .whereType<Map>()
         .map((row) => row['localId'])
@@ -3696,8 +3837,11 @@ class BackendService {
         if (customer.id != null) customer.id!: customer.uuid,
     };
     final entries = await DatabaseHelper.instance.getAllCreditEntriesForSync();
+    final allocations =
+        await DatabaseHelper.instance.getAllCreditAllocationsForSync();
     const customerBatchSize = 200;
     const entryBatchSize = 500;
+    const allocationBatchSize = 500;
     for (var start = 0; start < customers.length; start += customerBatchSize) {
       final batch = customers.skip(start).take(customerBatchSize);
       await _dio.post('$backendUrl/credit/sync', data: {
@@ -3715,6 +3859,7 @@ class BackendService {
                 })
             .toList(),
         'entries': const <Map<String, dynamic>>[],
+        'allocations': const <Map<String, dynamic>>[],
       });
     }
     for (var start = 0; start < entries.length; start += entryBatchSize) {
@@ -3734,9 +3879,21 @@ class BackendService {
                   'reference': entry.reference,
                   'staffName': entry.staffName,
                   'note': entry.note,
+                  'dueDate': entry.dueDate,
                   'createdAt': entry.createdAt,
                 })
             .toList(),
+        'allocations': const <Map<String, dynamic>>[],
+      });
+    }
+    for (var start = 0;
+        start < allocations.length;
+        start += allocationBatchSize) {
+      await _dio.post('$backendUrl/credit/sync', data: {
+        'customers': const <Map<String, dynamic>>[],
+        'entries': const <Map<String, dynamic>>[],
+        'allocations':
+            allocations.skip(start).take(allocationBatchSize).toList(),
       });
     }
   }
@@ -3873,10 +4030,13 @@ class BackendService {
     await _assertRowsInScope();
     final customers = <Map<String, dynamic>>[];
     final entries = <Map<String, dynamic>>[];
+    final allocations = <Map<String, dynamic>>[];
     var customerOffset = 0;
     var entryOffset = 0;
+    var allocationOffset = 0;
     var customersDone = false;
     var entriesDone = false;
+    var allocationsDone = false;
     while (true) {
       final response = await _dio
           .get('$backendUrl/credit/sync', queryParameters: <String, dynamic>{
@@ -3886,6 +4046,9 @@ class BackendService {
         'entryLimit': 500,
         'entryOffset': entryOffset,
         'includeEntries': !entriesDone,
+        'allocationLimit': 500,
+        'allocationOffset': allocationOffset,
+        'includeAllocations': !allocationsDone,
       });
       final data = response.data is Map
           ? Map<String, dynamic>.from(response.data as Map)
@@ -3900,8 +4063,14 @@ class BackendService {
             .whereType<Map>()
             .map((row) => Map<String, dynamic>.from(row)));
       }
+      if (!allocationsDone) {
+        allocations.addAll((data['allocations'] as List? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((row) => Map<String, dynamic>.from(row)));
+      }
       final nextCustomer = data['nextCustomerOffset'];
       final nextEntry = data['nextEntryOffset'];
+      final nextAllocation = data['nextAllocationOffset'];
       if (!customersDone) {
         if (nextCustomer is num) {
           customerOffset = nextCustomer.toInt();
@@ -3916,11 +4085,19 @@ class BackendService {
           entriesDone = true;
         }
       }
-      if (customersDone && entriesDone) break;
+      if (!allocationsDone) {
+        if (nextAllocation is num) {
+          allocationOffset = nextAllocation.toInt();
+        } else {
+          allocationsDone = true;
+        }
+      }
+      if (customersDone && entriesDone && allocationsDone) break;
     }
     await DatabaseHelper.instance.mergeRemoteCreditSnapshot(
       customers: customers,
       entries: entries,
+      allocations: allocations,
     );
   }
 
@@ -3965,6 +4142,8 @@ class BackendService {
         'paymentReference': sale.paymentReference,
         'total': sale.total.minorUnits,
         'profit': sale.profit.minorUnits,
+        'discountMinor': sale.discount.minorUnits,
+        'paymentVerified': sale.paymentVerified,
         'amountTendered': sale.amountTendered.minorUnits,
         'changeGiven': sale.changeGiven.minorUnits,
         'createdAt': sale.createdAt,
@@ -3991,6 +4170,9 @@ class BackendService {
                   'productName': item.productName,
                   'qty': item.qty,
                   'unitPrice': item.unitPrice.minorUnits,
+                  'listUnitPriceMinor':
+                      (item.listUnitPrice ?? item.unitPrice).minorUnits,
+                  'discountMinor': item.discount.minorUnits,
                   'unitCost': item.unitCost.minorUnits,
                   'vatMinor': item.vatMinor,
                   'taxableMinor': item.taxableMinor,
@@ -4437,7 +4619,7 @@ class BackendService {
 
     while (true) {
       final receipts = await DatabaseHelper.instance.getUnsyncedReceipts();
-      if (receipts.isEmpty) return;
+      if (receipts.isEmpty) break;
       final confirmed = <int>[];
       for (final StockReceipt receipt in receipts) {
         if (!productReferencesReadyForSync(
@@ -4450,7 +4632,8 @@ class BackendService {
           final response = await _dio.post('$backendUrl/purchases', data: {
             'localId': receipt.id,
             'deviceId': deviceId,
-            'supplierName': receipt.supplierRef ?? '',
+            'supplierUuid': receipt.supplierUuid,
+            'supplierName': receipt.supplierName ?? '',
             'invoiceNumber': receipt.supplierRef,
             'supplierPin': receipt.supplierPin,
             'etimsInvoiceRef': receipt.etimsInvoiceRef,
@@ -4458,6 +4641,8 @@ class BackendService {
             'taxEvidenceStatus': receipt.taxEvidenceStatus,
             'total': receipt.totalCost.minorUnits,
             'paidFrom': receipt.paidFrom,
+            'supplierDueDate': receipt.supplierDueDate,
+            'payableUuid': receipt.supplierPayableUuid,
             'staffName': receipt.staffName,
             'createdAt': receipt.receivedAt,
             'purchaseOrderUuid': receipt.purchaseOrderUuid,
@@ -4487,7 +4672,74 @@ class BackendService {
         }
       }
       await DatabaseHelper.instance.markReceiptsSynced(confirmed);
-      if (confirmed.isEmpty || receipts.length < 100) return;
+      if (confirmed.isEmpty || receipts.length < 100) break;
+    }
+
+    while (true) {
+      final payments =
+          await DatabaseHelper.instance.getUnsyncedSupplierPayments();
+      if (payments.isEmpty) break;
+      try {
+        final response =
+            await _dio.post('$backendUrl/supplier-payments', data: {
+          'supplierPayments': payments
+              .map((payment) => <String, dynamic>{
+                    'localId': payment['local_id'],
+                    'deviceId': deviceId,
+                    'supplierUuid': payment['supplier_uuid'],
+                    'payableUuid': payment['payable_uuid'],
+                    'amountMinor': payment['amount_minor'],
+                    'paymentMethod': payment['payment_method'],
+                    'reference': payment['reference'],
+                    'staffName': payment['staff_name'],
+                    'createdAt': payment['created_at'],
+                  })
+              .toList(),
+        });
+        final synced = (response.data['synced'] as List? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((row) => row['localId'])
+            .whereType<int>()
+            .toList();
+        await DatabaseHelper.instance.markSupplierPaymentsSynced(synced);
+        if (synced.isEmpty || payments.length < 100) break;
+      } on DioException catch (error) {
+        debugPrint('Supplier payment sync failed: $error');
+        break;
+      }
+    }
+
+    await _syncSupplierPayablesFromBackend();
+  }
+
+  static Future<void> _syncSupplierPayablesFromBackend() async {
+    var offset = 0;
+    while (true) {
+      final response = await _dio.get(
+        '$backendUrl/supplier-payments',
+        queryParameters: <String, Object?>{'limit': 200, 'offset': offset},
+      );
+      final data = response.data;
+      if (data is! Map || data['supplierPayables'] is! List) {
+        throw const FormatException('Invalid supplier payable sync response');
+      }
+      final rows = (data['supplierPayables'] as List).map((row) {
+        if (row is! Map) {
+          throw const FormatException('Invalid supplier payable row');
+        }
+        return Map<String, dynamic>.from(row);
+      }).toList(growable: false);
+      await DatabaseHelper.instance.mergeRemoteSupplierPayables(
+        rows,
+        localDeviceId: await _syncDeviceId(),
+      );
+
+      final nextOffset = data['nextOffset'];
+      if (nextOffset == null) return;
+      if (nextOffset is! int || nextOffset <= offset) {
+        throw const FormatException('Invalid supplier payable pagination');
+      }
+      offset = nextOffset;
     }
   }
 

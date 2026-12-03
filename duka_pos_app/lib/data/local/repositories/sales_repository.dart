@@ -215,6 +215,7 @@ class SalesRepository {
     int? customerId,
     Customer? customerDraft,
     int? creditApprovedBy,
+    String? creditDueDate,
     int? discountApprovedBy,
     int? orderDiscountReasonId,
     int? laybyId,
@@ -726,6 +727,7 @@ class SalesRepository {
           'staff_id': staffId,
           'staff_name': staffName,
           'approved_by': creditApprovedBy,
+          'due_date': creditDueDate,
           'created_at': now,
         });
         await txn.rawUpdate(
@@ -1028,6 +1030,7 @@ class SalesRepository {
     int? customerId,
     Customer? customerDraft,
     int? creditApprovedBy,
+    String? creditDueDate,
     int? discountApprovedBy,
     int? orderDiscountReasonId,
     int? laybyId,
@@ -1065,6 +1068,7 @@ class SalesRepository {
           customerId: customerId,
           customerDraft: customerDraft,
           creditApprovedBy: creditApprovedBy,
+          creditDueDate: creditDueDate,
           discountApprovedBy: discountApprovedBy,
           orderDiscountReasonId: orderDiscountReasonId,
           laybyId: laybyId,
@@ -1096,6 +1100,7 @@ class SalesRepository {
     int? customerId,
     Customer? customerDraft,
     int? creditApprovedBy,
+    String? creditDueDate,
     int defaultLimitMinor = 0,
     String creditLimitMode = 'block',
   }) async {
@@ -1195,6 +1200,7 @@ class SalesRepository {
         'staff_id': staffId,
         'staff_name': staffName,
         'approved_by': creditApprovedBy,
+        'due_date': creditDueDate,
         'created_at': now,
       });
       await txn.rawUpdate('UPDATE customers SET balance_minor = ? WHERE id = ?',
@@ -1246,6 +1252,7 @@ class SalesRepository {
     int? customerId,
     Customer? customerDraft,
     int? creditApprovedBy,
+    String? creditDueDate,
   }) async {
     final db = await DatabaseHelper.instance.database;
     final defaultLimitMinor =
@@ -1266,6 +1273,7 @@ class SalesRepository {
           customerId: customerId,
           customerDraft: customerDraft,
           creditApprovedBy: creditApprovedBy,
+          creditDueDate: creditDueDate,
           defaultLimitMinor: defaultLimitMinor,
           creditLimitMode: creditLimitMode,
         ));

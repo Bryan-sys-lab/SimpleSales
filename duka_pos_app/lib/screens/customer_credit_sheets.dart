@@ -394,7 +394,13 @@ class _CustomerDetailSheetState extends State<_CustomerDetailSheet> {
                         title: Text(statementLineLabel(l10n, entry),
                             style: type.bodyMedium),
                         subtitle: Text(
-                          '${entry.createdAt} ${entry.reference ?? ''}'.trim(),
+                          <String>[
+                            entry.createdAt,
+                            if (entry.reference?.isNotEmpty ?? false)
+                              entry.reference!,
+                            if (entry.dueDate != null)
+                              l10n.creditDueDateEntry(entry.dueDate!),
+                          ].join(' · '),
                           style: type.bodySmall
                               ?.copyWith(color: colors.onSurfaceMuted),
                         ),
@@ -712,6 +718,7 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
   final TextEditingController _note = TextEditingController();
   List<Product> _products = const [];
   Product? _selectedProduct;
+  DateTime? _dueDate;
   bool _saving = false;
   String? _error;
 
@@ -753,6 +760,17 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
     final Money total = product.sellPrice.times(q);
     _amount.text = total.asMajor.toStringAsFixed(2);
     setState(() {});
+  }
+
+  Future<void> _pickDueDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? now.add(const Duration(days: 30)),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) setState(() => _dueDate = picked);
   }
 
   Future<void> _save() async {
@@ -861,6 +879,8 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
           enforceStock: product.trackStock,
           paymentMethod: 'credit',
           creditApprovedBy: creditApprovedBy,
+          creditDueDate:
+              _dueDate == null ? null : creditDueDateValue(_dueDate!),
           paymentReference:
               _note.text.trim().isEmpty ? null : _note.text.trim(),
           customerId: customerId,
@@ -872,6 +892,7 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
         await db.recordCreditCharge(
           customerId: customerId,
           amount: chargeAmount,
+          dueDate: _dueDate == null ? null : creditDueDateValue(_dueDate!),
           reference: _note.text.trim().isEmpty ? null : _note.text.trim(),
           staffId: state.currentStaffId,
           staffName: state.currentStaffName ?? 'Owner',
@@ -901,6 +922,7 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
     final AppSpacing spacing = AppSpacing.of(context);
     final AppColors colors = AppColors.of(context);
     final TextTheme type = AppTypography.of(context);
+    final AppLocalizations l10n = AppLocalizations.of(context);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -962,6 +984,26 @@ class _CreditChargeSheetState extends State<_CreditChargeSheet> {
                 decoration: const InputDecoration(labelText: 'Product total'),
                 child: Text(_amount.text.isEmpty ? '—' : 'KSh ${_amount.text}'),
               ),
+            SizedBox(height: spacing.md),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_outlined),
+              title: Text(l10n.creditDueDateLabel),
+              subtitle: Text(
+                _dueDate == null
+                    ? l10n.creditDueDateNotRecorded
+                    : MaterialLocalizations.of(context)
+                        .formatMediumDate(_dueDate!),
+              ),
+              trailing: _dueDate == null
+                  ? const Icon(Icons.chevron_right)
+                  : IconButton(
+                      tooltip: l10n.creditDueDateClear,
+                      onPressed: () => setState(() => _dueDate = null),
+                      icon: const Icon(Icons.close),
+                    ),
+              onTap: _pickDueDate,
+            ),
             SizedBox(height: spacing.md),
             TextField(
               controller: _note,

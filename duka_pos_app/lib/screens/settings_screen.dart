@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../db/database_helper.dart';
 import '../profile/shop_profile.dart';
 import '../profile/business_context_editor.dart';
+import 'merchant_data_sharing_screen.dart';
 import '../services/backend_service.dart';
 import '../services/identity_service.dart';
 import '../profile/profile_navigation.dart';
@@ -104,6 +105,12 @@ class _MpesaChannelDetails {
 
 class _SettingsScreenState extends State<SettingsScreen>
     with SessionRefresh<SettingsScreen> {
+  Future<void> _manageInstitutionDataSharing() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => const MerchantDataSharingScreen(),
+    ));
+  }
+
   final _excel = ExcelService();
   List<Staff> _staff = [];
   List<Map<String, dynamic>> _pinResetRequests = const [];
@@ -2797,6 +2804,8 @@ class _SettingsScreenState extends State<SettingsScreen>
       onManageShops: _manageShops,
       onChangeBusinessProfile: ownerSession ? _changeBusinessProfile : null,
       onEditBusinessContext: ownerSession ? _editBusinessContext : null,
+      onManageInstitutionSharing:
+          ownerSession ? _manageInstitutionDataSharing : null,
       onStopCommercialDataSharing:
           ownerSession ? _stopCommercialDataSharing : null,
       onOpenPortfolio: () => context.push(Routes.portfolio),
@@ -2992,6 +3001,7 @@ class SettingsPanel extends StatelessWidget {
     required this.onManageShops,
     this.onChangeBusinessProfile,
     this.onEditBusinessContext,
+    this.onManageInstitutionSharing,
     this.onStopCommercialDataSharing,
     required this.onOpenPortfolio,
     required this.onOpenActivity,
@@ -3108,6 +3118,7 @@ class SettingsPanel extends StatelessWidget {
   final Future<void> Function() onManageShops;
   final Future<void> Function()? onChangeBusinessProfile;
   final Future<void> Function()? onEditBusinessContext;
+  final Future<void> Function()? onManageInstitutionSharing;
   final Future<void> Function()? onStopCommercialDataSharing;
   final VoidCallback onOpenPortfolio;
   final VoidCallback onOpenActivity;
@@ -3147,6 +3158,7 @@ class SettingsPanel extends StatelessWidget {
           onManage: onManageShops,
           onChangeProfile: onChangeBusinessProfile,
           onEditBusinessContext: onEditBusinessContext,
+          onManageInstitutionSharing: onManageInstitutionSharing,
           onStopCommercialDataSharing: onStopCommercialDataSharing,
           onOpenPortfolio: onOpenPortfolio,
           onOpenActivity: onOpenActivity,
@@ -4134,6 +4146,7 @@ class _ShopsPanel extends StatelessWidget {
     required this.onManage,
     this.onChangeProfile,
     this.onEditBusinessContext,
+    this.onManageInstitutionSharing,
     this.onStopCommercialDataSharing,
     required this.onOpenPortfolio,
     required this.onOpenActivity,
@@ -4143,6 +4156,7 @@ class _ShopsPanel extends StatelessWidget {
   final Future<void> Function() onManage;
   final Future<void> Function()? onChangeProfile;
   final Future<void> Function()? onEditBusinessContext;
+  final Future<void> Function()? onManageInstitutionSharing;
   final Future<void> Function()? onStopCommercialDataSharing;
   final VoidCallback onOpenPortfolio;
   final VoidCallback onOpenActivity;
@@ -4188,6 +4202,15 @@ class _ShopsPanel extends StatelessWidget {
               title: 'Business details',
               subtitle: 'Activity and optional shop details',
               onTap: () => onEditBusinessContext!(),
+            ),
+          if (onManageInstitutionSharing != null)
+            SettingsNavRow(
+              icon: Icons.account_balance_outlined,
+              title:
+                  AppLocalizations.of(context).settingsInstitutionDataSharing,
+              subtitle:
+                  AppLocalizations.of(context).merchantDataSharingDescription,
+              onTap: () => onManageInstitutionSharing!(),
             ),
           if (onStopCommercialDataSharing != null)
             SettingsNavRow(

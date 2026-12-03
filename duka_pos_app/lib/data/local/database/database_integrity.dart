@@ -1,6 +1,6 @@
-import 'dart:convert';
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:sqflite/sqflite.dart';
+
+import '../../../db/database_helper.dart';
 
 /// Database integrity verification.
 ///
@@ -18,6 +18,17 @@ class DatabaseIntegrity {
   static Future<void> verify(Database db) async {
     await _verifyForeignKeys(db);
     await _verifyFinancialEventLedger(db);
+  }
+
+  /// Enables constraints only after existing references pass a full check.
+  ///
+  /// Legacy databases with orphaned rows stay intact and are returned as
+  /// ineligible rather than being rewritten or silently treated as clean.
+  static Future<bool> enableForeignKeysWhenClean(Database db) async {
+    final violations = await db.rawQuery('PRAGMA foreign_key_check');
+    if (violations.isNotEmpty) return false;
+    await DatabaseHelper.enableForeignKeys(db);
+    return true;
   }
 
   /// Runs `PRAGMA foreign_key_check` and reports any violations.
@@ -40,51 +51,8 @@ class DatabaseIntegrity {
       'financial_events',
       orderBy: 'id ASC',
     );
-
-    String? previousHash;
-    for (final event in events) {
-      final currentHash = event['integrity_hash'] as String?;
-      if (currentHash == null || currentHash.isEmpty) {
-        throw StateError(
-            'Financial event ${event['id']} has no integrity hash');
-      }
-
-      final expectedHash = _computeEventHash(
-        previousHash,
-        event['event_type'] as String?,
-        event['source_type'] as String?,
-        event['source_id'] as int?,
-        event['occurred_at_utc'] as String?,
-      );
-
-      if (currentHash != expectedHash) {
-        throw StateError(
-            'Financial event ledger integrity broken at event '
-            '${event['id']}');
-      }
-
-      previousHash = currentHash;
+    if (!DatabaseHelper.verifyFinancialEventRows(events)) {
+      throw StateError('Financial event ledger integrity verification failed');
     }
-  }
-
-  /// Computes the integrity hash for a financial event.
-  static String _computeEventHash(
-    String? previousHash,
-    String? eventType,
-    String? sourceType,
-    int? sourceId,
-    String? occurredAtUtc,
-  ) {
-    final buffer = StringBuffer();
-    buffer.write(previousHash ?? '');
-    buffer.write('|');
-    buffer.write(eventType ?? '');
-    buffer.write('|');
-    buffer.write(sourceType ?? '');
-    buffer.write('|');
-    buffer.write(sourceId ?? '');
-    buffer.write('|');
-    buffer.write(occurredAtUtc ?? '');
-    return sha256.convert(utf8.encode(buffer.toString())).toString();
   }
 }

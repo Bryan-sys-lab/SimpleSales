@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:duka_pos/db/database_helper.dart';
@@ -9,6 +12,9 @@ import 'package:duka_pos/utils/money.dart';
 import 'package:duka_pos/utils/units.dart';
 import 'package:duka_pos/services/roles.dart';
 import 'package:duka_pos/profile/shop_profile.dart';
+import 'package:duka_pos/data/local/database/database_integrity.dart';
+import 'package:duka_pos/data/local/synchronization/outbox_repository.dart';
+import 'package:duka_pos/data/local/repositories/finance_repository.dart';
 
 void main() {
   setUpAll(() {
@@ -23,6 +29,190 @@ void main() {
     setUp(() async {
       DatabaseHelper.resetForTests();
       db = await DatabaseHelper.openInMemoryForTests();
+    });
+
+    test('startup integrity uses the canonical financial event hash', () async {
+      final productId = await db.upsertProduct(
+        Product(
+          name: 'Integrity item',
+          category: 'Test',
+          costPrice: Money.fromMajor(1),
+          sellPrice: Money.fromMajor(2),
+          stockQty: 5,
+          reorderLevel: 0,
+          updatedAt: DateTime.now().toIso8601String(),
+        ),
+      );
+      await db.recordSale(
+        staffName: 'Owner',
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Integrity item',
+            qty: 1,
+            unitPrice: Money.fromMajor(2),
+            unitCost: Money.fromMajor(1),
+          ),
+        ],
+      );
+
+      final database = await db.database;
+      expect(await db.verifyFinancialEventIntegrity(), isTrue);
+      await DatabaseIntegrity.verify(database);
+
+      await database.rawUpdate(
+        'UPDATE financial_events SET cash_in_minor = cash_in_minor + 1',
+      );
+      await expectLater(
+        DatabaseIntegrity.verify(database),
+        throwsStateError,
+      );
+    });
+
+    test('foreign keys enable only after a clean check', () async {
+      final database = await db.database;
+      await database.execute('CREATE TABLE fk_parent (id INTEGER PRIMARY KEY)');
+      await database.execute(
+        'CREATE TABLE fk_child (parent_id INTEGER REFERENCES fk_parent(id))',
+      );
+      await database.insert('fk_parent', <String, Object?>{'id': 1});
+      await database.insert('fk_child', <String, Object?>{'parent_id': 1});
+
+      expect(
+        await DatabaseIntegrity.enableForeignKeysWhenClean(database),
+        isTrue,
+      );
+      expect(
+        (await database.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
+        1,
+      );
+      await expectLater(
+        database.insert('fk_child', <String, Object?>{'parent_id': 99}),
+        throwsException,
+      );
+    });
+
+    test('legacy orphan rows stay intact and foreign keys stay disabled',
+        () async {
+      final database = await db.database;
+      await database.execute('CREATE TABLE fk_parent (id INTEGER PRIMARY KEY)');
+      await database.execute(
+        'CREATE TABLE fk_child (parent_id INTEGER REFERENCES fk_parent(id))',
+      );
+      await database.insert('fk_child', <String, Object?>{'parent_id': 99});
+
+      expect(
+        await DatabaseIntegrity.enableForeignKeysWhenClean(database),
+        isFalse,
+      );
+      expect(
+        (await database.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
+        0,
+      );
+      expect(await database.query('fk_child'), hasLength(1));
+    });
+
+    test('outbox retry attempts increment on each recorded failure', () async {
+      final database = await db.database;
+      await database.transaction((txn) async {
+        await OutboxRepository.instance.insertOutboxEventInTransaction(
+          txn,
+          operationUuid: 'outbox-operation-1',
+          workspaceUuid: 'workspace-1',
+          aggregateType: 'sale',
+          aggregateUuid: 'sale-1',
+          operationType: 'create',
+          payload: '{}',
+        );
+      });
+
+      await OutboxRepository.instance
+          .recordAttempt('outbox-operation-1', 'offline');
+      await OutboxRepository.instance
+          .recordAttempt('outbox-operation-1', 'timeout');
+
+      final rows = await database.query(
+        'outbox',
+        columns: <String>['attempt_count', 'last_error'],
+        where: 'operation_uuid = ?',
+        whereArgs: <Object>['outbox-operation-1'],
+      );
+      expect(rows.single['attempt_count'], 2);
+      expect(rows.single['last_error'], 'timeout');
+    });
+
+    test(
+        'financial evidence hash covers uploaded facts but excludes private metadata',
+        () async {
+      final database = await db.database;
+      final previousResolver = OutboxRepository.instance.workspaceUuidResolver;
+      OutboxRepository.instance.workspaceUuidResolver =
+          () async => 'tenant-outbox-test';
+      try {
+        await database.transaction((txn) async {
+          await FinanceRepository.instance.appendFinancialEventInTransaction(
+            txn: txn,
+            eventType: 'sale',
+            sourceType: 'sale',
+            sourceId: 5,
+            occurredAtUtc: '2026-12-01T10:00:00.000Z',
+            revenueMinor: 1200,
+            cashInMinor: 1000,
+            receivableDeltaMinor: 200,
+            metadata: <String, Object?>{'privateNote': 'not uploaded'},
+          );
+        });
+      } finally {
+        OutboxRepository.instance.workspaceUuidResolver = previousResolver;
+      }
+
+      final row = (await database.query('financial_events')).single;
+      final expected = sha256
+          .convert(utf8.encode(jsonEncode(<String, Object?>{
+            'uuid': row['uuid'],
+            'eventType': row['event_type'],
+            'sourceType': row['source_type'],
+            'sourceId': row['source_id'],
+            'occurredAtUtc': row['occurred_at_utc'],
+            'revenueMinor': row['revenue_minor'],
+            'cashInMinor': row['cash_in_minor'],
+            'cashOutMinor': row['cash_out_minor'],
+            'cogsMinor': row['cogs_minor'],
+            'operatingExpenseMinor': row['operating_expense_minor'],
+            'taxCollectedMinor': row['tax_collected_minor'],
+            'receivableDeltaMinor': row['receivable_delta_minor'],
+            'payableDeltaMinor': row['payable_delta_minor'],
+            'customerDepositDeltaMinor': row['customer_deposit_delta_minor'],
+            'inventoryDeltaMilliunits': row['inventory_delta_milliunits'],
+            'previousHash': null,
+          })))
+          .toString();
+
+      expect(row['metadata_json'], contains('not uploaded'));
+      expect(row['sync_integrity_hash'], expected);
+      expect(row['sync_integrity_hash'], isNot(row['integrity_hash']));
+
+      final queued = (await database.query(
+        'outbox',
+        where: 'aggregate_uuid = ?',
+        whereArgs: <Object?>[row['uuid']],
+      ))
+          .single;
+      final payload = jsonDecode(queued['payload'] as String) as Map;
+      expect(queued['workspace_uuid'], 'tenant-outbox-test');
+      expect(payload['hashVersion'], 'sanitized-v1');
+      expect(payload['integrityHash'], expected);
+      expect(queued['payload'], isNot(contains('not uploaded')));
+
+      await db.markFinancialEventsSynced(<int>[row['id'] as int]);
+      final acknowledged = (await database.query(
+        'outbox',
+        where: 'operation_uuid = ?',
+        whereArgs: <Object?>[row['uuid']],
+      ))
+          .single;
+      expect(acknowledged['acknowledged_at_utc'], isNotNull);
     });
 
     group('Report date windows', () {
@@ -3874,6 +4064,42 @@ void main() {
       await db.markReorderRecordsSynced(records);
       expect(await db.getUnsyncedReorderRecords(), isEmpty);
       expect((await db.getPurchaseOrders()).single['id'], orderId);
+    });
+
+    test(
+        'remote supplier imports preserve shared identity and backfill legacy payloads',
+        () async {
+      await db.mergeRemoteReorderRecord(<String, dynamic>{
+        'entityKind': 'supplier',
+        'payload': <String, dynamic>{
+          'uuid': 'shared-supplier-uuid',
+          'name': 'Shared supplier',
+        },
+      });
+      await db.mergeRemoteReorderRecord(<String, dynamic>{
+        'entityKind': 'supplier',
+        'payload': <String, dynamic>{'name': 'Legacy supplier'},
+      });
+      await db.mergeRemoteReorderRecord(<String, dynamic>{
+        'entityKind': 'supplier',
+        'payload': <String, dynamic>{
+          'uuid': ' ',
+          'name': 'Blank UUID supplier'
+        },
+      });
+
+      final suppliers = await (await db.database).query(
+        'suppliers',
+        columns: <String>['name', 'uuid'],
+        orderBy: 'name',
+      );
+      expect(
+          suppliers.map((supplier) => supplier['uuid']).toSet(), hasLength(3));
+      expect(
+        suppliers.every((supplier) => (supplier['uuid'] as String).isNotEmpty),
+        isTrue,
+      );
+      expect(suppliers.last['uuid'], 'shared-supplier-uuid');
     });
 
     test('drawer events are append-only and queryable by shift', () async {

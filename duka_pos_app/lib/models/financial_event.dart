@@ -25,6 +25,8 @@ class FinancialEvent {
     this.metadataJson = '{}',
     this.previousHash,
     required this.integrityHash,
+    this.syncPreviousHash,
+    this.syncIntegrityHash,
   });
 
   final int? id;
@@ -46,6 +48,8 @@ class FinancialEvent {
   final String metadataJson;
   final String? previousHash;
   final String integrityHash;
+  final String? syncPreviousHash;
+  final String? syncIntegrityHash;
 
   factory FinancialEvent.fromMap(Map<String, dynamic> map) {
     return FinancialEvent(
@@ -72,6 +76,8 @@ class FinancialEvent {
       metadataJson: map['metadata_json'] as String? ?? '{}',
       previousHash: map['previous_hash'] as String?,
       integrityHash: map['integrity_hash'] as String,
+      syncPreviousHash: map['sync_previous_hash'] as String?,
+      syncIntegrityHash: map['sync_integrity_hash'] as String?,
     );
   }
 
@@ -95,6 +101,8 @@ class FinancialEvent {
         'metadata_json': metadataJson,
         'previous_hash': previousHash,
         'integrity_hash': integrityHash,
+        'sync_previous_hash': syncPreviousHash,
+        'sync_integrity_hash': syncIntegrityHash,
       };
 }
 
@@ -126,6 +134,8 @@ class FinancialEventContract {
         operatingExpense: true),
     'expense_payment': FinancialEventSemantics(
         sourceTypes: <String>{'expense_payment'}, cash: true, payable: true),
+    'supplier_payment': FinancialEventSemantics(
+        sourceTypes: <String>{'supplier_payment'}, cash: true, payable: true),
     'purchase': FinancialEventSemantics(
         sourceTypes: <String>{'stock_receipt'},
         cash: true,

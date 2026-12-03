@@ -3309,6 +3309,118 @@ class AppLocalizationsSw extends AppLocalizations {
   String get settingsBusinessProfileMoneyFirst => 'Money-first records';
 
   @override
+  String get settingsInstitutionDataSharing => 'Kushiriki data na taasisi';
+
+  @override
+  String get merchantDataSharingTitle => 'Kushiriki ushahidi wa biashara';
+
+  @override
+  String get merchantDataSharingDescription =>
+      'Chagua mkopeshaji au kampuni ya bima iliyoidhinishwa, aina za data, kipindi cha ripoti na muda wa ruhusa. Unaweza kuondoa ruhusa wakati wowote.';
+
+  @override
+  String get merchantDataSharingPurpose => 'Madhumuni';
+
+  @override
+  String get merchantDataSharingLending => 'Tathmini ya mkopo';
+
+  @override
+  String get merchantDataSharingInsurance => 'Tathmini ya bima';
+
+  @override
+  String get merchantDataSharingInstitution => 'Taasisi iliyoidhinishwa';
+
+  @override
+  String get merchantDataSharingNoInstitutions =>
+      'Hakuna taasisi iliyoidhinishwa kwa madhumuni haya kwa sasa.';
+
+  @override
+  String get merchantDataSharingDisabled =>
+      'Ufikiaji wa moja kwa moja wa taasisi umezimwa na huduma. Hakuna ruhusa mpya ya kushiriki inayoweza kuundwa sasa.';
+
+  @override
+  String get merchantDataSharingScopeHeading =>
+      'Chagua ushahidi ambao taasisi hii inaweza kusoma';
+
+  @override
+  String get merchantDataSharingScopeBusinessProfile =>
+      'Uainishaji wa biashara';
+
+  @override
+  String get merchantDataSharingScopeFinancialActivity =>
+      'Jumla za shughuli za kifedha';
+
+  @override
+  String get merchantDataSharingScopeFinancingHistory =>
+      'Mtiririko wa mikopo iliyorekodiwa';
+
+  @override
+  String get merchantDataSharingScopeLiabilities =>
+      'Shughuli za mikopo ya wateja na madai ya wasambazaji';
+
+  @override
+  String get merchantDataSharingScopeOperational =>
+      'Shughuli za uendeshaji na bidhaa';
+
+  @override
+  String get merchantDataSharingPeriodStart => 'Kipindi kinaanza';
+
+  @override
+  String get merchantDataSharingPeriodEnd =>
+      'Kipindi kinaisha (pamoja na tarehe hii)';
+
+  @override
+  String get merchantDataSharingExpiry => 'Ruhusa inaisha';
+
+  @override
+  String get merchantDataSharingAgree =>
+      'Ninaidhinisha taasisi hii kusoma ushahidi uliochaguliwa pekee kwa madhumuni na kipindi kilichoelezwa. Ninaelewa huu si alama ya mkopo wala uamuzi wa kuidhinisha.';
+
+  @override
+  String get merchantDataSharingRevokeConfirm =>
+      'Kuondoa ruhusa kutazuia taasisi hii kusoma kifurushi kupitia SimpleSales. Nakala ambazo taasisi tayari imepakua haziwezi kurejeshwa.';
+
+  @override
+  String get merchantDataSharingRequiredFields =>
+      'Chagua taasisi, angalau aina moja ya data, na uthibitishe ilani ya kushiriki.';
+
+  @override
+  String get merchantDataSharingGrant => 'Unda ruhusa ya kushiriki';
+
+  @override
+  String get merchantDataSharingActiveGrants => 'Ruhusa za taasisi';
+
+  @override
+  String get merchantDataSharingEmpty =>
+      'Bado hakuna ruhusa za kushiriki data na taasisi.';
+
+  @override
+  String get merchantDataSharingRevoke => 'Ondoa ufikiaji';
+
+  @override
+  String get merchantDataSharingRevoked => 'Ufikiaji umeondolewa.';
+
+  @override
+  String merchantDataSharingCreated(Object institution) {
+    return 'Kifurushi cha ushahidi kimeundwa kwa $institution.';
+  }
+
+  @override
+  String get merchantDataSharingHash => 'Hashi ya kifurushi cha ushahidi';
+
+  @override
+  String merchantDataSharingLoadError(Object error) {
+    return 'Imeshindwa kupakia maelezo ya kushiriki na taasisi: $error';
+  }
+
+  @override
+  String get merchantDataSharingNoticeLabel => 'Ilani ya idhini (Kiingereza)';
+
+  @override
+  String get merchantDataSharingPeriodHelp =>
+      'Ni rekodi ambazo tayari zimesawazishwa na SimpleSales pekee zitakazojumuishwa. Huenda data ya zamani au isiyosawazishwa ikakosekana; maelezo ya wateja, wafanyakazi, wasambazaji, risiti, simu au maandishi huru hayatashirikiwa.';
+
+  @override
   String get activityProfileChanged => 'Business profile changed';
 
   @override
@@ -4199,6 +4311,38 @@ class AppLocalizationsSw extends AppLocalizations {
   String get creditAgingOver => '60+ days';
 
   @override
+  String get creditDueDateLabel => 'Contractual due date (optional)';
+
+  @override
+  String get creditDueDateNotRecorded => 'Not recorded';
+
+  @override
+  String get creditDueDateClear => 'Clear due date';
+
+  @override
+  String creditDueDateEntry(String date) {
+    return 'Due $date';
+  }
+
+  @override
+  String get creditDueAgingTitle => 'Age by contractual due date';
+
+  @override
+  String get creditDueCurrent => 'Not past due';
+
+  @override
+  String get creditDueUpTo7 => '1–7 days overdue';
+
+  @override
+  String get creditDueUpTo30 => '8–30 days overdue';
+
+  @override
+  String get creditDueOver30 => '31+ days overdue';
+
+  @override
+  String get creditDueUnknown => 'No due date';
+
+  @override
   String get customersFilterOwes => 'Owes money';
 
   @override
@@ -4390,6 +4534,86 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get receiveNoSupplier => 'No supplier';
+
+  @override
+  String get receivePaymentSourceLabel => 'How the delivery is funded';
+
+  @override
+  String get receivePaidNow => 'Paid now';
+
+  @override
+  String get receiveSupplierCredit => 'Owe the supplier';
+
+  @override
+  String get receiveOtherFunding => 'Paid from another source';
+
+  @override
+  String get supplierDueDateLabel => 'Supplier invoice due date';
+
+  @override
+  String get supplierDueDateNotRecorded => 'Not recorded';
+
+  @override
+  String get supplierDueDateClear => 'Clear supplier due date';
+
+  @override
+  String get supplierCreditRequiresSupplier =>
+      'Choose a supplier before recording this delivery on credit.';
+
+  @override
+  String supplierOutstanding(Object amount) {
+    return 'Outstanding: $amount';
+  }
+
+  @override
+  String supplierInvoiceDueDate(Object date) {
+    return 'Due date: $date';
+  }
+
+  @override
+  String get supplierInvoiceDueDateUnknown => 'Due date not recorded';
+
+  @override
+  String get supplierPayAction => 'Record payment';
+
+  @override
+  String get supplierPaymentTitle => 'Pay supplier';
+
+  @override
+  String get supplierPaymentAmount => 'Payment amount (KSh)';
+
+  @override
+  String get supplierPaymentMethod => 'Payment method';
+
+  @override
+  String get supplierPaymentCash => 'Cash';
+
+  @override
+  String get supplierPaymentMpesa => 'M-Pesa';
+
+  @override
+  String get supplierPaymentBankTransfer => 'Bank transfer';
+
+  @override
+  String get supplierPaymentReference => 'Reference (optional)';
+
+  @override
+  String get supplierPaymentSave => 'Save payment';
+
+  @override
+  String get supplierPaymentSaved => 'Supplier payment recorded.';
+
+  @override
+  String get supplierPaymentFailure =>
+      'The supplier payment could not be recorded.';
+
+  @override
+  String get supplierPayablesFromOtherDevices =>
+      'Madeni ya wasambazaji kutoka vifaa vingine';
+
+  @override
+  String get supplierPayableSyncedFromAnotherDevice =>
+      'Yamesawazishwa kutoka kifaa kingine. Rekodi malipo kwenye kifaa cha awali.';
 
   @override
   String get receiveSupplierRefLabel => 'Invoice or delivery note number';

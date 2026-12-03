@@ -51,13 +51,11 @@ class DatabaseConfig {
     }
   }
 
-  /// Whether foreign-key enforcement is enabled for production connections.
+  /// Whether clean production databases should enforce declared foreign keys.
   ///
-  /// Disabled by default. Historical migrations (notably the v11 money
-  /// migration that rebuilds tables while dependents reference them) must be
-  /// verified compatible before enabling. Do not flip this to `true` without
-  /// testing upgrades from real historical databases.
-  static const bool foreignKeysEnabled = false;
+  /// Connections are checked after migrations. Existing databases with
+  /// violations keep their rows and remain unenforced until repaired.
+  static const bool foreignKeysEnabled = true;
 
   /// Whether the database is encrypted at rest (SQLCipher).
   static const bool encrypted = true;

@@ -38,6 +38,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../db/database_helper.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../models/credit.dart';
 import '../models/models.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_shapes.dart';
@@ -45,7 +46,6 @@ import '../theme/app_spacing.dart';
 import '../theme/typography.dart';
 import '../ui/components/controls.dart';
 import '../ui/components/status.dart';
-import '../utils/kenya_phone.dart';
 import '../utils/money.dart';
 
 /// Opens the receive-stock flow.
@@ -114,15 +114,23 @@ class ReceiveDraftSnapshot {
   const ReceiveDraftSnapshot({
     this.supplierId,
     this.supplierRef,
+    this.paidFrom = 'till_cash',
+    this.supplierDueDate,
     required this.lines,
   });
 
   final int? supplierId;
   final String? supplierRef;
+  final String paidFrom;
+  final String? supplierDueDate;
   final List<StockReceiptLine> lines;
 
   bool get isEmpty =>
-      lines.isEmpty && supplierId == null && supplierRef == null;
+      lines.isEmpty &&
+      supplierId == null &&
+      supplierRef == null &&
+      paidFrom == 'till_cash' &&
+      supplierDueDate == null;
 
   /// Read from the database helper's draft payload.
   static ReceiveDraftSnapshot? fromJson(Map<String, dynamic> json) {
@@ -141,6 +149,8 @@ class ReceiveDraftSnapshot {
     final snapshot = ReceiveDraftSnapshot(
       supplierId: (json['supplier_id'] as num?)?.toInt(),
       supplierRef: json['supplier_ref'] as String?,
+      paidFrom: json['paid_from'] as String? ?? 'till_cash',
+      supplierDueDate: json['supplier_due_date'] as String?,
       lines: lines,
     );
     return snapshot.isEmpty ? null : snapshot;
@@ -157,6 +167,8 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
   late List<Supplier> _suppliers = List.of(widget.suppliers);
 
   int? _supplierId;
+  String _paidFrom = 'till_cash';
+  DateTime? _supplierDueDate;
   final TextEditingController _supplierRef = TextEditingController();
   final TextEditingController _supplierPin = TextEditingController();
   final TextEditingController _etimsInvoiceRef = TextEditingController();
@@ -173,6 +185,8 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
     if (draft != null) {
       _supplierId = draft.supplierId;
       _supplierRef.text = draft.supplierRef ?? '';
+      _paidFrom = draft.paidFrom;
+      _supplierDueDate = DateTime.tryParse(draft.supplierDueDate ?? '');
       for (final StockReceiptLine line in draft.lines) {
         _lines.add(_ReceiptLine(
           productId: line.productId,
@@ -212,6 +226,19 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
         (int sum, _ReceiptLine line) => sum + line.lineCostMinor,
       );
 
+  Future<void> _selectSupplierDueDate() async {
+    final now = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _supplierDueDate ?? now,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(now.year + 20),
+    );
+    if (selected == null || !mounted) return;
+    setState(() => _supplierDueDate = selected);
+    await _autosave();
+  }
+
   /// Autosaves the session, so a killed app loses nothing. Cheap (a single
   /// JSON row), and every change lands it — not just on post.
   ///
@@ -236,6 +263,10 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
         .saveReceiveDraft(widget.staffId, <String, Object?>{
       'supplier_id': _supplierId,
       'supplier_ref': _supplierRef.text,
+      'paid_from': _paidFrom,
+      'supplier_due_date': _supplierDueDate == null
+          ? null
+          : creditDueDateValue(_supplierDueDate!),
       'lines': <Map<String, Object?>>[
         for (final _ReceiptLine line in _lines)
           <String, Object?>{
@@ -295,6 +326,11 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
       setState(() => _error = AppLocalizations.of(context).receiveNoLines);
       return;
     }
+    if (_paidFrom == 'credit' && _supplierId == null) {
+      setState(() =>
+          _error = AppLocalizations.of(context).supplierCreditRequiresSupplier);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -324,6 +360,10 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
         staffName: widget.staffName,
         staffId: widget.staffId,
         costingMode: widget.costingMode,
+        paidFrom: _paidFrom,
+        supplierDueDate: _supplierDueDate == null
+            ? null
+            : creditDueDateValue(_supplierDueDate!),
       );
       // The draft is done for: the delivery is in the history.
       if (!mounted) return;
@@ -431,6 +471,59 @@ class _ReceiveStockSheetState extends State<ReceiveStockSheet> {
                         ),
                       ],
                     ),
+                    SizedBox(height: spacing.sm),
+                    DropdownButtonFormField<String>(
+                      initialValue: _paidFrom,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: l10n.receivePaymentSourceLabel,
+                      ),
+                      items: <DropdownMenuItem<String>>[
+                        DropdownMenuItem(
+                          value: 'till_cash',
+                          child: Text(l10n.receivePaidNow),
+                        ),
+                        DropdownMenuItem(
+                          value: 'credit',
+                          child: Text(l10n.receiveSupplierCredit),
+                        ),
+                        DropdownMenuItem(
+                          value: 'other',
+                          child: Text(l10n.receiveOtherFunding),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() {
+                          _paidFrom = value;
+                          if (value != 'credit') _supplierDueDate = null;
+                        });
+                        _autosave();
+                      },
+                    ),
+                    if (_paidFrom == 'credit')
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.event_outlined),
+                        title: Text(l10n.supplierDueDateLabel),
+                        subtitle: Text(
+                          _supplierDueDate == null
+                              ? l10n.supplierDueDateNotRecorded
+                              : MaterialLocalizations.of(context)
+                                  .formatMediumDate(_supplierDueDate!),
+                        ),
+                        trailing: _supplierDueDate == null
+                            ? const Icon(Icons.chevron_right)
+                            : IconButton(
+                                tooltip: l10n.supplierDueDateClear,
+                                onPressed: () {
+                                  setState(() => _supplierDueDate = null);
+                                  _autosave();
+                                },
+                                icon: const Icon(Icons.close),
+                              ),
+                        onTap: _selectSupplierDueDate,
+                      ),
                     FormFieldGroup(
                       children: <Widget>[
                         TextField(

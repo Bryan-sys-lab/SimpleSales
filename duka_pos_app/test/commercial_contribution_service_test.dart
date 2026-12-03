@@ -189,6 +189,7 @@ void main() {
       'note': 'private stock note',
     });
     final supplierId = await db.insert('suppliers', {
+      'uuid': 'supplier-test',
       'name': 'private supplier name',
       'created_at': '2026-10-01T09:00:00Z',
     });

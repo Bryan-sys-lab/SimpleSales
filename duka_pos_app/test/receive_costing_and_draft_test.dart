@@ -118,7 +118,8 @@ void main() {
       expect((await product(productId)).costPrice, Money.fromMajor(100));
     });
 
-    test('the delivery total is what was PAID, not the blended figure', () async {
+    test('the delivery total is what was PAID, not the blended figure',
+        () async {
       // The blend prices the SHELF; the receipt's total is the invoice.
       final int productId = await seedProduct(cost: 60, stock: 10);
       await DatabaseHelper.instance.postStockReceipt(
@@ -300,7 +301,8 @@ void main() {
       expect(voidQty, -12);
     });
 
-    test('a shelf that consumed the goods refuses the void, which changes '
+    test(
+        'a shelf that consumed the goods refuses the void, which changes '
         'nothing', () async {
       final int productId = await seedProduct(cost: 60, stock: 0);
       final int receiptId = await DatabaseHelper.instance.postStockReceipt(
@@ -391,13 +393,217 @@ void main() {
       // would put a stale figure on a live one.
       expect(
         (await product(productId)).costPrice.minorUnits,
-        inInclusiveRange(Money.fromMajor(90).minorUnits,
-            Money.fromMajor(120).minorUnits),
+        inInclusiveRange(
+            Money.fromMajor(90).minorUnits, Money.fromMajor(120).minorUnits),
       );
       expect(
         (await product(productId)).stockQty,
         12.0, // 24 minus the 12 the void took back.
       );
+    });
+  });
+
+  group('supplier payables', () {
+    test('a server legacy identity does not duplicate its local source',
+        () async {
+      final db = DatabaseHelper.instance;
+      final supplierId = await db.addSupplier(name: 'Local supplier');
+      final productId = await seedProduct(cost: 0, stock: 0);
+      final receiptId = await db.postStockReceipt(
+        supplierId: supplierId,
+        paidFrom: 'credit',
+        lines: <StockReceiptLine>[
+          StockReceiptLine(
+            productId: productId,
+            productName: 'Local item',
+            qty: 1,
+            unitCost: Money.fromMajor(10),
+          ),
+        ],
+        staffName: 'Owner',
+      );
+      final localPayable = (await db.getOpenSupplierPayables()).single;
+      final supplier = (await db.getSuppliers())
+          .singleWhere((candidate) => candidate.id == supplierId);
+
+      await db.mergeRemoteSupplierPayables(
+        <Map<String, dynamic>>[
+          <String, dynamic>{
+            'uuid': 'legacy-server-payable',
+            'deviceId': 'origin-device',
+            'receiptLocalId': receiptId,
+            'supplierUuid': supplier.uuid,
+            'supplierName': supplier.name,
+            'invoiceRef': null,
+            'amountMinor': localPayable['amount_minor'],
+            'paidMinor': 0,
+            'outstandingMinor': localPayable['amount_minor'],
+            'dueDate': null,
+            'createdAt': localPayable['created_at'],
+          },
+        ],
+        localDeviceId: 'origin-device',
+      );
+
+      final open = await db.getOpenSupplierPayables();
+      expect(open, hasLength(1));
+      expect(open.single['receipt_id'], receiptId);
+      expect(
+          await (await db.database).query('remote_supplier_payables'), isEmpty);
+    });
+
+    test('remote payables merge by stable UUID and never use remote row IDs',
+        () async {
+      final db = DatabaseHelper.instance;
+      final snapshot = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'uuid': 'remote-payable-uuid',
+          'deviceId': 'origin-device',
+          'receiptLocalId': 44,
+          'supplierUuid': 'remote-supplier-uuid',
+          'supplierName': 'North Star Supplies',
+          'invoiceRef': 'INV-REMOTE',
+          'amountMinor': 4000,
+          'paidMinor': 1000,
+          'outstandingMinor': 3000,
+          'dueDate': '2026-12-20',
+          'createdAt': '2026-12-01T10:00:00.000Z',
+        },
+      ];
+
+      await db.mergeRemoteSupplierPayables(snapshot);
+      var remote = await db.getOpenSupplierPayables();
+      expect(remote, hasLength(1));
+      expect(remote.single['uuid'], 'remote-payable-uuid');
+      expect(remote.single['receipt_id'], isNull);
+      expect(remote.single['outstanding_minor'], 3000);
+      expect(remote.single['is_remote'], 1);
+
+      final updated = Map<String, dynamic>.from(snapshot.single)
+        ..['paidMinor'] = 2500
+        ..['outstandingMinor'] = 1500;
+      await db.mergeRemoteSupplierPayables(<Map<String, dynamic>>[updated]);
+      await db.mergeRemoteSupplierPayables(snapshot);
+      remote = await db.getOpenSupplierPayables();
+      expect(remote.single['paid_minor'], 2500);
+      expect(remote.single['outstanding_minor'], 1500);
+
+      final conflicting = Map<String, dynamic>.from(updated)
+        ..['amountMinor'] = 5000
+        ..['outstandingMinor'] = 2500;
+      await expectLater(
+        db.mergeRemoteSupplierPayables(<Map<String, dynamic>>[conflicting]),
+        throwsStateError,
+      );
+    });
+
+    test('a credit receipt is settled by append-only allocated payments',
+        () async {
+      final db = DatabaseHelper.instance;
+      final supplierId = await db.addSupplier(name: 'North Star Supplies');
+      final productId = await seedProduct(cost: 0, stock: 0);
+      final receiptId = await db.postStockReceipt(
+        supplierId: supplierId,
+        supplierRef: 'INV-204',
+        paidFrom: 'credit',
+        supplierDueDate: '2026-03-15',
+        lines: <StockReceiptLine>[
+          StockReceiptLine(
+            productId: productId,
+            productName: 'Tusker',
+            qty: 2,
+            unitCost: Money.fromMajor(10),
+          ),
+        ],
+        staffName: 'Amina',
+      );
+      final unsyncedReceipt = (await db.getUnsyncedReceipts())
+          .singleWhere((receipt) => receipt.id == receiptId);
+      expect(unsyncedReceipt.supplierUuid, isNotEmpty);
+      expect(unsyncedReceipt.supplierDueDate, '2026-03-15');
+      expect(unsyncedReceipt.supplierPayableUuid, isNotEmpty);
+
+      final open = await db.getOpenSupplierPayables(supplierId: supplierId);
+      expect(open, hasLength(1));
+      expect(open.single['receipt_id'], receiptId);
+      expect(open.single['supplier_name'], 'North Star Supplies');
+      expect(open.single['due_date'], '2026-03-15');
+      expect(open.single['outstanding_minor'], 2000);
+
+      final payableId = (open.single['payable_id'] as num).toInt();
+      await db.recordSupplierPayment(
+        payableId: payableId,
+        amount: Money.fromMinor(750),
+        paymentMethod: 'mpesa',
+        staffName: 'Amina',
+        reference: 'MPESA-1',
+      );
+      expect(
+        (await db.getOpenSupplierPayables()).single['outstanding_minor'],
+        1250,
+      );
+      await db.recordSupplierPayment(
+        payableId: payableId,
+        amount: Money.fromMinor(1250),
+        paymentMethod: 'bank_transfer',
+        staffName: 'Amina',
+        reference: 'BANK-1',
+      );
+      expect(await db.getOpenSupplierPayables(), isEmpty);
+
+      final events = await (await db.database).query(
+        'financial_events',
+        where: "source_type IN ('stock_receipt', 'supplier_payment')",
+      );
+      expect(
+        events.fold<int>(
+          0,
+          (sum, event) => sum + (event['payable_delta_minor'] as num).toInt(),
+        ),
+        0,
+      );
+      await expectLater(
+        db.recordSupplierPayment(
+          payableId: payableId,
+          amount: Money.fromMinor(1),
+          paymentMethod: 'mpesa',
+          staffName: 'Amina',
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('a receipt with an allocated supplier payment cannot be voided',
+        () async {
+      final db = DatabaseHelper.instance;
+      final supplierId = await db.addSupplier(name: 'Payable Supplier');
+      final productId = await seedProduct(cost: 0, stock: 0);
+      final receiptId = await db.postStockReceipt(
+        supplierId: supplierId,
+        paidFrom: 'credit',
+        lines: <StockReceiptLine>[
+          StockReceiptLine(
+            productId: productId,
+            productName: 'Tusker',
+            qty: 1,
+            unitCost: Money.fromMajor(10),
+          ),
+        ],
+        staffName: 'Amina',
+      );
+      final payable = (await db.getOpenSupplierPayables()).single;
+      await db.recordSupplierPayment(
+        payableId: (payable['payable_id'] as num).toInt(),
+        amount: Money.fromMinor(100),
+        paymentMethod: 'mpesa',
+        staffName: 'Amina',
+      );
+
+      await expectLater(
+        db.voidStockReceipt(receiptId: receiptId, staffName: 'Owner'),
+        throwsStateError,
+      );
+      expect(await db.getOpenSupplierPayables(), hasLength(1));
     });
   });
 
@@ -417,7 +623,8 @@ void main() {
         final List<Supplier> suppliers =
             await DatabaseHelper.instance.getSuppliers();
         expect(suppliers.firstWhere((Supplier s) => s.id == id).phone,
-            '+254712345678', reason: name);
+            '+254712345678',
+            reason: name);
       }
     });
 

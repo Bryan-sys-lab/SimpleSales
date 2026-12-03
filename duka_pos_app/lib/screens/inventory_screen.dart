@@ -876,6 +876,13 @@ class _InventoryScreenState extends State<InventoryScreen>
       for (final Supplier supplier in await db.getSuppliers())
         if (supplier.id != null) supplier.id!: supplier.name,
     };
+    final openPayables = await db.getOpenSupplierPayables();
+    final Map<int, Map<String, dynamic>> payablesByReceipt =
+        <int, Map<String, dynamic>>{
+      for (final payable in openPayables)
+        if (payable['receipt_id'] is num)
+          (payable['receipt_id'] as num).toInt(): payable,
+    };
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -884,6 +891,11 @@ class _InventoryScreenState extends State<InventoryScreen>
         receipts: receipts,
         supplierNames: supplierNames,
         canVoid: state.isOwnerSession,
+        canPaySupplier: state.hasPermission(PermissionKey.manageSuppliers),
+        remotePayables: openPayables
+            .where((payable) => payable['is_remote'] == 1)
+            .toList(growable: false),
+        payablesByReceipt: payablesByReceipt,
         staffId: state.currentStaffId,
         staffName: state.currentStaffName ?? '',
       ),

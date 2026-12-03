@@ -1,6 +1,47 @@
 {
   "@@locale": "sw",
   "appName": "SimpleSales",
+  "settingsInstitutionDataSharing": "Kushiriki data na taasisi",
+  "merchantDataSharingTitle": "Kushiriki ushahidi wa biashara",
+  "merchantDataSharingDescription": "Chagua mkopeshaji au kampuni ya bima iliyoidhinishwa, aina za data, kipindi cha ripoti na muda wa ruhusa. Unaweza kuondoa ruhusa wakati wowote.",
+  "merchantDataSharingPurpose": "Madhumuni",
+  "merchantDataSharingLending": "Tathmini ya mkopo",
+  "merchantDataSharingInsurance": "Tathmini ya bima",
+  "merchantDataSharingInstitution": "Taasisi iliyoidhinishwa",
+  "merchantDataSharingNoInstitutions": "Hakuna taasisi iliyoidhinishwa kwa madhumuni haya kwa sasa.",
+  "merchantDataSharingDisabled": "Ufikiaji wa moja kwa moja wa taasisi umezimwa na huduma. Hakuna ruhusa mpya ya kushiriki inayoweza kuundwa sasa.",
+  "merchantDataSharingScopeHeading": "Chagua ushahidi ambao taasisi hii inaweza kusoma",
+  "merchantDataSharingScopeBusinessProfile": "Uainishaji wa biashara",
+  "merchantDataSharingScopeFinancialActivity": "Jumla za shughuli za kifedha",
+  "merchantDataSharingScopeFinancingHistory": "Mtiririko wa mikopo iliyorekodiwa",
+  "merchantDataSharingScopeLiabilities": "Shughuli za mikopo ya wateja na madai ya wasambazaji",
+  "merchantDataSharingScopeOperational": "Shughuli za uendeshaji na bidhaa",
+  "merchantDataSharingPeriodStart": "Kipindi kinaanza",
+  "merchantDataSharingPeriodEnd": "Kipindi kinaisha (pamoja na tarehe hii)",
+  "merchantDataSharingExpiry": "Ruhusa inaisha",
+  "merchantDataSharingAgree": "Ninaidhinisha taasisi hii kusoma ushahidi uliochaguliwa pekee kwa madhumuni na kipindi kilichoelezwa. Ninaelewa huu si alama ya mkopo wala uamuzi wa kuidhinisha.",
+  "merchantDataSharingRevokeConfirm": "Kuondoa ruhusa kutazuia taasisi hii kusoma kifurushi kupitia SimpleSales. Nakala ambazo taasisi tayari imepakua haziwezi kurejeshwa.",
+  "merchantDataSharingRequiredFields": "Chagua taasisi, angalau aina moja ya data, na uthibitishe ilani ya kushiriki.",
+  "merchantDataSharingGrant": "Unda ruhusa ya kushiriki",
+  "merchantDataSharingActiveGrants": "Ruhusa za taasisi",
+  "merchantDataSharingEmpty": "Bado hakuna ruhusa za kushiriki data na taasisi.",
+  "merchantDataSharingRevoke": "Ondoa ufikiaji",
+  "merchantDataSharingRevoked": "Ufikiaji umeondolewa.",
+  "merchantDataSharingCreated": "Kifurushi cha ushahidi kimeundwa kwa {institution}.",
+  "@merchantDataSharingCreated": {
+    "placeholders": {
+      "institution": {}
+    }
+  },
+  "merchantDataSharingHash": "Hashi ya kifurushi cha ushahidi",
+  "merchantDataSharingLoadError": "Imeshindwa kupakia maelezo ya kushiriki na taasisi: {error}",
+  "@merchantDataSharingLoadError": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "merchantDataSharingNoticeLabel": "Ilani ya idhini (Kiingereza)",
+  "merchantDataSharingPeriodHelp": "Ni rekodi ambazo tayari zimesawazishwa na SimpleSales pekee zitakazojumuishwa. Huenda data ya zamani au isiyosawazishwa ikakosekana; maelezo ya wateja, wafanyakazi, wasambazaji, risiti, simu au maandishi huru hayatashirikiwa.",
   "actionCancel": "Ghairi",
   "actionUndo": "Tendua",
   "actionSave": "Hifadhi",
@@ -942,6 +983,8 @@
   "localStorageAccess": "Local storage access",
   "onlyAManagerCanViewSyncCenter": "Only a manager can view Sync Center.",
   "rejectedReceiptsToRetry": "Rejected receipts to retry",
+  "supplierPayablesFromOtherDevices": "Madeni ya wasambazaji kutoka vifaa vingine",
+  "supplierPayableSyncedFromAnotherDevice": "Yamesawazishwa kutoka kifaa kingine. Rekodi malipo kwenye kifaa cha awali.",
   "resolveStockConflict": "Resolve stock conflict",
   "retry": "Retry",
   "retryQueuedReceipts": "Retry queued receipts",

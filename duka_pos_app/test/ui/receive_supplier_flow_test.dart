@@ -258,7 +258,8 @@ void main() {
   });
 
   group('the deliveries history', () {
-    testWidgets('a posted delivery shows its supplier, and the owner can '
+    testWidgets(
+        'a posted delivery shows its supplier, and the owner can '
         'void it', (WidgetTester tester) async {
       await tester.runAsync(() async {
         final int supplierId =
@@ -316,8 +317,11 @@ void main() {
       // The void: expand the row, press, confirm.
       await tester.tap(find.text('Kentex'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Void delivery'));
-      await tester.pumpAndSettle();
+      await inRealTime(tester, () async {
+        await tester.tap(find.text('Void delivery'));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      });
+      await settle(tester);
       await inRealTime(tester, () async {
         // The confirm lives in the dialog; the row's own button is behind
         // the barrier and must not be tapped "again" by accident.
@@ -338,7 +342,8 @@ void main() {
       expect(after.stockQty, 10);
       final StockReceipt receipt = (await tester.runAsync(
         () => DatabaseHelper.instance.getStockReceipts(),
-      ))!.single;
+      ))!
+          .single;
       expect(receipt.status, 'voided');
     });
   });

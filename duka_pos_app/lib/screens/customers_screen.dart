@@ -53,6 +53,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Map<DebtAgeBucket, ({int amountMinor, int customers, int overdueCount})>
       _aging = const <DebtAgeBucket,
           ({int amountMinor, int customers, int overdueCount})>{};
+  Map<CreditDueBucket, ({int amountMinor, int customers})> _dueAging =
+      const <CreditDueBucket, ({int amountMinor, int customers})>{};
+  int _unknownDueDateMinor = 0;
+  int _unknownDueDateCustomers = 0;
   bool _loading = true;
   String? _error;
   bool _owesOnly = false;
@@ -88,15 +92,24 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
         db.creditSummary(),
         db.creditAging(),
+        db.creditDueAging(),
       ]);
       if (!mounted) return;
+      final dueAging = results[3] as ({
+        Map<CreditDueBucket, ({int amountMinor, int customers})> buckets,
+        int unknownDueDateMinor,
+        int unknownDueDateCustomers,
+        int overdueDueDateMinor,
+        int overdueDueDateCustomers
+      });
       setState(() {
         _customers = results[0] as List<Customer>;
-        _summary =
-            results[1] as ({int totalOwedMinor, int customerCount});
-        _aging = results[2] as Map<
-            DebtAgeBucket,
+        _summary = results[1] as ({int totalOwedMinor, int customerCount});
+        _aging = results[2] as Map<DebtAgeBucket,
             ({int amountMinor, int customers, int overdueCount})>;
+        _dueAging = dueAging.buckets;
+        _unknownDueDateMinor = dueAging.unknownDueDateMinor;
+        _unknownDueDateCustomers = dueAging.unknownDueDateCustomers;
         _loading = false;
       });
     } on StateError catch (error) {
@@ -193,8 +206,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       Text(
                         _summary == null
                             ? '—'
-                            : formatMoney(Money.fromMinor(
-                                _summary!.totalOwedMinor)),
+                            : formatMoney(
+                                Money.fromMinor(_summary!.totalOwedMinor)),
                         style: type.headlineMedium,
                       ),
                       Text(
@@ -218,8 +231,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           ])
                             Expanded(
                               child: Padding(
-                                padding: EdgeInsetsDirectional.only(
-                                    end: spacing.xs),
+                                padding:
+                                    EdgeInsetsDirectional.only(end: spacing.xs),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
@@ -242,6 +255,49 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 ),
                               ),
                             ),
+                        ],
+                      ),
+                      SizedBox(height: spacing.md),
+                      Text(
+                        l10n.creditDueAgingTitle,
+                        style: type.labelLarge
+                            ?.copyWith(color: colors.onSurfaceMuted),
+                      ),
+                      SizedBox(height: spacing.xs),
+                      Wrap(
+                        spacing: spacing.md,
+                        runSpacing: spacing.xs,
+                        children: <Widget>[
+                          for (final (CreditDueBucket bucket, String label)
+                              in <(CreditDueBucket, String)>[
+                            (CreditDueBucket.current, l10n.creditDueCurrent),
+                            (
+                              CreditDueBucket.overdueUpTo7Days,
+                              l10n.creditDueUpTo7
+                            ),
+                            (
+                              CreditDueBucket.overdueUpTo30Days,
+                              l10n.creditDueUpTo30
+                            ),
+                            (
+                              CreditDueBucket.overdueOver30Days,
+                              l10n.creditDueOver30
+                            ),
+                          ])
+                            _dueAgingValue(
+                              label,
+                              _dueAging[bucket]?.amountMinor ?? 0,
+                              _dueAging[bucket]?.customers ?? 0,
+                              type,
+                              colors,
+                            ),
+                          _dueAgingValue(
+                            l10n.creditDueUnknown,
+                            _unknownDueDateMinor,
+                            _unknownDueDateCustomers,
+                            type,
+                            colors,
+                          ),
                         ],
                       ),
                     ],
@@ -317,12 +373,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 child: EmptyStateView(
                   title: l10n.customersEmptyTitle,
                   message: l10n.customersEmptyMessage,
-                  actionLabel: (state.isOwnerSession || state.role == ShopRole.manager)
-                      ? l10n.customerAddAction
-                      : null,
-                  onAction: (state.isOwnerSession || state.role == ShopRole.manager)
-                      ? _addCustomer
-                      : null,
+                  actionLabel:
+                      (state.isOwnerSession || state.role == ShopRole.manager)
+                          ? l10n.customerAddAction
+                          : null,
+                  onAction:
+                      (state.isOwnerSession || state.role == ShopRole.manager)
+                          ? _addCustomer
+                          : null,
                 ),
               )
             else if (_customers.isEmpty)
@@ -336,8 +394,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             else
               ..._customers.map(
                 (Customer customer) => ListTile(
-                  contentPadding: EdgeInsets.symmetric(
-                      horizontal: spacing.md),
+                  contentPadding: EdgeInsets.symmetric(horizontal: spacing.md),
                   title: Row(
                     children: <Widget>[
                       Expanded(
@@ -358,12 +415,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               ? StatusTone.warning
                               : StatusTone.success,
                           text: customer.balanceMinor > 0
-                              ? l10n.customerOwesChip(
-                                  formatMoney(Money.fromMinor(
-                                      customer.balanceMinor)))
-                              : l10n.customerCreditChip(
-                                  formatMoney(Money.fromMinor(
-                                      -customer.balanceMinor))),
+                              ? l10n.customerOwesChip(formatMoney(
+                                  Money.fromMinor(customer.balanceMinor)))
+                              : l10n.customerCreditChip(formatMoney(
+                                  Money.fromMinor(-customer.balanceMinor))),
                         ),
                     ],
                   ),
@@ -377,6 +432,27 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _dueAgingValue(
+    String label,
+    int amountMinor,
+    int customers,
+    TextTheme type,
+    AppColors colors,
+  ) {
+    return SizedBox(
+      width: 130,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(label,
+              style: type.labelMedium?.copyWith(color: colors.onSurfaceMuted)),
+          Text('$customers · ${formatMoney(Money.fromMinor(amountMinor))}',
+              style: type.bodySmall),
+        ],
       ),
     );
   }

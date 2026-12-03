@@ -26,6 +26,11 @@ const List<String> _guardedTables = <String>[
   'discount_reasons',
   'stock_receipts',
   'stock_receipt_items',
+  'suppliers',
+  'supplier_payables',
+  'supplier_payments',
+  'supplier_payment_allocations',
+  'remote_supplier_payables',
 ];
 
 Future<Map<String, List<String>>> _columnsByTable(Database db) async {

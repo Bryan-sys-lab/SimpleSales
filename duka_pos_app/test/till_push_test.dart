@@ -134,6 +134,36 @@ void main() {
       expect(pending.single.items.single.unitPrice, Money.fromMajor(100));
     });
 
+    test('a pushed sale preserves discount and payment verification snapshots',
+        () async {
+      final int productId = await seedProduct();
+      final int saleId = await DatabaseHelper.instance.recordSale(
+        staffName: 'Amina',
+        staffId: 1,
+        paymentMethod: 'mpesa',
+        paymentVerified: false,
+        items: <SaleItem>[
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Tusker',
+            qty: 1,
+            unitPrice: Money.fromMajor(100),
+            listUnitPrice: Money.fromMajor(120),
+            discount: Money.fromMajor(10),
+            unitCost: Money.fromMajor(50),
+          ),
+        ],
+      );
+
+      final Sale pushed = (await DatabaseHelper.instance.getUnsyncedSales())
+          .singleWhere((sale) => sale.id == saleId);
+      expect(pushed.discount, Money.fromMajor(10));
+      expect(pushed.paymentVerified, isFalse);
+      expect(pushed.items.single.discount, Money.fromMajor(10));
+      expect(pushed.items.single.listUnitPrice, Money.fromMajor(120));
+    });
+
     test('a cash sale and an M-Pesa sale are both pushed', () async {
       // The whole point: CASH SALES were the ones that never left the phone.
       await seedSale(total: 100, paymentMethod: 'cash');

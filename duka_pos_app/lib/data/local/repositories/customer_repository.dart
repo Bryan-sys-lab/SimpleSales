@@ -55,6 +55,7 @@ class CustomerRepository {
         staff_name TEXT NOT NULL,
         approved_by INTEGER,
         note TEXT,
+        due_date TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (customer_id) REFERENCES customers (id)
       )
@@ -942,6 +943,7 @@ class CustomerRepository {
     required String creditLimitMode,
     int? creditApprovedBy,
     int? saleId,
+    String? dueDate,
     String? reference,
     int? staffId,
     String? staffName,
@@ -959,8 +961,8 @@ class CustomerRepository {
     if (rows.isEmpty) throw StateError('Customer not found or inactive');
     final customer = rows.first;
     final balanceBefore = (customer['balance_minor'] as num?)?.toInt() ?? 0;
-    final limit = (customer['credit_limit_minor'] as num?)?.toInt() ??
-        defaultLimitMinor;
+    final limit =
+        (customer['credit_limit_minor'] as num?)?.toInt() ?? defaultLimitMinor;
     if (balanceBefore + amount.minorUnits > limit &&
         creditLimitMode != 'warn' &&
         creditApprovedBy == null) {
@@ -978,6 +980,7 @@ class CustomerRepository {
       'staff_id': staffId,
       'staff_name': staffName ?? 'Owner',
       'approved_by': creditApprovedBy,
+      'due_date': dueDate,
       'created_at': now,
     });
     await txn.rawUpdate(
@@ -992,6 +995,7 @@ class CustomerRepository {
     required int customerId,
     required Money amount,
     int? saleId,
+    String? dueDate,
     String? reference,
     int? staffId,
     String? staffName,
@@ -1010,6 +1014,7 @@ class CustomerRepository {
           creditLimitMode: creditLimitMode,
           creditApprovedBy: creditApprovedBy,
           saleId: saleId,
+          dueDate: dueDate,
           reference: reference,
           staffId: staffId,
           staffName: staffName,

@@ -1594,6 +1594,7 @@ class _SellScreenState extends State<SellScreen>
     var firstSplitMethod = 'cash';
     var splitMethod = 'card';
     Customer? onAccountCustomer;
+    DateTime? onAccountDueDate;
     if (_heldCustomerId != null) {
       onAccountCustomer = await dialogDb.getCustomerById(_heldCustomerId!);
     }
@@ -1685,6 +1686,38 @@ class _SellScreenState extends State<SellScreen>
                         await _pickCustomerForCredit(context);
                     if (picked == null) return;
                     setDialogState(() => onAccountCustomer = picked);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_outlined),
+                  title: Text(l10n.creditDueDateLabel),
+                  subtitle: Text(
+                    onAccountDueDate == null
+                        ? l10n.creditDueDateNotRecorded
+                        : MaterialLocalizations.of(context)
+                            .formatMediumDate(onAccountDueDate!),
+                  ),
+                  trailing: onAccountDueDate == null
+                      ? const Icon(Icons.chevron_right)
+                      : IconButton(
+                          tooltip: l10n.creditDueDateClear,
+                          onPressed: () =>
+                              setDialogState(() => onAccountDueDate = null),
+                          icon: const Icon(Icons.close),
+                        ),
+                  onTap: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: dialogContext,
+                      initialDate:
+                          onAccountDueDate ?? now.add(const Duration(days: 30)),
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null) {
+                      setDialogState(() => onAccountDueDate = picked);
+                    }
                   },
                 ),
               ] else if (method == 'split') ...<Widget>[
@@ -1810,6 +1843,9 @@ class _SellScreenState extends State<SellScreen>
                       'method': 'credit',
                       'customer_id': onAccountCustomer!.id,
                       'customer': onAccountCustomer,
+                      'credit_due_date': onAccountDueDate == null
+                          ? null
+                          : creditDueDateValue(onAccountDueDate!),
                     });
                     return;
                   }
@@ -1896,6 +1932,7 @@ class _SellScreenState extends State<SellScreen>
         amountTendered: _total,
         customerId: result['customer_id'] as int?,
         customerDraft: result['customer'] as Customer?,
+        creditDueDate: result['credit_due_date'] as String?,
       );
       return;
     }
@@ -1930,6 +1967,7 @@ class _SellScreenState extends State<SellScreen>
     String? paymentReference,
     int? customerId,
     Customer? customerDraft,
+    String? creditDueDate,
     List<SaleTender>? tenders,
   }) async {
     if (_cart.isEmpty || _processingPayment) return;
@@ -2031,6 +2069,7 @@ class _SellScreenState extends State<SellScreen>
         etimsPending: etimsEnabled,
         customerId: customerId,
         customerDraft: customerDraft,
+        creditDueDate: creditDueDate,
         creditApprovedBy: creditApprovedBy,
         discountApprovedBy: _discountApprovedBy,
         orderDiscountReasonId: _orderDiscountReasonId,

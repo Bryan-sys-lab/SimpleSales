@@ -3304,6 +3304,116 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsBusinessProfileMoneyFirst => 'Money-first records';
 
   @override
+  String get settingsInstitutionDataSharing => 'Institution data sharing';
+
+  @override
+  String get merchantDataSharingTitle => 'Business evidence sharing';
+
+  @override
+  String get merchantDataSharingDescription =>
+      'Choose a contracted lender or insurer, the exact data scopes, a reporting period, and an expiry. You can revoke access at any time.';
+
+  @override
+  String get merchantDataSharingPurpose => 'Purpose';
+
+  @override
+  String get merchantDataSharingLending => 'Lending assessment';
+
+  @override
+  String get merchantDataSharingInsurance => 'Insurance assessment';
+
+  @override
+  String get merchantDataSharingInstitution => 'Approved institution';
+
+  @override
+  String get merchantDataSharingNoInstitutions =>
+      'No contracted institution is currently approved for this purpose.';
+
+  @override
+  String get merchantDataSharingDisabled =>
+      'Live institution access is disabled by the service. No new sharing grant can be created right now.';
+
+  @override
+  String get merchantDataSharingScopeHeading =>
+      'Choose what this institution may read';
+
+  @override
+  String get merchantDataSharingScopeBusinessProfile =>
+      'Business classification';
+
+  @override
+  String get merchantDataSharingScopeFinancialActivity =>
+      'Financial activity totals';
+
+  @override
+  String get merchantDataSharingScopeFinancingHistory => 'Recorded loan flows';
+
+  @override
+  String get merchantDataSharingScopeLiabilities =>
+      'Credit and supplier-ledger activity';
+
+  @override
+  String get merchantDataSharingScopeOperational =>
+      'Operational and inventory activity';
+
+  @override
+  String get merchantDataSharingPeriodStart => 'Period starts';
+
+  @override
+  String get merchantDataSharingPeriodEnd => 'Period ends (inclusive)';
+
+  @override
+  String get merchantDataSharingExpiry => 'Access expires';
+
+  @override
+  String get merchantDataSharingAgree =>
+      'I authorize this institution to read only the selected evidence for the stated purpose and period. I understand this is not a credit score or an approval decision.';
+
+  @override
+  String get merchantDataSharingRevokeConfirm =>
+      'Revoking stops this institution from reading this pack through SimpleSales. Copies already downloaded by the institution may not be recoverable.';
+
+  @override
+  String get merchantDataSharingRequiredFields =>
+      'Choose an institution, at least one data scope, and confirm the sharing notice.';
+
+  @override
+  String get merchantDataSharingGrant => 'Create sharing grant';
+
+  @override
+  String get merchantDataSharingActiveGrants => 'Institution grants';
+
+  @override
+  String get merchantDataSharingEmpty =>
+      'No institution data-sharing grants yet.';
+
+  @override
+  String get merchantDataSharingRevoke => 'Revoke access';
+
+  @override
+  String get merchantDataSharingRevoked => 'Access revoked.';
+
+  @override
+  String merchantDataSharingCreated(Object institution) {
+    return 'Evidence pack created for $institution.';
+  }
+
+  @override
+  String get merchantDataSharingHash => 'Evidence pack hash';
+
+  @override
+  String merchantDataSharingLoadError(Object error) {
+    return 'Could not load institution sharing details: $error';
+  }
+
+  @override
+  String get merchantDataSharingNoticeLabel => 'Consent notice (English)';
+
+  @override
+  String get merchantDataSharingPeriodHelp =>
+      'Only records already synced to SimpleSales are included. Historical or offline gaps may exist; no customer, staff, supplier, receipt, phone, or free-text details are shared.';
+
+  @override
   String get activityProfileChanged => 'Business profile changed';
 
   @override
@@ -4194,6 +4304,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String get creditAgingOver => '60+ days';
 
   @override
+  String get creditDueDateLabel => 'Contractual due date (optional)';
+
+  @override
+  String get creditDueDateNotRecorded => 'Not recorded';
+
+  @override
+  String get creditDueDateClear => 'Clear due date';
+
+  @override
+  String creditDueDateEntry(String date) {
+    return 'Due $date';
+  }
+
+  @override
+  String get creditDueAgingTitle => 'Age by contractual due date';
+
+  @override
+  String get creditDueCurrent => 'Not past due';
+
+  @override
+  String get creditDueUpTo7 => '1–7 days overdue';
+
+  @override
+  String get creditDueUpTo30 => '8–30 days overdue';
+
+  @override
+  String get creditDueOver30 => '31+ days overdue';
+
+  @override
+  String get creditDueUnknown => 'No due date';
+
+  @override
   String get customersFilterOwes => 'Owes money';
 
   @override
@@ -4385,6 +4527,86 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get receiveNoSupplier => 'No supplier';
+
+  @override
+  String get receivePaymentSourceLabel => 'How the delivery is funded';
+
+  @override
+  String get receivePaidNow => 'Paid now';
+
+  @override
+  String get receiveSupplierCredit => 'Owe the supplier';
+
+  @override
+  String get receiveOtherFunding => 'Paid from another source';
+
+  @override
+  String get supplierDueDateLabel => 'Supplier invoice due date';
+
+  @override
+  String get supplierDueDateNotRecorded => 'Not recorded';
+
+  @override
+  String get supplierDueDateClear => 'Clear supplier due date';
+
+  @override
+  String get supplierCreditRequiresSupplier =>
+      'Choose a supplier before recording this delivery on credit.';
+
+  @override
+  String supplierOutstanding(Object amount) {
+    return 'Outstanding: $amount';
+  }
+
+  @override
+  String supplierInvoiceDueDate(Object date) {
+    return 'Due date: $date';
+  }
+
+  @override
+  String get supplierInvoiceDueDateUnknown => 'Due date not recorded';
+
+  @override
+  String get supplierPayAction => 'Record payment';
+
+  @override
+  String get supplierPaymentTitle => 'Pay supplier';
+
+  @override
+  String get supplierPaymentAmount => 'Payment amount (KSh)';
+
+  @override
+  String get supplierPaymentMethod => 'Payment method';
+
+  @override
+  String get supplierPaymentCash => 'Cash';
+
+  @override
+  String get supplierPaymentMpesa => 'M-Pesa';
+
+  @override
+  String get supplierPaymentBankTransfer => 'Bank transfer';
+
+  @override
+  String get supplierPaymentReference => 'Reference (optional)';
+
+  @override
+  String get supplierPaymentSave => 'Save payment';
+
+  @override
+  String get supplierPaymentSaved => 'Supplier payment recorded.';
+
+  @override
+  String get supplierPaymentFailure =>
+      'The supplier payment could not be recorded.';
+
+  @override
+  String get supplierPayablesFromOtherDevices =>
+      'Supplier payables from other devices';
+
+  @override
+  String get supplierPayableSyncedFromAnotherDevice =>
+      'Synced from another device. Record payments on the originating till.';
 
   @override
   String get receiveSupplierRefLabel => 'Invoice or delivery note number';

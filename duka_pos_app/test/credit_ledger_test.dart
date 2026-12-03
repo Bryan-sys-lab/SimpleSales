@@ -104,32 +104,114 @@ void main() {
     final customerRow = <String, dynamic>{
       'localUuid': 'remote-customer-1',
       'name': 'Remote Customer',
-      'balanceMinor': 1250,
+      'balanceMinor': 99999,
       'active': true,
       'createdAt': '2026-10-24T00:00:00.000Z',
     };
-    final entryRow = <String, dynamic>{
+    final chargeRow = <String, dynamic>{
       'localUuid': 'remote-credit-1',
       'customerUuid': 'remote-customer-1',
       'entryType': 'charge',
       'amountMinor': 1250,
       'staffName': 'Amina',
+      'dueDate': '2026-11-25',
       'createdAt': '2026-10-24T00:00:00.000Z',
+    };
+    final paymentRow = <String, dynamic>{
+      'localUuid': 'remote-payment-1',
+      'customerUuid': 'remote-customer-1',
+      'entryType': 'payment',
+      'amountMinor': -1000,
+      'paymentMethod': 'cash',
+      'staffName': 'Amina',
+      'createdAt': '2026-10-25T00:00:00.000Z',
+    };
+    final allocationRow = <String, dynamic>{
+      'paymentLocalUuid': 'remote-payment-1',
+      'chargeLocalUuid': 'remote-credit-1',
+      'amountMinor': 1000,
     };
     await db.mergeRemoteCreditSnapshot(
       customers: <Map<String, dynamic>>[customerRow],
-      entries: <Map<String, dynamic>>[entryRow],
+      entries: <Map<String, dynamic>>[chargeRow, paymentRow],
+      allocations: <Map<String, dynamic>>[allocationRow],
     );
     await db.mergeRemoteCreditSnapshot(
       customers: <Map<String, dynamic>>[
         <String, dynamic>{...customerRow, 'name': 'Remote Customer Updated'},
       ],
-      entries: <Map<String, dynamic>>[entryRow],
+      entries: <Map<String, dynamic>>[chargeRow, paymentRow],
+      allocations: <Map<String, dynamic>>[allocationRow],
     );
     final customer = (await db.getCustomers()).single;
     expect(customer.name, 'Remote Customer Updated');
-    expect(customer.balanceMinor, 1250);
-    expect(await db.getCreditEntries(customer.id!), hasLength(1));
+    expect(customer.balanceMinor, 250);
+    expect(await db.getCreditEntries(customer.id!), hasLength(2));
+    expect(
+      (await db.getCreditEntries(customer.id!))
+          .singleWhere((entry) => entry.entryType == CreditEntryType.charge)
+          .dueDate,
+      '2026-11-25',
+    );
+    expect(
+      (await db.getCreditAllocations(customer.id!)).single.amountMinor,
+      1000,
+    );
+  });
+
+  test('remote credit allocations cannot be replaced', () async {
+    final db = DatabaseHelper.instance;
+    final customer = <String, dynamic>{
+      'localUuid': 'allocation-customer',
+      'name': 'Allocation Customer',
+      'active': true,
+      'createdAt': '2026-10-24T00:00:00.000Z',
+    };
+    final entries = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'localUuid': 'allocation-charge',
+        'customerUuid': 'allocation-customer',
+        'entryType': 'charge',
+        'amountMinor': 1000,
+        'staffName': 'Amina',
+        'createdAt': '2026-10-24T00:00:00.000Z',
+      },
+      <String, dynamic>{
+        'localUuid': 'allocation-payment',
+        'customerUuid': 'allocation-customer',
+        'entryType': 'payment',
+        'amountMinor': -500,
+        'paymentMethod': 'cash',
+        'staffName': 'Amina',
+        'createdAt': '2026-10-25T00:00:00.000Z',
+      },
+    ];
+    await db.mergeRemoteCreditSnapshot(
+      customers: <Map<String, dynamic>>[customer],
+      entries: entries,
+      allocations: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'paymentLocalUuid': 'allocation-payment',
+          'chargeLocalUuid': 'allocation-charge',
+          'amountMinor': 400,
+        },
+      ],
+    );
+
+    await expectLater(
+      db.mergeRemoteCreditSnapshot(
+        customers: <Map<String, dynamic>>[customer],
+        entries: entries,
+        allocations: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'paymentLocalUuid': 'allocation-payment',
+            'chargeLocalUuid': 'allocation-charge',
+            'amountMinor': 450,
+          },
+        ],
+      ),
+      throwsStateError,
+    );
   });
 
   /// The customer row, fresh.
@@ -171,6 +253,35 @@ void main() {
       expect(after.stockQty, 99);
       // and the balance says who owes.
       expect((await fetch(mary)).balanceMinor, 10000);
+    });
+
+    test('a credit sale keeps its merchant-entered due date', () async {
+      final int productId = await seedProduct();
+      final Customer customer = await seedCustomer(limit: 10000);
+
+      await DatabaseHelper.instance.recordSale(
+        staffName: 'Amina',
+        items: [
+          SaleItem(
+            saleId: 0,
+            productId: productId,
+            productName: 'Soda 350ml',
+            qty: 1,
+            unitPrice: Money.fromMinor(10000),
+            unitCost: Money.fromMinor(6000),
+            portion: 'full',
+            portionMl: 350,
+          ),
+        ],
+        paymentMethod: 'credit',
+        customerId: customer.id,
+        creditDueDate: '2026-02-15',
+        staffId: 7,
+      );
+
+      final entries =
+          await DatabaseHelper.instance.getCreditEntries(customer.id!);
+      expect(entries.single.dueDate, '2026-02-15');
     });
 
     test('at the limit is taken; past it is refused; approval opens it',
@@ -890,6 +1001,40 @@ void main() {
       expect(aging[DebtAgeBucket.upTo7Days]!.customers, 1);
       expect(aging[DebtAgeBucket.upTo7Days]!.amountMinor, 2000);
       expect(aging[DebtAgeBucket.over60Days]!.customers, 0);
+    });
+
+    test('contractual due-date ageing keeps undated debt unknown', () async {
+      final datedCustomer = await seedCustomer(name: 'Due date', limit: 50000);
+      final currentCustomer = await seedCustomer(name: 'Current', limit: 50000);
+      final unknownCustomer = await seedCustomer(name: 'Unknown', limit: 50000);
+
+      await DatabaseHelper.instance.recordCreditCharge(
+        customerId: datedCustomer.id!,
+        amount: Money.fromMinor(1000),
+        dueDate: '2026-01-08',
+      );
+      await DatabaseHelper.instance.recordCreditCharge(
+        customerId: currentCustomer.id!,
+        amount: Money.fromMinor(500),
+        dueDate: '2026-01-18',
+      );
+      await DatabaseHelper.instance.recordCreditCharge(
+        customerId: unknownCustomer.id!,
+        amount: Money.fromMinor(200),
+      );
+
+      final aging = await DatabaseHelper.instance.creditDueAging(
+        now: DateTime.utc(2026, 1, 16, 12),
+      );
+      expect(
+        aging.buckets[CreditDueBucket.overdueUpTo30Days]!.amountMinor,
+        1000,
+      );
+      expect(aging.buckets[CreditDueBucket.current]!.amountMinor, 500);
+      expect(aging.unknownDueDateMinor, 200);
+      expect(aging.unknownDueDateCustomers, 1);
+      expect(aging.overdueDueDateMinor, 1000);
+      expect(aging.overdueDueDateCustomers, 1);
     });
   });
 }

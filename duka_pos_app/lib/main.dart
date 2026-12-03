@@ -8,6 +8,7 @@ import 'package:provider/single_child_widget.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'app_brand.dart';
+import 'data/local/synchronization/outbox_repository.dart';
 import 'l10n/app_localizations_config.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'models/crash_log.dart';
@@ -40,6 +41,8 @@ const String sentryDsn = String.fromEnvironment(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  OutboxRepository.instance.workspaceUuidResolver =
+      WorkspaceService.activeTenantId;
 
   final appearance = AppearanceController();
 

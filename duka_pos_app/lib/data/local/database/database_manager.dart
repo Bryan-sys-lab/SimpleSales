@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher_pkg;
@@ -177,10 +177,15 @@ class DatabaseManager {
     // default. New workspaces record their ID on first open.
     await _verifyWorkspaceIdentity(db, workspaceId, isLegacy);
 
-    // Enable foreign-key enforcement if configured. Off by default until
-    // historical migrations are verified compatible with enforced constraints.
+    // Enable constraints only after existing references pass a full check.
     if (DatabaseConfig.foreignKeysEnabled) {
-      await DatabaseHelper.enableForeignKeys(db);
+      final enabled = await DatabaseIntegrity.enableForeignKeysWhenClean(db);
+      if (!enabled) {
+        debugPrint(
+          'Foreign-key enforcement remains disabled because existing rows '
+          'contain violations.',
+        );
+      }
     }
 
     return DatabaseSession(
@@ -227,8 +232,7 @@ class DatabaseManager {
       final stored = existing.first['workspace_id'] as String?;
       if (stored != requestedWorkspaceId) {
         await db.close();
-        throw StateError(
-            'Database workspace identity mismatch: requested '
+        throw StateError('Database workspace identity mismatch: requested '
             '$requestedWorkspaceId, database contains $stored. '
             'The file may have been swapped.');
       }
@@ -247,13 +251,8 @@ class DatabaseManager {
   ///
   /// Delegates to [DatabaseHelper.upgradeSchema]. New schema
   /// changes (version 79+) should be added to the migration registry instead.
-  /// Runs integrity verification after the upgrade completes.
-  Future<void> _onUpgrade(
-      Database db, int oldVersion, int newVersion) async {
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     await DatabaseHelper.instance.upgradeSchema(db, oldVersion, newVersion);
-    if (DatabaseConfig.foreignKeysEnabled) {
-      await DatabaseIntegrity.verify(db);
-    }
   }
 
   /// Test-only: Reset all sessions for test isolation.

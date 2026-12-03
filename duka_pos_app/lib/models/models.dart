@@ -1044,9 +1044,11 @@ class Sale {
   /// than by luck.
   final Money total;
   final Money profit;
+  final Money discount;
   final String createdAt;
   final String paymentMethod;
   final String? paymentReference;
+  final bool paymentVerified;
   final Money amountTendered;
   final Money changeGiven;
   final List<SaleItem> items;
@@ -1058,9 +1060,11 @@ class Sale {
     this.buyerTin,
     required this.total,
     required this.profit,
+    this.discount = Money.zero,
     required this.createdAt,
     this.paymentMethod = 'cash',
     this.paymentReference,
+    this.paymentVerified = true,
     this.amountTendered = Money.zero,
     this.changeGiven = Money.zero,
     this.items = const [],
@@ -1073,8 +1077,10 @@ class Sale {
         'buyer_tin': buyerTin,
         'total': total.minorUnits,
         'profit': profit.minorUnits,
+        'order_discount_minor': discount.minorUnits,
         'payment_method': paymentMethod,
         'payment_reference': paymentReference,
+        'payment_verified': paymentVerified ? 1 : 0,
         'amount_tendered': amountTendered.minorUnits,
         'change_given': changeGiven.minorUnits,
         'created_at': createdAt,
@@ -1092,9 +1098,12 @@ class Sale {
       buyerTin: m['buyer_tin'] as String?,
       total: total,
       profit: Money.fromMinor((m['profit'] as num?)?.toInt() ?? 0),
+      discount:
+          Money.fromMinor((m['order_discount_minor'] as num?)?.toInt() ?? 0),
       createdAt: m['created_at'],
       paymentMethod: m['payment_method'] ?? 'cash',
       paymentReference: m['payment_reference'],
+      paymentVerified: ((m['payment_verified'] as num?)?.toInt() ?? 1) == 1,
       amountTendered: tendered == 0 ? total : Money.fromMinor(tendered),
       changeGiven: Money.fromMinor((m['change_given'] as num?)?.toInt() ?? 0),
     );
@@ -1923,6 +1932,8 @@ class StockReceipt {
   const StockReceipt({
     this.id,
     this.supplierId,
+    this.supplierUuid,
+    this.supplierName,
     this.supplierRef,
     this.supplierPin,
     this.etimsInvoiceRef,
@@ -1933,6 +1944,8 @@ class StockReceipt {
     required this.staffName,
     required this.totalCost,
     this.paidFrom = 'till_cash',
+    this.supplierDueDate,
+    this.supplierPayableUuid,
     this.status = 'posted',
     this.note,
     this.purchaseOrderId,
@@ -1944,6 +1957,8 @@ class StockReceipt {
 
   /// The supplier, when one was named.
   final int? supplierId;
+  final String? supplierUuid;
+  final String? supplierName;
 
   /// The supplier's own invoice or delivery note number.
   final String? supplierRef;
@@ -1963,6 +1978,8 @@ class StockReceipt {
   /// external source. Kept on the receipt so sync and reports do not infer
   /// cash movement from the total alone.
   final String paidFrom;
+  final String? supplierDueDate;
+  final String? supplierPayableUuid;
 
   /// 'draft', 'posted' or 'voided'.
   final String status;
@@ -1976,6 +1993,8 @@ class StockReceipt {
   factory StockReceipt.fromMap(Map<String, dynamic> m) => StockReceipt(
         id: m['id'] as int?,
         supplierId: (m['supplier_id'] as num?)?.toInt(),
+        supplierUuid: m['supplier_uuid'] as String?,
+        supplierName: m['supplier_name'] as String?,
         supplierRef: m['supplier_ref'] as String?,
         supplierPin: m['supplier_pin'] as String?,
         etimsInvoiceRef: m['etims_invoice_ref'] as String?,
@@ -1989,6 +2008,8 @@ class StockReceipt {
         staffName: m['staff_name'] as String,
         totalCost: Money.fromMinor((m['total_cost_minor'] as num).toInt()),
         paidFrom: (m['paid_from'] as String?) ?? 'till_cash',
+        supplierDueDate: m['supplier_due_date'] as String?,
+        supplierPayableUuid: m['supplier_payable_uuid'] as String?,
         status: (m['status'] as String?) ?? 'posted',
         note: m['note'] as String?,
         purchaseOrderId: (m['purchase_order_id'] as num?)?.toInt(),
@@ -2000,6 +2021,7 @@ class StockReceipt {
 class Supplier {
   const Supplier({
     this.id,
+    this.uuid = '',
     required this.name,
     this.phone,
     this.contactPerson,
@@ -2012,6 +2034,7 @@ class Supplier {
   });
 
   final int? id;
+  final String uuid;
   final String name;
   final String? phone;
   final String? contactPerson;
@@ -2024,6 +2047,7 @@ class Supplier {
 
   factory Supplier.fromMap(Map<String, dynamic> m) => Supplier(
         id: m['id'] as int?,
+        uuid: m['uuid'] as String? ?? '',
         name: m['name'] as String,
         phone: m['phone'] as String?,
         contactPerson: m['contact_person'] as String?,
