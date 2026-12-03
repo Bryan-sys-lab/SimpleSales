@@ -37,6 +37,7 @@ const NAV_ITEMS: import('./nav').NavItem[] = [
   { href: '/data-intelligence', label: 'Data Intelligence', icon: 'commercial-quality' },
   { href: '/commercial-ledger', label: 'Contribution ledger', icon: 'commercial-ledger' },
   { href: '/commercial-quality', label: 'Data quality', icon: 'commercial-quality' },
+  { href: '/data-sharing', label: 'Institution data sharing', icon: 'commercial-policy' },
   { href: '/support', label: 'Support', icon: 'support' },
   { href: '/audit', label: 'Audit log', icon: 'audit' },
   { href: '/announcements', label: 'Announcements', icon: 'support' },
@@ -48,7 +49,7 @@ const NAV_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: 'Operations', hrefs: ['/laybys', '/exchanges', '/operational-ledger', '/sessions', '/telemetry', '/sync-health', '/diagnostics'] },
   { label: 'People & access', hrefs: ['/admins', '/profile', '/security', '/tasks', '/billing', '/membership'] },
   { label: 'Finance & tax', hrefs: ['/financials', '/expenses', '/tax-rules', '/tax-compliance'] },
-  { label: 'Commercial insights', hrefs: ['/commercial-policy', '/data-intelligence', '/commercial-ledger', '/commercial-quality'] },
+  { label: 'Commercial insights', hrefs: ['/commercial-policy', '/data-intelligence', '/commercial-ledger', '/commercial-quality', '/data-sharing'] },
   { label: 'Support & governance', hrefs: ['/support', '/announcements', '/audit'] },
 ];
 
@@ -62,6 +63,7 @@ const NAV_SCOPE: Record<string, string> = {
   '/membership':'membership:read',
   '/commercial-policy':'commercial:read','/commercial-ledger':'commercial:read','/commercial-quality':'commercial:read',
   '/data-intelligence':'commercial:read',
+  '/data-sharing':'commercial:read',
   '/support':'support:read','/audit':'audit:read','/diagnostics':'diagnostics:read','/announcements':'configuration:read',
 };
 type AdminAccess = { email: string; role: string; department: string; permissions: string[]; canRecruit: boolean; canMintKeys: boolean; canAssignTasks: boolean };

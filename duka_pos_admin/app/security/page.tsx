@@ -6,7 +6,15 @@ import { DataTable } from '@/components/data-table';
 import { fetchJson } from '@/lib/api';
 import { useAdminLiveRefresh } from '@/components/websocket-provider';
 
-type AuthEvent = { id: string; tenantId: string | null; eventType: string; outcome: string; createdAt: string };
+type AuthEvent = {
+  id: string;
+  tenantId: string | null;
+  eventType: string;
+  outcome: string;
+  createdAt: string;
+  source: 'server' | 'client_reported';
+  reportedAt: string | null;
+};
 type DeviceAuthorization = {
   id: string;
   tenantId: string;
@@ -203,7 +211,7 @@ export default function SecurityPage() {
         <section className="card space-y-3 p-5" aria-labelledby="auth-events-heading">
           <div>
             <h2 id="auth-events-heading" className="text-sm font-semibold text-base-900">Authentication activity</h2>
-            <p className="text-xs text-base-500">Newest first; load older events on demand. Actor, device, network, and event metadata are withheld.</p>
+            <p className="text-xs text-base-500">Newest first; load older events on demand. Client-reported events are unverified device reports; their reported times are not server-verified. Actor, device, and network details are withheld.</p>
           </div>
           <DataTable caption="Authentication events across shops" columns={[
             { key: 'createdAt', label: 'Date', sortable: true },
@@ -213,7 +221,21 @@ export default function SecurityPage() {
           ]} data={authEvents} rowKey={(event) => event.id} renderCell={(event, key) => {
             if (key === 'createdAt') return <span>{new Date(event.createdAt).toLocaleString()}</span>;
             if (key === 'tenantId') return <span className="font-mono">{event.tenantId ?? '—'}</span>;
-            if (key === 'eventType') return <span>{event.eventType.replaceAll('_', ' ')}</span>;
+            if (key === 'eventType') return (
+              <span>
+                {event.source === 'client_reported' && (
+                  <span className="mr-2 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                    Client-reported
+                  </span>
+                )}
+                {event.eventType.replaceAll('_', ' ')}
+                {event.source === 'client_reported' && event.reportedAt && (
+                  <span className="mt-1 block text-xs text-base-500">
+                    Device-reported time: {new Date(event.reportedAt).toLocaleString()}
+                  </span>
+                )}
+              </span>
+            );
             if (key === 'outcome') return <span>{event.outcome}</span>;
             return null;
           }}

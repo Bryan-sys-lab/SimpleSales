@@ -1,11 +1,11 @@
 export type WsMessageHandler = (data: unknown) => void;
 export type WsStatusHandler = (connected: boolean) => void;
 
-function liveUrl(configured: string, ticket: string): string {
+function liveUrl(configured: string): string {
   const url = new URL(configured);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = '/api/admin/live';
-  url.search = new URLSearchParams({ ticket }).toString();
+  url.search = '';
   return url.toString();
 }
 
@@ -17,6 +17,7 @@ export class WebSocketClient {
   private reconnectAttempts = 0;
   private manuallyClosed = false;
   private connecting = false;
+  private authenticated = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
 
   connect(): void {
@@ -29,16 +30,24 @@ export class WebSocketClient {
         if (!ticketResponse.ok || !urlResponse.ok) throw new Error('Live session unavailable');
         const [data, address] = await Promise.all([ticketResponse.json(), urlResponse.json()]) as [{ ticket?: string }, { url?: string }];
         if (!data.ticket || !address.url || this.manuallyClosed) throw new Error('Live ticket unavailable');
-        this.ws = new WebSocket(liveUrl(address.url, data.ticket));
+        this.ws = new WebSocket(liveUrl(address.url));
         this.ws.onopen = () => {
-          this.reconnectAttempts = 0;
-          this.startPing();
-          this.notifyStatus(true);
+          this.ws?.send(JSON.stringify({ type: 'authenticate', ticket: data.ticket }));
         };
         this.ws.onmessage = event => {
-          try { const data = JSON.parse(event.data); this.handlers.forEach(handler => handler(data)); } catch { /* Ignore malformed optional signals. */ }
+          try {
+            const data = JSON.parse(event.data);
+            if (data?.type === 'connected' && !this.authenticated) {
+              this.authenticated = true;
+              this.reconnectAttempts = 0;
+              this.startPing();
+              this.notifyStatus(true);
+            }
+            this.handlers.forEach(handler => handler(data));
+          } catch { /* Ignore malformed optional signals. */ }
         };
         this.ws.onclose = () => {
+          this.authenticated = false;
           this.stopPing();
           this.ws = null;
           this.notifyStatus(false);
@@ -77,13 +86,15 @@ export class WebSocketClient {
   private notifyStatus(connected: boolean): void {
     this.statusHandlers.forEach((handler) => handler(connected));
   }
-  send(message: unknown): void { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message)); }
+  send(message: unknown): void {
+    if (this.authenticated && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
+  }
   disconnect(): void {
-    this.manuallyClosed = true; this.stopPing();
+    this.manuallyClosed = true; this.authenticated = false; this.stopPing();
     if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
     this.reconnectTimeout = null; this.ws?.close(); this.ws = null; this.notifyStatus(false);
   }
-  isConnected(): boolean { return this.ws?.readyState === WebSocket.OPEN; }
+  isConnected(): boolean { return this.authenticated; }
 }
 
 export const wsClient = new WebSocketClient();

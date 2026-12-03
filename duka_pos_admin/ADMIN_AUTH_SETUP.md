@@ -2,7 +2,7 @@
 
 ## Required environment
 
-Configure the **backend Worker** with a private `SYSTEM_ADMIN_TOKEN` secret and `AUTH_JWT_SECRET`. Set `SYSTEM_ADMIN_EMAIL=brian@nerva.co.ke` and `ADMIN_APP_ORIGIN=https://simpleranalytics.nerva.co.ke` as backend Worker variables. Configure the admin Worker with server-only `ADMIN_BACKEND_URL` pointing at the backend origin.
+Configure the **backend Worker** with a private `SYSTEM_ADMIN_TOKEN` secret and an `AUTH_JWT_SECRET` containing at least 32 cryptographically random bytes. If rotating the JWT secret, configure `AUTH_JWT_SECRET_PREVIOUS` with the previous strong key during the overlap period, then remove it after existing tokens have expired. Set `SYSTEM_ADMIN_EMAIL=brian@nerva.co.ke` and `ADMIN_APP_ORIGIN=https://simpleranalytics.nerva.co.ke` as backend Worker variables. Configure the admin Worker with server-only `ADMIN_BACKEND_URL` pointing at the backend origin.
 
 For production, generate a high-entropy token locally and place it in a temporary,
 access-restricted JSON file with the `SYSTEM_ADMIN_TOKEN` property. From the
@@ -35,4 +35,4 @@ identifies the account. This deploy token is not a Worker runtime secret and is
 separate from the backend CI token. Replace the placeholder secret value before
 rerunning the deployment workflow.
 
-The department admin session is an HttpOnly, Secure, SameSite cookie with a one-hour lifetime (or 30 days when explicitly remembered). Browser requests use the same-origin admin proxy; the proxy forwards the bearer token server-side. The system administrator continues to use the private `SYSTEM_ADMIN_TOKEN` only for break-glass access.
+The department admin session is an HttpOnly, Secure, SameSite cookie with a 15-minute lifetime (or seven days when explicitly remembered). Browser requests use the same-origin admin proxy; the proxy forwards the bearer token server-side. The system administrator continues to use the private `SYSTEM_ADMIN_TOKEN` only for break-glass access.

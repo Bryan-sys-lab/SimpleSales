@@ -199,11 +199,11 @@ export default function SalesPage() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="card p-4">
-            <p className="text-xs font-medium text-base-500">Total sales</p>
+            <p className="text-xs font-medium text-base-500">Net sales</p>
             <p className="text-lg font-semibold text-base-900">{fmt(summary.total)}</p>
           </div>
           <div className="card p-4">
-            <p className="text-xs font-medium text-base-500">Total profit</p>
+            <p className="text-xs font-medium text-base-500">Net profit</p>
             <p className="text-lg font-semibold text-base-900">{fmt(summary.profit)}</p>
           </div>
           <div className="card p-4">
@@ -211,7 +211,7 @@ export default function SalesPage() {
             <p className="text-lg font-semibold text-base-900">{summary.transactions}</p>
           </div>
           <div className="card p-4">
-            <p className="text-xs font-medium text-base-500">Avg. transaction</p>
+            <p className="text-xs font-medium text-base-500">Avg. net sale</p>
             <p className="text-lg font-semibold text-base-900">{summary.transactions ? fmt(summary.total / summary.transactions) : '--'}</p>
           </div>
         </div>
