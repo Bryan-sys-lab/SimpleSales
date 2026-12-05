@@ -3055,8 +3055,10 @@ class _SellScreenState extends State<SellScreen>
           autofocus: true,
           onKeyEvent: _onKeyEvent,
           child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Stack(
+              children: <Widget>[
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 // The screen's own name, on the canvas.
                 //
@@ -3187,92 +3189,90 @@ class _SellScreenState extends State<SellScreen>
                     ),
                   ),
                 Expanded(
-                  child: Stack(
-                    children: <Widget>[
-                      SellCataloguePane(
-                        controller: _searchController,
-                        focusNode: _searchFocus,
-                        query: _searchQuery,
-                        onQueryChanged: (String value) =>
-                            setState(() => _searchQuery = value),
-                        onClearQuery: () {
-                          _searchController.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                        onScan: _scanWithCamera,
-                        scanning: _scanInFlight,
-                        loading: _loading,
-                        items: <ProductTileData>[
-                          for (final Product p in filteredProducts)
-                            _tileDataFor(p),
-                        ],
-                        onProduct: _addToCart,
-                        error: _catalogueError,
-                        onRetry: _loadProducts,
-                      ),
-                      if (_cartOpen)
-                        Positioned.fill(
-                          child: Material(
-                            color: Theme.of(context).colorScheme.surface,
-                            child: Column(
-                              children: <Widget>[
-                                Row(
-                                  children: <Widget>[
-                                    IconButton(
-                                      icon: const Icon(Icons.close),
-                                      onPressed: () =>
-                                          setState(() => _cartOpen = false),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        l10n.sellCartItemCount(_cart.length),
-                                        style: AppTypography.of(context)
-                                            .titleMedium,
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () =>
-                                          setState(() => _cartOpen = false),
-                                      child: Text(AppLocalizations.of(context)
-                                          .addMoreProducts),
-                                    ),
-                                  ],
+                  child: SellCataloguePane(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    query: _searchQuery,
+                    onQueryChanged: (String value) =>
+                        setState(() => _searchQuery = value),
+                    onClearQuery: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                    onScan: _scanWithCamera,
+                    scanning: _scanInFlight,
+                    loading: _loading,
+                    items: <ProductTileData>[
+                      for (final Product p in filteredProducts)
+                        _tileDataFor(p),
+                    ],
+                    onProduct: _addToCart,
+                    error: _catalogueError,
+                    onRetry: _loadProducts,
+                  ),
+                ),
+              ],
+                ),
+                if (_cartOpen)
+                  Positioned.fill(
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: Column(
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              IconButton(
+                                icon: const Icon(Icons.close),
+                                onPressed: () =>
+                                    setState(() => _cartOpen = false),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  l10n.sellCartItemCount(_cart.length),
+                                  style: AppTypography.of(context)
+                                      .titleMedium,
                                 ),
-                                const Divider(height: 1),
-                                Expanded(
-                                  child: SellCartPane(
-                                    lines: _cartLines(l10n),
-                                    itemCountLabel:
-                                        l10n.sellCartItemCount(_cart.length),
-                                    totalLabel: formatMoney(_total),
-                                    emptyHint: l10n.sellCartEmptyHint,
-                                    offlineLabel: l10n.sellOfflinePaymentAction,
-                                    mpesaLabel: l10n.settingsMpesaMethod,
-                                    onOffline: _checkoutOffline,
-                                    onMpesa: _checkoutMpesa,
-                                    onHold: _holdCart,
-                                    onHeld: _showHeldCarts,
-                                    onDiscount: _applyOrderDiscount,
-                                    processing: _processingPayment,
-                                    statusMessage: _statusMessage,
-                                  ),
-                                ),
-                              ],
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    setState(() => _cartOpen = false),
+                                child: Text(AppLocalizations.of(context)
+                                    .addMoreProducts),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 1),
+                          Expanded(
+                            child: SellCartPane(
+                              lines: _cartLines(l10n),
+                              itemCountLabel:
+                                  l10n.sellCartItemCount(_cart.length),
+                              totalLabel: formatMoney(_total),
+                              emptyHint: l10n.sellCartEmptyHint,
+                              offlineLabel: l10n.sellOfflinePaymentAction,
+                              mpesaLabel: l10n.settingsMpesaMethod,
+                              onOffline: _checkoutOffline,
+                              onMpesa: _checkoutMpesa,
+                              onHold: _holdCart,
+                              onHeld: _showHeldCarts,
+                              onDiscount: _applyOrderDiscount,
+                              processing: _processingPayment,
+                              statusMessage: _statusMessage,
                             ),
                           ),
-                        ),
-                      Positioned(
-                        right: 16,
-                        bottom: 16,
-                        child: Badge(
-                          label: Text('${_cart.length}'),
-                          child: FloatingActionButton(
-                            onPressed: () => setState(() => _cartOpen = true),
-                            child: const Icon(Icons.shopping_cart),
-                          ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
+                  ),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: Badge(
+                    label: Text('${_cart.length}'),
+                    child: FloatingActionButton(
+                      onPressed: () => setState(() => _cartOpen = true),
+                      child: const Icon(Icons.shopping_cart),
+                    ),
                   ),
                 ),
               ],

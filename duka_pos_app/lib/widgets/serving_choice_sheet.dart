@@ -47,6 +47,7 @@ import '../models/models.dart';
 import '../ui/components/product_photo.dart';
 import '../theme/app_spacing.dart';
 import '../utils/money.dart';
+import '../utils/units.dart';
 
 /// How the till asked to sell something, and what was chosen.
 ///
@@ -264,7 +265,9 @@ class _PortionOption extends StatelessWidget {
     return ListTile(
       leading: const Icon(Icons.local_bar_outlined),
       title: Text(
-        l10n.sellPourOptionTitle(label, '${product.mlFor(portion)}'),
+        product.unit == ProductUnit.each || product.bottleMl <= 0
+            ? label
+            : l10n.sellPourOptionTitle(label, '${product.mlFor(portion)}'),
       ),
       trailing: Text(formatMoney(price)),
       enabled: canAdd,
