@@ -25,6 +25,7 @@
 // sold by the cup.
 
 import 'package:duka_pos/models/models.dart';
+import 'package:duka_pos/utils/units.dart';
 import 'package:duka_pos/widgets/serving_choice_sheet.dart';
 import 'package:duka_pos/utils/money.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,6 +39,7 @@ Product product({
   int? halfPriceMinor,
   int? quarterPriceMinor,
   double stock = 10,
+  ProductUnit unit = ProductUnit.millilitre,
 }) {
   return Product(
     id: 1,
@@ -48,6 +50,7 @@ Product product({
     stockQty: stock,
     reorderLevel: 5,
     bottleMl: 500,
+    unit: unit,
     halfPrice: halfPriceMinor == null ? null : Money.fromMinor(halfPriceMinor),
     quarterPrice:
         quarterPriceMinor == null ? null : Money.fromMinor(quarterPriceMinor),

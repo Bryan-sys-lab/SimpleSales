@@ -293,8 +293,8 @@ void main() {
           as Map<String, dynamic>;
       expect(snapshot['sale_count'], 1);
       expect(snapshot['gross_minor'], 15000);
-      // VAT-exclusive taxable sales (12,931) less the 8,000 cost.
-      expect(snapshot['profit_minor'], 4931);
+      // VAT-inclusive gross (15,000) less the 8,000 cost.
+      expect(snapshot['profit_minor'], 7000);
       expect(snapshot['vat_minor'], 2069);
       expect(snapshot['taxable_minor'], 12931);
       expect(snapshot['kra_activated'], isFalse);

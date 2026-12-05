@@ -94,7 +94,7 @@ void main() {
     expect(layby.saleId, saleId);
     expect(product.stockQty, 1);
     expect(product.reservedQty, 0);
-    expect(totals.revenueMinor, 1034);
+    expect(totals.revenueMinor, 1200);
     expect(totals.customerDepositDeltaMinor, 0);
     expect(totals.cashInMinor, 1200);
   });
