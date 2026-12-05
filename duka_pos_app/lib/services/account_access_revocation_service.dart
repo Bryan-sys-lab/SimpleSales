@@ -20,6 +20,8 @@ class AccountAccessRevocationService {
   static const _revokedTenantsKey = 'account_access_revoked_tenants_v1';
   static const _revokedAccountKey = 'account_access_revoked_v1';
   static const _revokedStaffKey = 'staff_access_revoked_profiles_v1';
+  static const _lastRevalidatedKey = 'account_access_last_revalidated_v1';
+  static const _offlineGrace = Duration(hours: 12);
 
   static final StreamController<AccountAccessRevocation> _events =
       StreamController<AccountAccessRevocation>.broadcast();
@@ -107,27 +109,57 @@ class AccountAccessRevocationService {
       final tenantRevoked = tenantId != null &&
           (_revokedTenantIdsInMemory.contains(tenantId) ||
               revokedTenants.contains(tenantId));
-      if (!accountRevoked && !tenantRevoked) return true;
-      if (tenantId == null || tenantId.isEmpty) return false;
+      if (accountRevoked || tenantRevoked) {
+        if (tenantId == null || tenantId.isEmpty) return false;
 
-      final account = await IdentityService.me(tenantId: tenantId);
-      final activeTenants = account?['tenants'];
-      final isActive = activeTenants is List &&
-          activeTenants.any(
-            (tenant) => tenant is Map && tenant['id'] == tenantId,
-          );
-      if (!isActive) return false;
+        final account = await IdentityService.me(tenantId: tenantId);
+        final activeTenants = account?['tenants'];
+        final isActive = activeTenants is List &&
+            activeTenants.any(
+              (tenant) => tenant is Map && tenant['id'] == tenantId,
+            );
+        if (!isActive) return false;
 
-      revokedTenants.remove(tenantId);
-      await prefs.setStringList(_revokedTenantsKey, revokedTenants);
-      await prefs.remove(_revokedAccountKey);
-      _revokedTenantIdsInMemory.remove(tenantId);
-      _accountRevokedInMemory = false;
+        revokedTenants.remove(tenantId);
+        await prefs.setStringList(_revokedTenantsKey, revokedTenants);
+        await prefs.remove(_revokedAccountKey);
+        _revokedTenantIdsInMemory.remove(tenantId);
+        _accountRevokedInMemory = false;
+        await prefs.setString(
+            _lastRevalidatedKey, DateTime.now().toIso8601String());
+        return true;
+      }
+
+      final now = DateTime.now();
+      final lastRaw = prefs.getString(_lastRevalidatedKey);
+      final last = lastRaw == null ? null : DateTime.tryParse(lastRaw);
+      final needsRevalidation =
+          last == null || now.difference(last) > _offlineGrace;
+      if (needsRevalidation && await IdentityService.isOnline()) {
+        final account = await IdentityService.me(tenantId: tenantId);
+        if (tenantId != null && tenantId.isNotEmpty) {
+          final activeTenants = account?['tenants'];
+          final isActive = account != null &&
+              activeTenants is List &&
+              activeTenants.any(
+                (tenant) => tenant is Map && tenant['id'] == tenantId,
+              );
+          if (!isActive) {
+            await recordRevocation(tenantId: tenantId);
+            return false;
+          }
+        } else if (account == null) {
+          await recordRevocation(tenantId: null);
+          return false;
+        }
+        await prefs.setString(_lastRevalidatedKey, now.toIso8601String());
+      }
       return true;
     } catch (error, stackTrace) {
       debugPrint(
-          'Could not revalidate revoked account access: $error\n$stackTrace');
-      return false;
+          'Could not revalidate account access: $error\n$stackTrace');
+      // Offline-first: keep cached access when the backend cannot be reached.
+      return true;
     }
   }
 
