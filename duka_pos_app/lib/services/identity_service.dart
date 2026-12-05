@@ -121,7 +121,10 @@ class IdentityService {
 
   static Future<bool> isOnline() async {
     try {
-      final resp = await _client.get(Uri.parse('$backendUrl/health')).timeout(
+      final base = backendUrl.endsWith('/api')
+          ? backendUrl.substring(0, backendUrl.length - 4)
+          : backendUrl;
+      final resp = await _client.get(Uri.parse('$base/health')).timeout(
           _responseTimeout,
           onTimeout: () => throw TimeoutException('health check timed out'));
       return resp.statusCode == 200;
