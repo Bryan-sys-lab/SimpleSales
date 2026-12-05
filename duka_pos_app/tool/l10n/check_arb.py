@@ -23,7 +23,14 @@ def messages(path):
 
 
 def placeholders(value):
-    return set(PLACEHOLDER.findall(value))
+    # ICU plural/select branch delimiters (e.g. "=1{...}") are not
+    # placeholders themselves, so do not count their leading word.
+    stripped = re.sub(
+        r"(?<![A-Za-z0-9_])(=0|=1|zero|one|two|few|many|other)\s*\{",
+        lambda match: match.group(1) + "\x00",
+        value,
+    )
+    return set(PLACEHOLDER.findall(stripped))
 
 
 def main():
