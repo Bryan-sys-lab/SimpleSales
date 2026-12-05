@@ -5,6 +5,7 @@ import app from "./index.js";
 import { verifyAccessToken } from "./lib/jwt.js";
 import { setCloudflareEmailBinding } from "./lib/email_sender.js";
 import { setD1DatabaseBinding } from "./lib/prisma.js";
+import { setAppReleaseBucketBinding } from "./lib/r2_release_bucket.js";
 import type { BackupStorage, ProfileImageStorage } from "./lib/r2.js";
 import { withAdminLivePublisher } from "./services/admin_live_broker.js";
 import { hasActiveTenantMembership } from "./services/live_auth.js";
@@ -35,6 +36,7 @@ function makeSocket(remoteAddress = "127.0.0.1"): Duplex {
 export default {
   async fetch(request: Request, env: any, _ctx: any): Promise<Response> {
     setD1DatabaseBinding(env?.DB);
+    setAppReleaseBucketBinding(env?.APP_RELEASE_BUCKET);
     setCloudflareEmailBinding(
       env?.EMAIL && typeof env.EMAIL.send === "function" ? env.EMAIL : null,
     );
@@ -265,6 +267,7 @@ export default {
   },
   async scheduled(event: any, env: any, _ctx: any) {
     setD1DatabaseBinding(env?.DB);
+    setAppReleaseBucketBinding(env?.APP_RELEASE_BUCKET);
     setCloudflareEmailBinding(
       env?.EMAIL && typeof env.EMAIL.send === "function" ? env.EMAIL : null,
     );

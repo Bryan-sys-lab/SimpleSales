@@ -13,6 +13,7 @@
  *   /webhooks/payhero-callback — PayHero webhook (no auth)
  *   /health, /ready     — liveness / readiness probes
  */
+import { getAppReleaseBucketBinding } from './lib/r2_release_bucket.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -193,17 +194,46 @@ async function publishedAppRelease(): Promise<PublishedAppRelease> {
     return appReleaseCache.value;
   }
 
-  const repository = process.env.APP_RELEASE_REPOSITORY ?? 'Bryan-sys-lab/SimpleSales';
-  const manifestUrl = process.env.APP_RELEASE_MANIFEST_URL ?? 'https://pub-304b56b967d4462f8ca28cdb5a6fc43a.r2.dev/current.json';
+const repository = process.env.APP_RELEASE_REPOSITORY ?? 'Bryan-sys-lab/SimpleSales';
+  const publicBase = process.env.APP_RELEASE_R2_PUBLIC_URL ?? 'https://pub-96b38387730f462fa2e2470f947a13f8.r2.dev';
   try {
+    // Prefer the connected R2 release bucket, which is updated on every
+    // release, so the handset always sees the latest published build.
+    const bucket = getAppReleaseBucketBinding();
+    if (bucket) {
+      const listed = await bucket.list({ limit: 1000 });
+      let best: { key: string; build: number } | null = null;
+      for (const obj of listed.objects) {
+        const match = /(\d+)\.apk$/i.exec(obj.key) || /_(\d+)\.apk$/i.exec(obj.key);
+        const build = match ? Number(match[1]) : NaN;
+        if (Number.isInteger(build) && build > 0 && (!best || build > best.build)) {
+          best = { key: obj.key, build };
+        }
+      }
+      if (best) {
+        const downloadUrl = `${publicBase}/${best.key}`;
+        const resolved: PublishedAppRelease = {
+          versionName: process.env.APP_VERSION_NAME ?? '2.0.0',
+          versionCode: best.build,
+          downloadUrl,
+          notes: 'Latest SimpleSales release from R2.',
+        };
+        appReleaseCache = { expiresAt: Date.now() + 60_000, value: resolved };
+        return resolved;
+      }
+    }
+  } catch {
+    // Fall through to GitHub / manifest.
+  }
     // Prefer the R2-backed manifest served by the website, so a build uploaded
     // to storage becomes the update the handset sees without a GitHub release.
+    const manifestUrl = process.env.APP_RELEASE_MANIFEST_URL ?? 'https://pub-304b56b967d4462f8ca28cdb5a6fc43a.r2.dev/current.json';
     try {
       const manifestResponse = await fetch(manifestUrl, {
         headers: { accept: 'application/json', 'user-agent': 'SimpleSales-backend-update-channel' },
         signal: AbortSignal.timeout(5000),
       });
-      if (manifestResponse.ok) {
+      if (manifestResponse.ok && process.env.APP_RELEASE_USE_R2 === 'true') {
         const manifest = (await manifestResponse.json()) as {
           build?: unknown;
           version?: unknown;
@@ -241,6 +271,7 @@ async function publishedAppRelease(): Promise<PublishedAppRelease> {
       // Fall through to GitHub.
     }
 
+    try {
     const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
       headers: {
         accept: 'application/vnd.github+json',

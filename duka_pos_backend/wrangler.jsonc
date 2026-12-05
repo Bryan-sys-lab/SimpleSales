@@ -35,6 +35,10 @@
     {
       "binding": "PROFILE_IMAGE_BUCKET",
       "bucket_name": "duka-pos-profile-photos"
+    },
+    {
+      "binding": "APP_RELEASE_BUCKET",
+      "bucket_name": "simplesales-app-releases"
     }
   ],
   "env": {
@@ -54,10 +58,14 @@
           "binding": "BACKUP_BUCKET",
           "bucket_name": "duka-pos-backups-staging"
         },
-        {
-          "binding": "PROFILE_IMAGE_BUCKET",
-          "bucket_name": "duka-pos-profile-photos-staging"
-        }
+          {
+            "binding": "PROFILE_IMAGE_BUCKET",
+            "bucket_name": "duka-pos-profile-photos-staging"
+          },
+          {
+            "binding": "APP_RELEASE_BUCKET",
+            "bucket_name": "simplesales-app-releases-staging"
+          }
       ],
       "durable_objects": {
         "bindings": [
