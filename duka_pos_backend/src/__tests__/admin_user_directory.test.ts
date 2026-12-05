@@ -196,7 +196,7 @@ describe('admin user directories', () => {
         name: 'Owner Name',
         email: 'owner@example.test',
         photoUrl: 'https://images.example.test/owner.jpg',
-        user: { id: 'owner-1' },
+        userId: 'owner-1',
       }],
       _count: { profiles: 1, sales: 0 },
     }]);
@@ -213,7 +213,7 @@ describe('admin user directories', () => {
       select: expect.objectContaining({
         profiles: {
           where: { role: 'admin' },
-          select: { name: true, email: true, photoUrl: true, user: { select: { id: true } } },
+          select: { name: true, email: true, photoUrl: true, userId: true },
           orderBy: { createdAt: 'asc' },
         },
       }),
@@ -233,7 +233,7 @@ describe('admin user directories', () => {
         name: 'Original Owner',
         email: 'owner@example.test',
         photoUrl: null,
-        user: null,
+        userId: null,
       }],
       _count: { profiles: 0, sales: 0 },
     }]);

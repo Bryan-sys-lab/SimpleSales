@@ -2729,7 +2729,7 @@ router.get(
         deletedAt: true,
         profiles: {
           where: { role: 'admin' },
-          select: { name: true, email: true, photoUrl: true, user: { select: { id: true } } },
+          select: { name: true, email: true, photoUrl: true, userId: true },
           orderBy: { createdAt: 'asc' },
         },
         _count: {
@@ -2745,7 +2745,7 @@ router.get(
     const tenants = rows.slice(0, limit);
     const orphanedOwnerEmails = [...new Set(tenants.flatMap((tenant) =>
       tenant.profiles.flatMap((profile) =>
-        !profile.user?.id && profile.email ? [profile.email] : [],
+        !profile.userId && profile.email ? [profile.email] : [],
       ),
     ))];
     const verifiedOwners = orphanedOwnerEmails.length > 0
@@ -2772,11 +2772,11 @@ router.get(
     }]));
     const responseTenants = tenants.map(({ profiles, ...tenant }) => ({
       ...tenant,
-      ownerName: (profiles.find((profile) => profile.user?.id) ?? profiles[0])?.name ?? null,
-      ownerProfilePhotoUrl: (profiles.find((profile) => profile.user?.id) ?? profiles[0])?.photoUrl ?? null,
-      ownerAccountLinked: profiles.some((profile) => Boolean(profile.user?.id)),
+      ownerName: (profiles.find((profile) => profile.userId) ?? profiles[0])?.name ?? null,
+      ownerProfilePhotoUrl: (profiles.find((profile) => profile.userId) ?? profiles[0])?.photoUrl ?? null,
+      ownerAccountLinked: profiles.some((profile) => Boolean(profile.userId)),
       ownerAccountRestorable: profiles.some((profile) =>
-        Boolean(profile.user?.id || (profile.email && verifiedOwnerEmails.has(profile.email))),
+        Boolean(profile.userId || (profile.email && verifiedOwnerEmails.has(profile.email))),
       ),
       ...(includeActivity
         ? { activity30d: activityByTenant.get(tenant.id) ?? { salesCount: 0, lastSaleAt: null } }
