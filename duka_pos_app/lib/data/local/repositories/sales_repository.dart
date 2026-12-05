@@ -661,7 +661,7 @@ class SalesRepository {
         }
         final int remainingCost = poolRemainingCostById[poolId] ?? 0;
         final int proceeds =
-            item.total.minorUnits - lineVatMinorByItem[itemIndex];
+            item.total.minorUnits;
         final int recovery =
             proceeds < remainingCost ? proceeds : remainingCost;
         final int poolProfit = proceeds - recovery;
@@ -697,7 +697,7 @@ class SalesRepository {
         'order_discount_minor': subtotal.minorUnits - total.minorUnits,
         'order_discount_reason_id': orderDiscountReasonId,
         'discount_approved_by': discountApprovedBy,
-        'profit': saleTaxableMinor - saleCostMinor,
+        'profit': total.minorUnits - saleCostMinor,
         'payment_method': paymentMethod,
         'payment_reference': paymentReference,
         // Credit charges increase the receivable; they are not cash received.
@@ -907,7 +907,7 @@ class SalesRepository {
         sourceType: 'sale',
         sourceId: saleId,
         occurredAtUtc: eventAtUtc,
-        revenueMinor: saleTaxableMinor,
+        revenueMinor: total.minorUnits,
         cashInMinor: paymentMethod == 'credit' || paymentMethod == 'layby'
             ? 0
             : tenders == null

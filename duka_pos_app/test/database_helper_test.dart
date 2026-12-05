@@ -856,9 +856,9 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocationRows.single['amount_minor'], 200);
-      expect(allocationRows.single['proceeds_minor'], 431);
+      expect(allocationRows.single['proceeds_minor'], 500);
       expect(allocationRows.single['recovery_minor'], 400);
-      expect(allocationRows.single['profit_minor'], 31);
+      expect(allocationRows.single['profit_minor'], 100);
       final events = await db.getFinancialEvents();
       expect(
         events
@@ -872,10 +872,10 @@ void main() {
           isEmpty);
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 400);
-      expect(pool['profit_minor'], 31);
+      expect(pool['profit_minor'], 100);
     });
 
-    test('cost-pool profit excludes output VAT', () async {
+    test('cost-pool profit includes output VAT', () async {
       final productId = await db.upsertProduct(Product(
         name: 'VAT pooled stock',
         category: 'General',
@@ -915,10 +915,10 @@ void main() {
         where: 'sale_id = ?',
         whereArgs: <Object?>[saleId],
       );
-      expect(sale.profit, Money.fromMajor(50));
-      expect(allocationRows.single['proceeds_minor'], 10000);
-      expect(allocationRows.single['profit_minor'], 5000);
-      expect((await db.getCostPools()).single['profit_minor'], 5000);
+      expect(sale.profit, Money.fromMajor(66));
+      expect(allocationRows.single['proceeds_minor'], 11600);
+      expect(allocationRows.single['profit_minor'], 6600);
+      expect((await db.getCostPools()).single['profit_minor'], 6600);
     });
 
     test('linked cost pool backs sales when no unit count is recorded',
@@ -961,16 +961,16 @@ void main() {
         whereArgs: <Object?>[saleId],
       );
       expect(allocations.single['amount_minor'], 200);
-      expect(allocations.single['proceeds_minor'], 431);
+      expect(allocations.single['proceeds_minor'], 500);
       expect(allocations.single['recovery_minor'], 200);
-      expect(allocations.single['profit_minor'], 231);
+      expect(allocations.single['profit_minor'], 300);
       final saleEvent = (await db.getFinancialEvents()).singleWhere(
         (event) => event.eventType == 'sale' && event.sourceId == saleId,
       );
       expect(saleEvent.cogsMinor, 200);
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 200);
-      expect(pool['profit_minor'], 231);
+      expect(pool['profit_minor'], 300);
       expect((await db.getProductById(productId))!.stockQty, 0);
 
       final secondSaleId = await db.recordSale(
@@ -994,12 +994,12 @@ void main() {
       ))
           .single;
       expect(secondAllocation['amount_minor'], 200);
-      expect(secondAllocation['proceeds_minor'], 431);
+      expect(secondAllocation['proceeds_minor'], 500);
       expect(secondAllocation['recovery_minor'], 0);
-      expect(secondAllocation['profit_minor'], 431);
+      expect(secondAllocation['profit_minor'], 500);
       final finalPool = (await db.getCostPools()).single;
       expect(finalPool['recovered_minor'], 200);
-      expect(finalPool['profit_minor'], 662);
+      expect(finalPool['profit_minor'], 800);
     });
 
     test('pool-linked products bypass ordinary item stock counts', () async {
@@ -1082,17 +1082,17 @@ void main() {
         where: 'sale_id = ?',
         whereArgs: <Object?>[saleId],
       );
-      expect(allocations.single['amount_minor'], 517);
-      expect(allocations.single['proceeds_minor'], 517);
-      expect(allocations.single['recovery_minor'], 517);
+      expect(allocations.single['amount_minor'], 600);
+      expect(allocations.single['proceeds_minor'], 600);
+      expect(allocations.single['recovery_minor'], 600);
       expect(allocations.single['profit_minor'], 0);
       expect(allocations.single['quantity_microunits'], 0);
       final saleEvent = (await db.getFinancialEvents()).singleWhere(
         (event) => event.eventType == 'sale' && event.sourceId == saleId,
       );
-      expect(saleEvent.cogsMinor, 517);
+      expect(saleEvent.cogsMinor, 600);
       final pool = (await db.getCostPools()).single;
-      expect(pool['recovered_minor'], 517);
+      expect(pool['recovered_minor'], 600);
       expect(pool['remaining_quantity_microunits'], 1000000);
     });
 
@@ -1136,9 +1136,9 @@ void main() {
         whereArgs: <Object?>[saleId],
       ))
           .single;
-      expect(allocation['amount_minor'], 431);
-      expect(allocation['proceeds_minor'], 431);
-      expect(allocation['recovery_minor'], 431);
+      expect(allocation['amount_minor'], 500);
+      expect(allocation['proceeds_minor'], 500);
+      expect(allocation['recovery_minor'], 500);
       expect((await db.getCostPools()).single['remaining_quantity_microunits'],
           isNull);
     });
@@ -1181,19 +1181,19 @@ void main() {
 
       final pool = (await db.getCostPools()).single;
       expect(pool['recovered_minor'], 100);
-      expect(pool['profit_minor'], 762);
+      expect(pool['profit_minor'], 900);
       final allocationLines = await (await db.database).query(
         'sale_pool_allocation_lines',
         orderBy: 'id ASC',
       );
       expect(allocationLines, hasLength(2));
-      expect(allocationLines[0]['proceeds_minor'], 431);
+      expect(allocationLines[0]['proceeds_minor'], 500);
       expect(allocationLines[0]['recovery_minor'], 100);
-      expect(allocationLines[0]['profit_minor'], 331);
+      expect(allocationLines[0]['profit_minor'], 400);
       expect(allocationLines[1]['amount_minor'], 0);
-      expect(allocationLines[1]['proceeds_minor'], 431);
+      expect(allocationLines[1]['proceeds_minor'], 500);
       expect(allocationLines[1]['recovery_minor'], 0);
-      expect(allocationLines[1]['profit_minor'], 431);
+      expect(allocationLines[1]['profit_minor'], 500);
 
       final saleIds = allocationLines
           .map((line) => (line['sale_id'] as num).toInt())
@@ -1588,7 +1588,7 @@ void main() {
       final pool = (await db.getCostPools()).single;
       expect(pool['invested_minor'], 3000);
       expect(pool['recovered_minor'], 1500);
-      expect(pool['profit_minor'], 224);
+      expect(pool['profit_minor'], 500);
       expect(
         (pool['invested_minor'] as int) - (pool['recovered_minor'] as int),
         1500,
